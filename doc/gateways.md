@@ -196,6 +196,13 @@ or `canboat server --kind canalyst --device usb` — or a Waveshare USB-CAN-A
 /dev/ttyUSB0`. On each, canboat is a full NMEA 2000 node: it claims an
 address and answers ISO Requests.
 
+A CSS Electronics [CANsub](https://www.csselectronics.com/products/can-fd-usb-interface-ethernet-cansub-2)
+works through SocketCAN on Linux in [two ways](https://canlogger.csselectronics.com/cansub-intro/software-tools/socketcan/):
+its SocketCAN daemon adds a channel as `cansub0`
+(`cansub_daemon --remote <ip>@1 --bitrate 250000`), or python-can's
+`can_bridge` with the [python-can-cansub](https://pypi.org/project/python-can-cansub/) plugin
+forwards a channel to `vcan0`. canboat opens either with `--kind socketcan`.
+
 ### The CANalyst-II on Windows
 
 canboat opens a CANalyst-II (Waveshare USB-CAN-B) directly over USB, and on
