@@ -3,9 +3,13 @@ name: PR Title
 # Enforce Conventional Commit PR titles. PRs are merged with the title as the
 # commit subject, and release-please derives the next version + CHANGELOG from
 # these, so a malformed title fails the check and blocks the merge.
+#
+# pull_request, not pull_request_target: the check only reads the title, which
+# a fork's read-only token can do too, and GitHub blocks pull_request_target in
+# public repositories unless an Actions policy allows it.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:
