@@ -273,8 +273,10 @@ value it keeps, 17279 (94.92°). The turn rate comes back 2 higher than written.
 **Profile names** are key 18/8008 in 130846, 10 characters padded with `00`, one
 per instance. After a factory reset they are LO SPD, HI SPD, WORK2 … WORK5; once
 the boat type is set to Sail they become ENGINE, REACH, RUN, BEAT, WORK4 and
-WORK5. The Triton2 does not show them. canboat does not name this key yet: the
-key-value lookups in the schema hold 16-bit keys, and this one needs 24 bits.
+WORK5. The Triton2 does not show them. canboat does not name this key yet. The
+Key field is 24 bits wide, but `docs/canboat.xsd` types the value of a
+key-value lookup entry as a 16-bit `xs:unsignedShort`, so an entry for this key
+(8390680) fails schema validation until the XSD is widened.
 
 **After a set of the boat type** the NAC-3 broadcasts a reply for about 50 keys,
 each for all six instances, without a read request. This is the quickest way to
@@ -352,8 +354,8 @@ A display broadcasts which autopilot alarms are switched on in its menu as a
 `FF 15 80`: group `FF`, key `0x8015`, the 24-bit key 8394239. canboat's
 `SIMNET_KEY_VALUE` has "Alert bits" as 32789 (`15 80 00` on the wire), which
 no capture we have contains, so these frames decode with a numeric key and a
-raw value. Naming 8394239 needs 24-bit key-value keys in the schema, as the
-profile names above do. The first seven bytes hold 28 two-bit fields: field *n*
+raw value. An entry for 8394239 hits the same 16-bit limit in the XSD as the
+profile names above. The first seven bytes hold 28 two-bit fields: field *n*
 is bits 2*n*–2*n*+1, `01` = on, `00` = off. canboat's `SIMNET_ALERT_BITFIELD` names the lower bit of each
 field. Switching each alarm off and on in a Triton2 menu confirmed fields 3–18
 and 21–25 against those names (#1234). "Low boat speed" and "True wind shift"
