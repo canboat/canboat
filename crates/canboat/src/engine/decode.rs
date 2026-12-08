@@ -2821,6 +2821,29 @@ fn decode_dynamic_field_value(
             }
             None => decode_binary(data, bit_offset, bits),
         },
+        // A key whose value is a bit field (PGN 130845 `Wind mode`,
+        // PGN 130846 `Alert bits`): every set bit, named when the table
+        // names it, as decode_bitlookup does for an ordinary field.
+        Some("BITLOOKUP") => {
+            let Some(ex) = extract_bits(data, bit_offset as usize, bits as usize, false, 0) else {
+                return (FieldValue::NotAvailable, bits);
+            };
+            let raw = ex.value as u64;
+            let table = entry.lookup_bit_enumeration.and_then(|n| db.bit_lookup(n));
+            let mut set = Vec::new();
+            for bit in 0..bits.min(64) {
+                if raw & (1u64 << bit) != 0 {
+                    set.push((
+                        1u64 << bit,
+                        table.and_then(|t| t.get(bit as u8)).map(|v| v.name),
+                    ));
+                }
+            }
+            FieldValue::BitField {
+                value: raw,
+                bits: set,
+            }
+        }
         Some("DURATION") | Some("TIME") => {
             // canboat C's lookup-generated-data.h is what really decides DURATION
             // signedness: most entries are `DURATION_UFIX*` (unsigned,
@@ -3738,6 +3761,38 @@ mod tests {
         match &value.value {
             FieldValue::Binary(b) => assert_eq!(b.as_slice(), &[0x2d, 0x7d, 0x10, 0x14]),
             other => panic!("expected the trailing bytes, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bit_field_key_value_is_decoded_as_named_bits() {
+        // PGN 130845 Simnet: Key Value, a B&G NAC-3 replying with its
+        // Wind mode (key 2332, a BITLOOKUP of SIMNET_AP_WIND_MODE) as
+        // 0x1C, from canboat/canboat#1234. Bit 2 is Auto; bits 3 and 4
+        // are not named but are still set, so they stay in the list.
+        let data: smallvec::SmallVec<[u8; 8]> = smallvec::smallvec![
+            0x41, 0x9f, 0xff, 0x00, 0xff, 0x00, 0x1c, 0x09, 0x00, 0x02, 0x1c, 0x00, 0x00, 0x00,
+        ];
+        let frame = RawFrame {
+            timestamp: None,
+            prio: 3,
+            pgn: 130845,
+            src: 4,
+            dst: 255,
+            data,
+        };
+        let dec = db().decode(&frame).expect("decode");
+        let value = dec
+            .fields
+            .iter()
+            .find(|f| f.info.name == "Value")
+            .expect("a Value field");
+        match &value.value {
+            FieldValue::BitField { value, bits } => {
+                assert_eq!(*value, 0x1c);
+                assert_eq!(bits, &vec![(4, Some("Auto")), (8, None), (16, None)]);
+            }
+            other => panic!("expected a bit field, got {other:?}"),
         }
     }
 

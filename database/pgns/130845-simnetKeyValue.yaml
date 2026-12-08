@@ -96,7 +96,7 @@ samples:
     source: ~
     key: "Init rudder"
     operation: "Read"
-    value: 255
+    value: ~
 - raw: "2026-11-08-12:56:13.033,3,130845,34,255,14,41,9f,ff,ff,ff,02,03,00,00,02,17,04,ff,ff"  # from canboat/canboat#1184
   expects:
     manufacturerCode: "Simrad"

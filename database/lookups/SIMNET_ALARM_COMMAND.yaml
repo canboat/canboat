@@ -12,6 +12,6 @@ values:
   108: MOB Cancelled
 valueNotes:
   56: sent by the display on which the user acknowledges the alarm; see #1234
-  58: sent by the device that raised the alarm once its cause has ended, acknowledged or not; see #1234
+  58: a B&G NAC-3 sends this for its own alarm once the cause has ended, acknowledged or not; Triton2 helm displays were also seen sending it 40-55 s after an acknowledgement; see #1234
   88: no Alarm ID; the AP48 head brackets each 130850 Command AP Tack with this (confirm prompt shown/cleared)
   107: broadcast to all groups, no Alarm ID; the MOB position rides the standard PGN 127233
