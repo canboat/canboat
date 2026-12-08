@@ -23688,6 +23688,52 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-SPARE">SPARE</a></td><td/></tr><tr><td>10</td><td>Reserved</td><td/><td/><td>32 bits
                   <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130850">0x1FF22:
             PGN 130850
+            - Simnet: Command AP Non Follow Up</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command Type</td><td>2</td></tr><tr><td>Event</td><td>13</td></tr></table></p><p>Non-follow-up (NFU) steering from a pilot keypad, in Standby: the rudder moves while the key is held. On a press the keypad sends this twice in a row, first with Direction 0xFF and then with the direction; on release it sends it once with 0xFF. Nothing is sent while the key is held. An autopilot addressed by it echoes each one on PGN 130851.</p><p>
+              For a detailed explanation see:
+              <a href="navico_alarms_and_commands.html">navico_alarms_and_commands.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            12
+            bytes long and contains 11 fields.
+
+            
+              The default priority (as observed in the field) is 2.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>1857:
+                  Simrad</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Address</td><td>NMEA 2000 address of commanded device</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-ADDRESS">ADDRESS</a></td><td/></tr><tr><td>5</td><td>Reserved</td><td/><td/><td>8 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>6</td><td>Network Group</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_NETWORK_GROUP">SIMNET_NETWORK_GROUP</a></td><td/></tr><tr><td>7</td><td>Command Type</td><td>2:
+                  Follow Up</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_EVENT_TYPE">SIMNET_EVENT_TYPE</a></td><td>true</td></tr><tr><td>8</td><td>Event</td><td>13:
+                  Non Follow Up mode</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_AP_EVENTS">SIMNET_AP_EVENTS</a></td><td/></tr><tr><td>9</td><td>Spare</td><td/><td/><td>8 bits
+                  <a href="#ft-SPARE">SPARE</a></td><td/></tr><tr><td>10</td><td>Direction</td><td>Left rudder (port) or Right rudder (starboard) while the key is pressed; 0xFF (shown as unknown) when it is released</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_DIRECTION">SIMNET_DIRECTION</a></td><td/></tr><tr><td>11</td><td>Reserved</td><td/><td/><td>24 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130850">0x1FF22:
+            PGN 130850
             - Simnet: Command AP Change Course</h3><p>
               This PGN description applies when the following field(s) match:
               <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command Type</td><td>10</td></tr><tr><td>Event</td><td>26</td></tr></table></p><p/><p>
@@ -23978,6 +24024,52 @@ Tried before the general Mercury command/response definition.</p><p>
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>12</td><td>Reserved</td><td/><td/><td>8 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130851">0x1FF23:
+            PGN 130851
+            - Simnet: AP command Reply Non Follow Up</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command Type</td><td>2</td></tr><tr><td>Event</td><td>13</td></tr></table></p><p>Reply emitted by the autopilot echoing a 130850 'Command AP Non Follow Up' that was addressed to it, 0.17 to 0.32 s later.</p><p>
+              For a detailed explanation see:
+              <a href="navico_alarms_and_commands.html">navico_alarms_and_commands.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            12
+            bytes long and contains 11 fields.
+
+            
+              The default priority (as observed in the field) is 7.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>1857:
+                  Simrad</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Address</td><td>NMEA 2000 address of the autopilot that ran the command</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-ADDRESS">ADDRESS</a></td><td/></tr><tr><td>5</td><td>Reserved</td><td/><td/><td>8 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>6</td><td>Network Group</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_NETWORK_GROUP">SIMNET_NETWORK_GROUP</a></td><td/></tr><tr><td>7</td><td>Command Type</td><td>2:
+                  Follow Up</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_EVENT_TYPE">SIMNET_EVENT_TYPE</a></td><td>true</td></tr><tr><td>8</td><td>Event</td><td>13:
+                  Non Follow Up mode</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_AP_EVENTS">SIMNET_AP_EVENTS</a></td><td/></tr><tr><td>9</td><td>Spare</td><td/><td/><td>8 bits
+                  <a href="#ft-SPARE">SPARE</a></td><td/></tr><tr><td>10</td><td>Direction</td><td>Left rudder (port) or Right rudder (starboard) while the key is pressed; 0xFF (shown as unknown) when it is released</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_DIRECTION">SIMNET_DIRECTION</a></td><td/></tr><tr><td>11</td><td>Reserved</td><td/><td/><td>24 bits
                   <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130851">0x1FF23:
             PGN 130851
             - Simnet: AP command Reply</h3><p>
@@ -25473,11 +25565,17 @@ Tried before the general Mercury command/response definition.</p><p>
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Unavailable</td></tr><tr><td>20</td><td>Wing In Ground</td></tr><tr><td>21</td><td>Wing In Ground (hazard cat X)</td></tr><tr><td>22</td><td>Wing In Ground (hazard cat Y)</td></tr><tr><td>23</td><td>Wing In Ground (hazard cat Z)</td></tr><tr><td>24</td><td>Wing In Ground (hazard cat OS)</td></tr><tr><td>29</td><td>Wing In Ground (no additional information)</td></tr><tr><td>30</td><td>Fishing</td></tr><tr><td>31</td><td>Towing</td></tr><tr><td>32</td><td>Towing exceeds 200m or wider than 25m</td></tr><tr><td>33</td><td>Engaged in dredging or underwater operations</td></tr><tr><td>34</td><td>Engaged in diving operations</td></tr><tr><td>35</td><td>Engaged in military operations</td></tr><tr><td>36</td><td>Sailing</td></tr><tr><td>37</td><td>Pleasure</td></tr><tr><td>40</td><td>High speed craft</td></tr><tr><td>41</td><td>High speed craft (hazard cat X)</td></tr><tr><td>42</td><td>High speed craft (hazard cat Y)</td></tr><tr><td>43</td><td>High speed craft (hazard cat Z)</td></tr><tr><td>44</td><td>High speed craft (hazard cat OS)</td></tr><tr><td>49</td><td>High speed craft (no additional information)</td></tr><tr><td>50</td><td>Pilot vessel</td></tr><tr><td>51</td><td>SAR</td></tr><tr><td>52</td><td>Tug</td></tr><tr><td>53</td><td>Port tender</td></tr><tr><td>54</td><td>Anti-pollution</td></tr><tr><td>55</td><td>Law enforcement</td></tr><tr><td>56</td><td>Spare</td></tr><tr><td>57</td><td>Spare #2</td></tr><tr><td>58</td><td>Medical</td></tr><tr><td>59</td><td>Ships and aircraft of States not parties to an armed conflict</td></tr><tr><td>60</td><td>Passenger ship</td></tr><tr><td>61</td><td>Passenger ship (hazard cat X)</td></tr><tr><td>62</td><td>Passenger ship (hazard cat Y)</td></tr><tr><td>63</td><td>Passenger ship (hazard cat Z)</td></tr><tr><td>64</td><td>Passenger ship (hazard cat OS)</td></tr><tr><td>69</td><td>Passenger ship (no additional information)</td></tr><tr><td>70</td><td>Cargo ship</td></tr><tr><td>71</td><td>Cargo ship (hazard cat X)</td></tr><tr><td>72</td><td>Cargo ship (hazard cat Y)</td></tr><tr><td>73</td><td>Cargo ship (hazard cat Z)</td></tr><tr><td>74</td><td>Cargo ship (hazard cat OS)</td></tr><tr><td>79</td><td>Cargo ship (no additional information)</td></tr><tr><td>80</td><td>Tanker</td></tr><tr><td>81</td><td>Tanker (hazard cat X)</td></tr><tr><td>82</td><td>Tanker (hazard cat Y)</td></tr><tr><td>83</td><td>Tanker (hazard cat Z)</td></tr><tr><td>84</td><td>Tanker (hazard cat OS)</td></tr><tr><td>89</td><td>Tanker (no additional information)</td></tr><tr><td>90</td><td>Other</td></tr><tr><td>91</td><td>Other (hazard cat X)</td></tr><tr><td>92</td><td>Other (hazard cat Y)</td></tr><tr><td>93</td><td>Other (hazard cat Z)</td></tr><tr><td>94</td><td>Other (hazard cat OS)</td></tr><tr><td>99</td><td>Other (no additional information)</td></tr></table><h3 id="lookup-SIMNET_ALARM_COMMAND">SIMNET_ALARM_COMMAND
         (0 - 255)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>56</td><td>Deactivate</td></tr><tr><td>57</td><td>Activate</td></tr><tr><td>58</td><td>Acknowledge</td></tr><tr><td>68</td><td>Silence</td></tr><tr><td>88</td><td>Tack/Gybe Confirm</td></tr><tr><td>104</td><td>Alarm History</td></tr><tr><td>107</td><td>MOB Activated</td></tr><tr><td>108</td><td>MOB Cancelled</td></tr></table><h3 id="lookup-SIMNET_ALARM_ID">SIMNET_ALARM_ID
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>56</td><td>Acknowledge</td></tr><tr><td>57</td><td>Activate</td></tr><tr><td>58</td><td>Deactivate</td></tr><tr><td>68</td><td>Silence</td></tr><tr><td>88</td><td>Tack/Gybe Confirm</td></tr><tr><td>104</td><td>Alarm History</td></tr><tr><td>107</td><td>MOB Activated</td></tr><tr><td>108</td><td>MOB Cancelled</td></tr></table><h3 id="lookup-SIMNET_ALARM_ID">SIMNET_ALARM_ID
         (0 - 65535)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>10</td><td>Shallow water</td></tr><tr><td>11</td><td>Deep water</td></tr><tr><td>12</td><td>Anchor depth</td></tr><tr><td>13</td><td>True wind shift</td></tr><tr><td>14</td><td>True wind high</td></tr><tr><td>15</td><td>True wind low</td></tr><tr><td>16</td><td>Low boat speed</td></tr><tr><td>17</td><td>High voltage</td></tr><tr><td>18</td><td>Low voltage</td></tr><tr><td>19</td><td>Depth data missing</td></tr><tr><td>20</td><td>Wind data missing</td></tr><tr><td>21</td><td>Nav data missing</td></tr><tr><td>22</td><td>Heading missing</td></tr><tr><td>23</td><td>XTE</td></tr><tr><td>24</td><td>Rudder data missing</td></tr><tr><td>25</td><td>Rudder controller fault</td></tr><tr><td>26</td><td>No rudder response</td></tr><tr><td>27</td><td>Rudder drive overload</td></tr><tr><td>28</td><td>High internal temperature</td></tr><tr><td>29</td><td>AP clutch overload</td></tr><tr><td>30</td><td>AP clutch disengaged</td></tr><tr><td>31</td><td>High drive supply</td></tr><tr><td>32</td><td>Low drive supply</td></tr><tr><td>33</td><td>No active autopilot control unit</td></tr><tr><td>34</td><td>No autopilot computer</td></tr><tr><td>35</td><td>Memory fail</td></tr><tr><td>36</td><td>Water temp missing</td></tr><tr><td>37</td><td>Low water temp</td></tr><tr><td>38</td><td>High water temp</td></tr><tr><td>39</td><td>Water temp rate</td></tr><tr><td>40</td><td>Fish</td></tr><tr><td>41</td><td>No GPS fix</td></tr><tr><td>42</td><td>WAAS/DGPS</td></tr><tr><td>45</td><td>Arrival</td></tr><tr><td>46</td><td>Anchor</td></tr><tr><td>47</td><td>Fuel low</td></tr><tr><td>48</td><td>Fuel high</td></tr><tr><td>49</td><td>Tank low</td></tr><tr><td>50</td><td>Tank high</td></tr><tr><td>51</td><td>BEP</td></tr><tr><td>52</td><td>Waypoint radius</td></tr><tr><td>53</td><td>CPA</td></tr><tr><td>54</td><td>AIS range to vessel</td></tr><tr><td>55</td><td>AIS vessel lost</td></tr><tr><td>56</td><td>Vessel message</td></tr><tr><td>57</td><td>Lightning</td></tr><tr><td>58</td><td>Severe weather</td></tr><tr><td>59</td><td>Storm</td></tr><tr><td>61</td><td>Engine Check</td></tr><tr><td>62</td><td>Engine over temperature</td></tr><tr><td>63</td><td>Engine low oil pressure</td></tr><tr><td>64</td><td>Engine low oil level</td></tr><tr><td>65</td><td>Engine low fuel pressure</td></tr><tr><td>66</td><td>Engine low voltage</td></tr><tr><td>67</td><td>Engine low coolant level</td></tr><tr><td>68</td><td>Engine water flow</td></tr><tr><td>69</td><td>Engine water in fuel</td></tr><tr><td>70</td><td>Engine charge</td></tr><tr><td>71</td><td>Engine preheat</td></tr><tr><td>72</td><td>Engine high boost pressure</td></tr><tr><td>73</td><td>Engine rev limit</td></tr><tr><td>74</td><td>Engine EGR system</td></tr><tr><td>75</td><td>Engine throttle position</td></tr><tr><td>76</td><td>Engine emergency stop</td></tr><tr><td>77</td><td>Engine warning level 1</td></tr><tr><td>78</td><td>Engine warning level 2</td></tr><tr><td>79</td><td>Engine power reduction</td></tr><tr><td>80</td><td>Engine maintenance</td></tr><tr><td>81</td><td>Engine comm error</td></tr><tr><td>82</td><td>Engine throttle</td></tr><tr><td>83</td><td>Engine start protect</td></tr><tr><td>84</td><td>Engine shutting down</td></tr><tr><td>85</td><td>Transmission Check</td></tr><tr><td>86</td><td>Transmission over temperature</td></tr><tr><td>87</td><td>Transmission low oil pressure</td></tr><tr><td>88</td><td>Transmission low oil level</td></tr><tr><td>89</td><td>Sail drive</td></tr><tr><td>96</td><td>Fresh water low</td></tr><tr><td>97</td><td>Fresh water high</td></tr><tr><td>98</td><td>Gray water low</td></tr><tr><td>99</td><td>Gray water high</td></tr><tr><td>100</td><td>Live well low</td></tr><tr><td>101</td><td>Live well high</td></tr><tr><td>102</td><td>Oil low</td></tr><tr><td>103</td><td>Oil high</td></tr><tr><td>104</td><td>Black water low</td></tr><tr><td>105</td><td>Black water high</td></tr><tr><td>106</td><td>Weather data missing</td></tr><tr><td>107</td><td>AP Position data missing</td></tr><tr><td>108</td><td>AP Speed data missing</td></tr><tr><td>109</td><td>AP Depth data missing</td></tr><tr><td>110</td><td>AP Heading data missing</td></tr><tr><td>111</td><td>AP Nav data missing</td></tr><tr><td>112</td><td>AP Off course</td></tr><tr><td>113</td><td>AP Rudder data missing</td></tr><tr><td>114</td><td>AP Wind data missing</td></tr><tr><td>115</td><td>Radar guard zone</td></tr><tr><td>116</td><td>MARPA target lost</td></tr><tr><td>117</td><td>MARPA unavailable</td></tr><tr><td>118</td><td>Dangerous vessel</td></tr><tr><td>119</td><td>Radar error</td></tr><tr><td>120</td><td>CZone critical</td></tr><tr><td>121</td><td>CZone important</td></tr><tr><td>122</td><td>CZone standard</td></tr><tr><td>123</td><td>CZone warning</td></tr><tr><td>124</td><td>True wind shift (124)</td></tr><tr><td>125</td><td>EVC Com Error</td></tr><tr><td>126</td><td>EVC override</td></tr><tr><td>127</td><td>High drive temperature</td></tr><tr><td>128</td><td>Drive inhibit</td></tr><tr><td>129</td><td>CAN bus supply overload</td></tr><tr><td>130</td><td>Drive ref voltage missing</td></tr><tr><td>131</td><td>Rudder limit</td></tr><tr><td>132</td><td>Compass difference</td></tr><tr><td>133</td><td>AP Low boat speed</td></tr><tr><td>134</td><td>Monitor compass missing</td></tr><tr><td>135</td><td>Cross track distance limit</td></tr><tr><td>137</td><td>End of route</td></tr><tr><td>138</td><td>Compass alignment</td></tr><tr><td>139</td><td>R.A.I.M</td></tr><tr><td>141</td><td>Off heading</td></tr><tr><td>142</td><td>Supply voltage</td></tr><tr><td>143</td><td>Low CAN bus voltage</td></tr><tr><td>144</td><td>CAN bus failure</td></tr><tr><td>145</td><td>Drive ready missing</td></tr><tr><td>146</td><td>Drive computer missing</td></tr><tr><td>147</td><td>External mode illegal</td></tr><tr><td>148</td><td>Rudder too slow</td></tr><tr><td>149</td><td>Wheel over</td></tr><tr><td>150</td><td>Thruster inhibited</td></tr><tr><td>151</td><td>Check heading</td></tr><tr><td>152</td><td>True wind speed high</td></tr><tr><td>153</td><td>Override</td></tr><tr><td>154</td><td>Speed through water rationality fault</td></tr><tr><td>155</td><td>No drives available</td></tr><tr><td>156</td><td>Fuel remaining low</td></tr><tr><td>157</td><td>Fuel remaining high</td></tr><tr><td>158</td><td>Generator Check</td></tr><tr><td>159</td><td>Generator over temperature</td></tr><tr><td>160</td><td>Generator low oil pressure</td></tr><tr><td>161</td><td>Generator low oil level</td></tr><tr><td>162</td><td>Generator low fuel pressure</td></tr><tr><td>163</td><td>Generator low voltage</td></tr><tr><td>164</td><td>Generator low coolant level</td></tr><tr><td>165</td><td>Generator water flow</td></tr><tr><td>166</td><td>Generator water in fuel</td></tr><tr><td>167</td><td>Generator charge</td></tr><tr><td>168</td><td>Generator preheat</td></tr><tr><td>169</td><td>Generator high boost pressure</td></tr><tr><td>170</td><td>Generator rev limit</td></tr><tr><td>171</td><td>Generator EGR system</td></tr><tr><td>172</td><td>Generator throttle position</td></tr><tr><td>173</td><td>Generator emergency stop</td></tr><tr><td>174</td><td>Generator warning level 1</td></tr><tr><td>175</td><td>Generator warning level 2</td></tr><tr><td>176</td><td>Generator power reduction</td></tr><tr><td>177</td><td>Generator maintenance</td></tr><tr><td>178</td><td>Generator comm error</td></tr><tr><td>179</td><td>Generator throttle</td></tr><tr><td>180</td><td>Generator start protect</td></tr><tr><td>181</td><td>Generator shutting down</td></tr><tr><td>182</td><td>Shallow aft depth</td></tr><tr><td>183</td><td>Forward range</td></tr><tr><td>245</td><td>Alarm source missing</td></tr><tr><td>246</td><td>External</td></tr><tr><td>247</td><td>EVC Com Error (247)</td></tr><tr><td>248</td><td>Wind sensor battery low</td></tr><tr><td>266</td><td>Gasoline low</td></tr><tr><td>267</td><td>Gasoline high</td></tr><tr><td>268</td><td>Charging System</td></tr><tr><td>269</td><td>Seawater Flow</td></tr><tr><td>270</td><td>Water in Drive Seal</td></tr><tr><td>272</td><td>Turnover</td></tr><tr><td>273</td><td>Helm ECU Detect Failure</td></tr><tr><td>274</td><td>Joystick ECU Detect Failure</td></tr><tr><td>275</td><td>Drive ECU Detect Failure</td></tr><tr><td>276</td><td>Hot Transmission</td></tr><tr><td>277</td><td>Low Gear Oil Pressure</td></tr><tr><td>278</td><td>Low Drive Lub Oil Level</td></tr><tr><td>285</td><td>Check Thermostat</td></tr><tr><td>287</td><td>Track offset active</td></tr><tr><td>385</td><td>Navigation Not Supported</td></tr></table><h3 id="lookup-SIMNET_AP_EVENTS">SIMNET_AP_EVENTS
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>10</td><td>Shallow water</td></tr><tr><td>11</td><td>Deep water</td></tr><tr><td>12</td><td>Anchor depth</td></tr><tr><td>13</td><td>True wind shift</td></tr><tr><td>14</td><td>True wind high</td></tr><tr><td>15</td><td>True wind low</td></tr><tr><td>16</td><td>Low boat speed</td></tr><tr><td>17</td><td>High voltage</td></tr><tr><td>18</td><td>Low voltage</td></tr><tr><td>19</td><td>Depth data missing</td></tr><tr><td>20</td><td>Wind data missing</td></tr><tr><td>21</td><td>Nav data missing</td></tr><tr><td>22</td><td>Heading missing</td></tr><tr><td>23</td><td>XTE</td></tr><tr><td>24</td><td>Rudder data missing</td></tr><tr><td>25</td><td>Rudder controller fault</td></tr><tr><td>26</td><td>No rudder response</td></tr><tr><td>27</td><td>Rudder drive overload</td></tr><tr><td>28</td><td>High internal temperature</td></tr><tr><td>29</td><td>AP clutch overload</td></tr><tr><td>30</td><td>AP clutch disengaged</td></tr><tr><td>31</td><td>High drive supply</td></tr><tr><td>32</td><td>Low drive supply</td></tr><tr><td>33</td><td>No active autopilot control unit</td></tr><tr><td>34</td><td>No autopilot computer</td></tr><tr><td>35</td><td>Memory fail</td></tr><tr><td>36</td><td>Water temp missing</td></tr><tr><td>37</td><td>Low water temp</td></tr><tr><td>38</td><td>High water temp</td></tr><tr><td>39</td><td>Water temp rate</td></tr><tr><td>40</td><td>Fish</td></tr><tr><td>41</td><td>No GPS fix</td></tr><tr><td>42</td><td>WAAS/DGPS</td></tr><tr><td>45</td><td>Arrival</td></tr><tr><td>46</td><td>Anchor</td></tr><tr><td>47</td><td>Fuel low</td></tr><tr><td>48</td><td>Fuel high</td></tr><tr><td>49</td><td>Tank low</td></tr><tr><td>50</td><td>Tank high</td></tr><tr><td>51</td><td>BEP</td></tr><tr><td>52</td><td>Waypoint radius</td></tr><tr><td>53</td><td>CPA</td></tr><tr><td>54</td><td>AIS range to vessel</td></tr><tr><td>55</td><td>AIS vessel lost</td></tr><tr><td>56</td><td>Vessel message</td></tr><tr><td>57</td><td>Lightning</td></tr><tr><td>58</td><td>Severe weather</td></tr><tr><td>59</td><td>Storm</td></tr><tr><td>61</td><td>Engine Check</td></tr><tr><td>62</td><td>Engine over temperature</td></tr><tr><td>63</td><td>Engine low oil pressure</td></tr><tr><td>64</td><td>Engine low oil level</td></tr><tr><td>65</td><td>Engine low fuel pressure</td></tr><tr><td>66</td><td>Engine low voltage</td></tr><tr><td>67</td><td>Engine low coolant level</td></tr><tr><td>68</td><td>Engine water flow</td></tr><tr><td>69</td><td>Engine water in fuel</td></tr><tr><td>70</td><td>Engine charge</td></tr><tr><td>71</td><td>Engine preheat</td></tr><tr><td>72</td><td>Engine high boost pressure</td></tr><tr><td>73</td><td>Engine rev limit</td></tr><tr><td>74</td><td>Engine EGR system</td></tr><tr><td>75</td><td>Engine throttle position</td></tr><tr><td>76</td><td>Engine emergency stop</td></tr><tr><td>77</td><td>Engine warning level 1</td></tr><tr><td>78</td><td>Engine warning level 2</td></tr><tr><td>79</td><td>Engine power reduction</td></tr><tr><td>80</td><td>Engine maintenance</td></tr><tr><td>81</td><td>Engine comm error</td></tr><tr><td>82</td><td>Engine throttle</td></tr><tr><td>83</td><td>Engine start protect</td></tr><tr><td>84</td><td>Engine shutting down</td></tr><tr><td>85</td><td>Transmission Check</td></tr><tr><td>86</td><td>Transmission over temperature</td></tr><tr><td>87</td><td>Transmission low oil pressure</td></tr><tr><td>88</td><td>Transmission low oil level</td></tr><tr><td>89</td><td>Sail drive</td></tr><tr><td>96</td><td>Fresh water low</td></tr><tr><td>97</td><td>Fresh water high</td></tr><tr><td>98</td><td>Gray water low</td></tr><tr><td>99</td><td>Gray water high</td></tr><tr><td>100</td><td>Live well low</td></tr><tr><td>101</td><td>Live well high</td></tr><tr><td>102</td><td>Oil low</td></tr><tr><td>103</td><td>Oil high</td></tr><tr><td>104</td><td>Black water low</td></tr><tr><td>105</td><td>Black water high</td></tr><tr><td>106</td><td>Weather data missing</td></tr><tr><td>107</td><td>AP Position data missing</td></tr><tr><td>108</td><td>AP Speed data missing</td></tr><tr><td>109</td><td>AP Depth data missing</td></tr><tr><td>110</td><td>AP Heading data missing</td></tr><tr><td>111</td><td>AP Nav data missing</td></tr><tr><td>112</td><td>AP Off course</td></tr><tr><td>113</td><td>AP Rudder data missing</td></tr><tr><td>114</td><td>AP Wind data missing</td></tr><tr><td>115</td><td>Radar guard zone</td></tr><tr><td>116</td><td>MARPA target lost</td></tr><tr><td>117</td><td>MARPA unavailable</td></tr><tr><td>118</td><td>Dangerous vessel</td></tr><tr><td>119</td><td>Radar error</td></tr><tr><td>120</td><td>CZone critical</td></tr><tr><td>121</td><td>CZone important</td></tr><tr><td>122</td><td>CZone standard</td></tr><tr><td>123</td><td>CZone warning</td></tr><tr><td>124</td><td>True wind shift (124)</td></tr><tr><td>125</td><td>EVC Com Error</td></tr><tr><td>126</td><td>EVC override</td></tr><tr><td>127</td><td>High drive temperature</td></tr><tr><td>128</td><td>Drive inhibit</td></tr><tr><td>129</td><td>CAN bus supply overload</td></tr><tr><td>130</td><td>Drive ref voltage missing</td></tr><tr><td>131</td><td>Rudder limit</td></tr><tr><td>132</td><td>Compass difference</td></tr><tr><td>133</td><td>AP Low boat speed</td></tr><tr><td>134</td><td>Monitor compass missing</td></tr><tr><td>135</td><td>Cross track distance limit</td></tr><tr><td>137</td><td>End of route</td></tr><tr><td>138</td><td>Compass alignment</td></tr><tr><td>139</td><td>R.A.I.M</td></tr><tr><td>141</td><td>Off heading</td></tr><tr><td>142</td><td>Supply voltage</td></tr><tr><td>143</td><td>Low CAN bus voltage</td></tr><tr><td>144</td><td>CAN bus failure</td></tr><tr><td>145</td><td>Drive ready missing</td></tr><tr><td>146</td><td>Drive computer missing</td></tr><tr><td>147</td><td>External mode illegal</td></tr><tr><td>148</td><td>Rudder too slow</td></tr><tr><td>149</td><td>Wheel over</td></tr><tr><td>150</td><td>Thruster inhibited</td></tr><tr><td>151</td><td>Check heading</td></tr><tr><td>152</td><td>True wind speed high</td></tr><tr><td>153</td><td>Override</td></tr><tr><td>154</td><td>Speed through water rationality fault</td></tr><tr><td>155</td><td>No drives available</td></tr><tr><td>156</td><td>Fuel remaining low</td></tr><tr><td>157</td><td>Fuel remaining high</td></tr><tr><td>158</td><td>Generator Check</td></tr><tr><td>159</td><td>Generator over temperature</td></tr><tr><td>160</td><td>Generator low oil pressure</td></tr><tr><td>161</td><td>Generator low oil level</td></tr><tr><td>162</td><td>Generator low fuel pressure</td></tr><tr><td>163</td><td>Generator low voltage</td></tr><tr><td>164</td><td>Generator low coolant level</td></tr><tr><td>165</td><td>Generator water flow</td></tr><tr><td>166</td><td>Generator water in fuel</td></tr><tr><td>167</td><td>Generator charge</td></tr><tr><td>168</td><td>Generator preheat</td></tr><tr><td>169</td><td>Generator high boost pressure</td></tr><tr><td>170</td><td>Generator rev limit</td></tr><tr><td>171</td><td>Generator EGR system</td></tr><tr><td>172</td><td>Generator throttle position</td></tr><tr><td>173</td><td>Generator emergency stop</td></tr><tr><td>174</td><td>Generator warning level 1</td></tr><tr><td>175</td><td>Generator warning level 2</td></tr><tr><td>176</td><td>Generator power reduction</td></tr><tr><td>177</td><td>Generator maintenance</td></tr><tr><td>178</td><td>Generator comm error</td></tr><tr><td>179</td><td>Generator throttle</td></tr><tr><td>180</td><td>Generator start protect</td></tr><tr><td>181</td><td>Generator shutting down</td></tr><tr><td>182</td><td>Shallow aft depth</td></tr><tr><td>183</td><td>Forward range</td></tr><tr><td>245</td><td>Alarm source missing</td></tr><tr><td>246</td><td>External</td></tr><tr><td>247</td><td>EVC Com Error (247)</td></tr><tr><td>248</td><td>Wind sensor battery low</td></tr><tr><td>266</td><td>Gasoline low</td></tr><tr><td>267</td><td>Gasoline high</td></tr><tr><td>268</td><td>Charging System</td></tr><tr><td>269</td><td>Seawater Flow</td></tr><tr><td>270</td><td>Water in Drive Seal</td></tr><tr><td>272</td><td>Turnover</td></tr><tr><td>273</td><td>Helm ECU Detect Failure</td></tr><tr><td>274</td><td>Joystick ECU Detect Failure</td></tr><tr><td>275</td><td>Drive ECU Detect Failure</td></tr><tr><td>276</td><td>Hot Transmission</td></tr><tr><td>277</td><td>Low Gear Oil Pressure</td></tr><tr><td>278</td><td>Low Drive Lub Oil Level</td></tr><tr><td>285</td><td>Check Thermostat</td></tr><tr><td>287</td><td>Track offset active</td></tr><tr><td>385</td><td>Navigation Not Supported</td></tr></table><h3 id="lookup-SIMNET_AP_BOAT_TYPE">SIMNET_AP_BOAT_TYPE
         (0 - 255)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>2</td><td>Follow/Non Follow</td></tr><tr><td>6</td><td>Standby</td></tr><tr><td>9</td><td>Heading mode</td></tr><tr><td>10</td><td>Nav mode</td></tr><tr><td>12</td><td>No Drift mode</td></tr><tr><td>13</td><td>Non Follow Up mode</td></tr><tr><td>14</td><td>Follow Up mode</td></tr><tr><td>15</td><td>Wind mode</td></tr><tr><td>17</td><td>Tack</td></tr><tr><td>18</td><td>Square (Turn)</td></tr><tr><td>19</td><td>C-Turn</td></tr><tr><td>20</td><td>U-Turn</td></tr><tr><td>21</td><td>Spiral (Turn)</td></tr><tr><td>22</td><td>Zig Zag (Turn)</td></tr><tr><td>23</td><td>Lazy-S (Turn)</td></tr><tr><td>24</td><td>Depth (Turn)</td></tr><tr><td>26</td><td>Change course</td></tr><tr><td>61</td><td>Timer sync</td></tr><tr><td>107</td><td>MOB Activated</td></tr><tr><td>108</td><td>MOB Deactivated</td></tr><tr><td>112</td><td>Ping port end</td></tr><tr><td>113</td><td>Ping starboard end</td></tr></table><h3 id="lookup-SIMNET_AP_MODE">SIMNET_AP_MODE
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Sail</td></tr></table><h3 id="lookup-SIMNET_AP_DRIVE_ENGAGE">SIMNET_AP_DRIVE_ENGAGE
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Clutch</td></tr><tr><td>1</td><td>Auto</td></tr></table><h3 id="lookup-SIMNET_AP_EVENTS">SIMNET_AP_EVENTS
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>2</td><td>Follow/Non Follow</td></tr><tr><td>6</td><td>Standby</td></tr><tr><td>9</td><td>Heading mode</td></tr><tr><td>10</td><td>Nav mode</td></tr><tr><td>12</td><td>No Drift mode</td></tr><tr><td>13</td><td>Non Follow Up mode</td></tr><tr><td>14</td><td>Follow Up mode</td></tr><tr><td>15</td><td>Wind mode</td></tr><tr><td>17</td><td>Tack</td></tr><tr><td>18</td><td>Square (Turn)</td></tr><tr><td>19</td><td>C-Turn</td></tr><tr><td>20</td><td>U-Turn</td></tr><tr><td>21</td><td>Spiral (Turn)</td></tr><tr><td>22</td><td>Zig Zag (Turn)</td></tr><tr><td>23</td><td>Lazy-S (Turn)</td></tr><tr><td>24</td><td>Depth (Turn)</td></tr><tr><td>26</td><td>Change course</td></tr><tr><td>61</td><td>Timer sync</td></tr><tr><td>107</td><td>MOB Activated</td></tr><tr><td>108</td><td>MOB Deactivated</td></tr><tr><td>112</td><td>Ping port end</td></tr><tr><td>113</td><td>Ping starboard end</td></tr></table><h3 id="lookup-SIMNET_AP_INIT_RUDDER">SIMNET_AP_INIT_RUDDER
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Actual</td></tr><tr><td>1</td><td>Midships</td></tr></table><h3 id="lookup-SIMNET_AP_MODE">SIMNET_AP_MODE
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>2</td><td>Heading</td></tr><tr><td>3</td><td>Wind</td></tr><tr><td>10</td><td>Nav</td></tr><tr><td>11</td><td>No Drift</td></tr></table><h3 id="lookup-SIMNET_AP_STATUS">SIMNET_AP_STATUS
         (0 - 255)
@@ -25659,7 +25757,9 @@ Tried before the general Mercury command/response definition.</p><p>
         (0 - 2^63-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>No GPS fix</td></tr><tr><td>2</td><td>No active autopilot control unit</td></tr><tr><td>4</td><td>No autopilot computer</td></tr><tr><td>6</td><td>AP clutch overload</td></tr><tr><td>8</td><td>AP clutch disengaged</td></tr><tr><td>10</td><td>Rudder controller fault</td></tr><tr><td>12</td><td>No rudder response</td></tr><tr><td>14</td><td>Rudder drive overload</td></tr><tr><td>16</td><td>High drive supply</td></tr><tr><td>18</td><td>Low drive supply</td></tr><tr><td>20</td><td>Memory fail</td></tr><tr><td>22</td><td>AP position data missing</td></tr><tr><td>24</td><td>AP speed data missing</td></tr><tr><td>26</td><td>AP depth data missing</td></tr><tr><td>28</td><td>AP heading data missing</td></tr><tr><td>30</td><td>AP nav data missing</td></tr><tr><td>32</td><td>AP rudder data missing</td></tr><tr><td>34</td><td>AP wind data missing</td></tr><tr><td>36</td><td>AP off course</td></tr><tr><td>38</td><td>High drive temperature</td></tr><tr><td>40</td><td>Drive inhibit</td></tr><tr><td>42</td><td>Rudder limit</td></tr><tr><td>44</td><td>Drive computer missing</td></tr><tr><td>46</td><td>Drive ready missing</td></tr><tr><td>48</td><td>EVC com error</td></tr><tr><td>50</td><td>EVC override</td></tr><tr><td>52</td><td>Low CAN bus voltage</td></tr><tr><td>54</td><td>CAN bus supply overload</td></tr><tr><td>56</td><td>Wind sensor battery low</td></tr></table><h3 id="lookupbit-SIMNET_AP_MODE_BITFIELD">SIMNET_AP_MODE_BITFIELD
         (0 - 2^15-1)
-      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>3</td><td>Standby</td></tr><tr><td>4</td><td>Heading</td></tr><tr><td>6</td><td>Nav</td></tr><tr><td>8</td><td>No Drift</td></tr><tr><td>10</td><td>Wind</td></tr></table><h3 id="lookupbit-STATION_STATUS">STATION_STATUS
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>3</td><td>Standby</td></tr><tr><td>4</td><td>Heading</td></tr><tr><td>6</td><td>Nav</td></tr><tr><td>7</td><td>Awaiting confirmation</td></tr><tr><td>8</td><td>No Drift</td></tr><tr><td>10</td><td>Wind</td></tr></table><h3 id="lookupbit-SIMNET_AP_WIND_MODE">SIMNET_AP_WIND_MODE
+        (0 - 2^7-1)
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Apparent</td></tr><tr><td>1</td><td>True</td></tr><tr><td>2</td><td>Auto</td></tr></table><h3 id="lookupbit-STATION_STATUS">STATION_STATUS
         (0 - 2^3-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Station in use</td></tr><tr><td>1</td><td>Low SNR</td></tr><tr><td>2</td><td>Cycle Error</td></tr><tr><td>3</td><td>Blink</td></tr></table><h3 id="lookupbit-THRUSTER_CONTROL_EVENTS">THRUSTER_CONTROL_EVENTS
         (0 - 2^7-1)
@@ -26389,6 +26489,9 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>264</td><td>Deep water</td><td>0.01 m</td><td>16 bits 
               
                     unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>265</td><td>Rudder calibration starboard</td><td>0.0001 rad</td><td>16 bits 
+              
+                    signed
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>516</td><td>True wind low</td><td>0.01 m/s</td><td>16 bits 
               
                     unsigned
@@ -26396,6 +26499,12 @@ Tried before the general Mercury command/response definition.</p><p>
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>520</td><td>Shallow water</td><td>0.01 m</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>521</td><td>Rudder calibration port</td><td>0.0001 rad</td><td>16 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>532</td><td>Minimum power</td><td> %</td><td>8 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>768</td><td>Local field</td><td>0.004 %</td><td>16 bits 
@@ -26431,7 +26540,43 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>1349</td><td>True wind speed damping</td><td>0.009009009009009009 s</td><td>16 bits 
               
                     unsigned
-                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>1800</td><td>Anchor depth</td><td>0.01 m</td><td>16 bits 
+                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>1556</td><td>Rudder deadband</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>1800</td><td>Anchor depth</td><td>0.01 m</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>2076</td><td>Tack time</td><td>0.1 s</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>2332</td><td>Wind mode</td><td> </td><td>8 bits 
+              
+                  bitfield
+                  <a href="#lookupbit-SIMNET_AP_WIND_MODE">SIMNET_AP_WIND_MODE</a></td></tr><tr><td>2584</td><td>Boat type</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_AP_BOAT_TYPE">SIMNET_AP_BOAT_TYPE</a></td></tr><tr><td>2840</td><td>Tack angle</td><td>0.0054931640625 deg</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3096</td><td>Transition speed</td><td>0.01 m/s</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3099</td><td>Course change confirm angle</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3354</td><td>Rudder gain</td><td>0.01 </td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3610</td><td>Autotrim</td><td> </td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3866</td><td>Counter rudder</td><td>0.01 </td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>4122</td><td>Turn rate</td><td>3.125e-08 rad/s</td><td>32 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>4379</td><td>Track response</td><td> </td><td>8 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>4863</td><td>Backlight level</td><td> </td><td>8 bits 
@@ -26476,6 +26621,9 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>6144</td><td>Compass calibration status</td><td> </td><td>16 bits 
               
                     unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>7444</td><td>Drive voltage</td><td>0.01 V</td><td>16 bits 
+              
+                    unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>9983</td><td>Night mode</td><td> </td><td>8 bits 
               
                   lookup
@@ -26485,16 +26633,43 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>16903</td><td>Race timer duration</td><td>60 s</td><td>32 bits 
               
                     unsigned
-                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>22296</td><td>AP low boat speed</td><td>0.01 m/s</td><td>16 bits 
+                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>22040</td><td>Boat length</td><td>0.1 m</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>22296</td><td>AP low boat speed</td><td>0.01 m/s</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>24852</td><td>Drive engage</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_AP_DRIVE_ENGAGE">SIMNET_AP_DRIVE_ENGAGE</a></td></tr><tr><td>25364</td><td>Minimum rudder</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>30744</td><td>Off heading limit</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>31000</td><td>Init rudder</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_AP_INIT_RUDDER">SIMNET_AP_INIT_RUDDER</a></td></tr><tr><td>31256</td><td>Rudder limit</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>32536</td><td>Cruising speed</td><td>0.01 m/s</td><td>16 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>32789</td><td>Alert bits</td><td> </td><td>64 bits 
               
                   bitfield
-                  <a href="#lookupbit-SIMNET_ALERT_BITFIELD">SIMNET_ALERT_BITFIELD</a></td></tr><tr><td>36871</td><td>Distance unit (small)</td><td> </td><td>8 bits 
+                  <a href="#lookupbit-SIMNET_ALERT_BITFIELD">SIMNET_ALERT_BITFIELD</a></td></tr><tr><td>33051</td><td>Track approach angle</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>36871</td><td>Distance unit (small)</td><td> </td><td>8 bits 
               
                   lookup
-                  <a href="#lookup-SIMNET_DISTANCE_SMALL_UNIT">SIMNET_DISTANCE_SMALL_UNIT</a></td></tr><tr><td>40711</td><td>Race timer auto start</td><td> </td><td>8 bits 
+                  <a href="#lookup-SIMNET_DISTANCE_SMALL_UNIT">SIMNET_DISTANCE_SMALL_UNIT</a></td></tr><tr><td>37144</td><td>Manual speed</td><td>0.01 m/s</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>40711</td><td>Race timer auto start</td><td> </td><td>8 bits 
               
                   lookup
                   <a href="#lookup-OFF_ON">OFF_ON</a></td></tr><tr><td>44079</td><td>Night mode color</td><td> </td><td>8 bits 

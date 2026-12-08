@@ -3437,9 +3437,9 @@ limitations under the License.
       <EnumPair Value="99" Name="Other (no additional information)" />
     </LookupEnumeration>
     <LookupEnumeration Name="SIMNET_ALARM_COMMAND" MaxValue="255">
-      <EnumPair Value="56" Name="Deactivate" />
+      <EnumPair Value="56" Name="Acknowledge" />
       <EnumPair Value="57" Name="Activate" />
-      <EnumPair Value="58" Name="Acknowledge" />
+      <EnumPair Value="58" Name="Deactivate" />
       <EnumPair Value="68" Name="Silence" />
       <EnumPair Value="88" Name="Tack/Gybe Confirm" />
       <EnumPair Value="104" Name="Alarm History" />
@@ -3630,6 +3630,13 @@ limitations under the License.
       <EnumPair Value="287" Name="Track offset active" />
       <EnumPair Value="385" Name="Navigation Not Supported" />
     </LookupEnumeration>
+    <LookupEnumeration Name="SIMNET_AP_BOAT_TYPE" MaxValue="255">
+      <EnumPair Value="0" Name="Sail" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="SIMNET_AP_DRIVE_ENGAGE" MaxValue="255">
+      <EnumPair Value="0" Name="Clutch" />
+      <EnumPair Value="1" Name="Auto" />
+    </LookupEnumeration>
     <LookupEnumeration Name="SIMNET_AP_EVENTS" MaxValue="255">
       <EnumPair Value="2" Name="Follow/Non Follow" />
       <EnumPair Value="6" Name="Standby" />
@@ -3653,6 +3660,10 @@ limitations under the License.
       <EnumPair Value="108" Name="MOB Deactivated" />
       <EnumPair Value="112" Name="Ping port end" />
       <EnumPair Value="113" Name="Ping starboard end" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="SIMNET_AP_INIT_RUDDER" MaxValue="255">
+      <EnumPair Value="0" Name="Actual" />
+      <EnumPair Value="1" Name="Midships" />
     </LookupEnumeration>
     <LookupEnumeration Name="SIMNET_AP_MODE" MaxValue="255">
       <EnumPair Value="2" Name="Heading" />
@@ -4517,8 +4528,14 @@ limitations under the License.
       <BitPair Bit="3" Name="Standby" />
       <BitPair Bit="4" Name="Heading" />
       <BitPair Bit="6" Name="Nav" />
+      <BitPair Bit="7" Name="Awaiting confirmation" />
       <BitPair Bit="8" Name="No Drift" />
       <BitPair Bit="10" Name="Wind" />
+    </LookupBitEnumeration>
+    <LookupBitEnumeration Name="SIMNET_AP_WIND_MODE" MaxValue="7">
+      <BitPair Bit="0" Name="Apparent" />
+      <BitPair Bit="1" Name="True" />
+      <BitPair Bit="2" Name="Auto" />
     </LookupBitEnumeration>
     <LookupBitEnumeration Name="STATION_STATUS" MaxValue="3">
       <BitPair Bit="0" Name="Station in use" />
@@ -4817,9 +4834,12 @@ limitations under the License.
       <EnumFieldType Value="58" Name="Air temperature offset" FieldType="NUMBER" Signed="true" Resolution="0.01" Unit="K" Bits="16"/>
       <EnumFieldType Value="260" Name="True wind high" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="264" Name="Deep water" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m" Bits="16"/>
+      <EnumFieldType Value="265" Name="Rudder calibration starboard" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="516" Name="True wind low" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="517" Name="Low boat speed" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="520" Name="Shallow water" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m" Bits="16"/>
+      <EnumFieldType Value="521" Name="Rudder calibration port" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
+      <EnumFieldType Value="532" Name="Minimum power" FieldType="NUMBER" Signed="false" Unit="%" Bits="8"/>
       <EnumFieldType Value="768" Name="Local field" FieldType="NUMBER" Signed="true" Resolution="0.004" Unit="%" Bits="16"/>
       <EnumFieldType Value="1024" Name="Field angle" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="1280" Name="Heading damping" FieldType="DURATION" Signed="false" Resolution="0.09090909090909091" Unit="s" Bits="16"/>
@@ -4831,7 +4851,23 @@ limitations under the License.
       <EnumFieldType Value="1337" Name="Heel angle damping" FieldType="DURATION" Signed="false" Resolution="0.09090909090909091" Unit="s" Bits="16"/>
       <EnumFieldType Value="1345" Name="Tide damping" FieldType="DURATION" Signed="false" Resolution="0.09090909090909091" Unit="s" Bits="16"/>
       <EnumFieldType Value="1349" Name="True wind speed damping" FieldType="DURATION" Signed="false" Resolution="0.009009009009009009" Unit="s" Bits="16"/>
+      <EnumFieldType Value="1556" Name="Rudder deadband" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="1800" Name="Anchor depth" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m" Bits="16"/>
+      <EnumFieldType Value="2076" Name="Tack time" FieldType="DURATION" Signed="false" Resolution="0.1" Unit="s" Bits="16"/>
+      <EnumFieldType Value="2332" Name="Wind mode" FieldType="BITLOOKUP" Bits="8">
+          <LookupBitEnumeration>SIMNET_AP_WIND_MODE</LookupBitEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="2584" Name="Boat type" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>SIMNET_AP_BOAT_TYPE</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="2840" Name="Tack angle" FieldType="NUMBER" Signed="false" Resolution="0.0054931640625" Unit="deg" Bits="16"/>
+      <EnumFieldType Value="3096" Name="Transition speed" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
+      <EnumFieldType Value="3099" Name="Course change confirm angle" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
+      <EnumFieldType Value="3354" Name="Rudder gain" FieldType="NUMBER" Signed="false" Resolution="0.01" Bits="16"/>
+      <EnumFieldType Value="3610" Name="Autotrim" FieldType="NUMBER" Signed="false" Bits="16"/>
+      <EnumFieldType Value="3866" Name="Counter rudder" FieldType="NUMBER" Signed="false" Resolution="0.01" Bits="16"/>
+      <EnumFieldType Value="4122" Name="Turn rate" FieldType="NUMBER" Signed="true" Resolution="3.125e-08" Unit="rad/s" Bits="32"/>
+      <EnumFieldType Value="4379" Name="Track response" FieldType="NUMBER" Signed="false" Bits="8"/>
       <EnumFieldType Value="4863" Name="Backlight level" FieldType="LOOKUP" Signed="false" Bits="8">
           <LookupEnumeration>SIMNET_BACKLIGHT_LEVEL</LookupEnumeration>
       </EnumFieldType>
@@ -4870,18 +4906,32 @@ limitations under the License.
       </EnumFieldType>
       <EnumFieldType Value="5174" Name="Distance unit (companion)" FieldType="NUMBER" Signed="false" Bits="8"/>
       <EnumFieldType Value="6144" Name="Compass calibration status" FieldType="NUMBER" Signed="false" Bits="16"/>
+      <EnumFieldType Value="7444" Name="Drive voltage" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="V" Bits="16"/>
       <EnumFieldType Value="9983" Name="Night mode" FieldType="LOOKUP" Signed="false" Bits="8">
           <LookupEnumeration>SIMNET_NIGHT_MODE</LookupEnumeration>
       </EnumFieldType>
       <EnumFieldType Value="11524" Name="True wind shift" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="16903" Name="Race timer duration" FieldType="DURATION" Signed="false" Resolution="60" Unit="s" Bits="32"/>
+      <EnumFieldType Value="22040" Name="Boat length" FieldType="NUMBER" Signed="false" Resolution="0.1" Unit="m" Bits="16"/>
       <EnumFieldType Value="22296" Name="AP low boat speed" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
+      <EnumFieldType Value="24852" Name="Drive engage" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>SIMNET_AP_DRIVE_ENGAGE</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="25364" Name="Minimum rudder" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
+      <EnumFieldType Value="30744" Name="Off heading limit" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
+      <EnumFieldType Value="31000" Name="Init rudder" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>SIMNET_AP_INIT_RUDDER</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="31256" Name="Rudder limit" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
+      <EnumFieldType Value="32536" Name="Cruising speed" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="32789" Name="Alert bits" FieldType="BITLOOKUP" Bits="64">
           <LookupBitEnumeration>SIMNET_ALERT_BITFIELD</LookupBitEnumeration>
       </EnumFieldType>
+      <EnumFieldType Value="33051" Name="Track approach angle" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="36871" Name="Distance unit (small)" FieldType="LOOKUP" Signed="false" Bits="8">
           <LookupEnumeration>SIMNET_DISTANCE_SMALL_UNIT</LookupEnumeration>
       </EnumFieldType>
+      <EnumFieldType Value="37144" Name="Manual speed" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="40711" Name="Race timer auto start" FieldType="LOOKUP" Signed="false" Bits="8">
           <LookupEnumeration>OFF_ON</LookupEnumeration>
       </EnumFieldType>
@@ -90745,6 +90795,177 @@ Tried before the general Mercury command/response definition.</Explanation>
     </PGNInfo>
     <PGNInfo>
       <PGN>130850</PGN>
+      <Id>simnetCommandApNonFollowUp</Id>
+      <Description>Simnet: Command AP Non Follow Up</Description>
+      <Priority>2</Priority>
+      <Explanation>Non-follow-up (NFU) steering from a pilot keypad, in Standby: the rudder moves while the key is held. On a press the keypad sends this twice in a row, first with Direction 0xFF and then with the direction; on release it sends it once with 0xFF. Nothing is sent while the key is held. An autopilot addressed by it echoes each one on PGN 130851.</Explanation>
+      <ResearchDoc>navico_alarms_and_commands</ResearchDoc>
+      <Type>Fast</Type>
+      <Complete>false</Complete>
+      <Missing>
+        <MissingAttribute>Interval</MissingAttribute>
+      </Missing>
+      <FieldCount>11</FieldCount>
+      <Length>12</Length>
+      <Fields>
+        <Field>
+          <Order>1</Order>
+          <Id>manufacturerCode</Id>
+          <Name>Manufacturer Code</Name>
+          <Description>Simrad</Description>
+          <BitLength>11</BitLength>
+          <BitOffset>0</BitOffset>
+          <BitStart>0</BitStart>
+          <Match>1857</Match>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>2044</RangeMax>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>MANUFACTURER_CODE</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>2</Order>
+          <Id>reserved</Id>
+          <Name>Reserved</Name>
+          <BitLength>2</BitLength>
+          <BitOffset>11</BitOffset>
+          <BitStart>3</BitStart>
+          <Resolution>1</Resolution>
+          <FieldType>RESERVED</FieldType>
+        </Field>
+        <Field>
+          <Order>3</Order>
+          <Id>industryCode</Id>
+          <Name>Industry Code</Name>
+          <Description>Marine Industry</Description>
+          <BitLength>3</BitLength>
+          <BitOffset>13</BitOffset>
+          <BitStart>5</BitStart>
+          <Match>4</Match>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>6</RangeMax>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>INDUSTRY_CODE</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>4</Order>
+          <Id>address</Id>
+          <Name>Address</Name>
+          <Description>NMEA 2000 address of commanded device</Description>
+          <BitLength>8</BitLength>
+          <BitOffset>16</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>255</RangeMax>
+          <FieldType>ADDRESS</FieldType>
+        </Field>
+        <Field>
+          <Order>5</Order>
+          <Id>reserved5</Id>
+          <Name>Reserved</Name>
+          <BitLength>8</BitLength>
+          <BitOffset>24</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <FieldType>RESERVED</FieldType>
+        </Field>
+        <Field>
+          <Order>6</Order>
+          <Id>networkGroup</Id>
+          <Name>Network Group</Name>
+          <BitLength>8</BitLength>
+          <BitOffset>32</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>252</RangeMax>
+          <UnknownValue>255</UnknownValue>
+          <OutOfRangeValue>254</OutOfRangeValue>
+          <ReservedValue>253</ReservedValue>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>SIMNET_NETWORK_GROUP</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>7</Order>
+          <Id>commandType</Id>
+          <Name>Command Type</Name>
+          <Description>Follow Up</Description>
+          <BitLength>8</BitLength>
+          <BitOffset>40</BitOffset>
+          <BitStart>0</BitStart>
+          <Match>2</Match>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>255</RangeMax>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>SIMNET_EVENT_TYPE</LookupEnumeration>
+          <PartOfPrimaryKey>true</PartOfPrimaryKey>
+        </Field>
+        <Field>
+          <Order>8</Order>
+          <Id>event</Id>
+          <Name>Event</Name>
+          <Description>Non Follow Up mode</Description>
+          <BitLength>8</BitLength>
+          <BitOffset>48</BitOffset>
+          <BitStart>0</BitStart>
+          <Match>13</Match>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>252</RangeMax>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>SIMNET_AP_EVENTS</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>9</Order>
+          <Id>spare9</Id>
+          <Name>Spare</Name>
+          <BitLength>8</BitLength>
+          <BitOffset>56</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <FieldType>SPARE</FieldType>
+        </Field>
+        <Field>
+          <Order>10</Order>
+          <Id>direction</Id>
+          <Name>Direction</Name>
+          <Description>Left rudder (port) or Right rudder (starboard) while the key is pressed; 0xFF (shown as unknown) when it is released</Description>
+          <BitLength>8</BitLength>
+          <BitOffset>64</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>252</RangeMax>
+          <UnknownValue>255</UnknownValue>
+          <OutOfRangeValue>254</OutOfRangeValue>
+          <ReservedValue>253</ReservedValue>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>SIMNET_DIRECTION</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>11</Order>
+          <Id>reserved11</Id>
+          <Name>Reserved</Name>
+          <BitLength>24</BitLength>
+          <BitOffset>72</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <FieldType>RESERVED</FieldType>
+        </Field>
+      </Fields>
+    </PGNInfo>
+    <PGNInfo>
+      <PGN>130850</PGN>
       <Id>simnetCommandApChangeCourse</Id>
       <Description>Simnet: Command AP Change Course</Description>
       <Priority>2</Priority>
@@ -91874,6 +92095,177 @@ Tried before the general Mercury command/response definition.</Explanation>
           <Name>Reserved</Name>
           <BitLength>8</BitLength>
           <BitOffset>88</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <FieldType>RESERVED</FieldType>
+        </Field>
+      </Fields>
+    </PGNInfo>
+    <PGNInfo>
+      <PGN>130851</PGN>
+      <Id>simnetApCommandReplyNonFollowUp</Id>
+      <Description>Simnet: AP command Reply Non Follow Up</Description>
+      <Priority>7</Priority>
+      <Explanation>Reply emitted by the autopilot echoing a 130850 'Command AP Non Follow Up' that was addressed to it, 0.17 to 0.32 s later.</Explanation>
+      <ResearchDoc>navico_alarms_and_commands</ResearchDoc>
+      <Type>Fast</Type>
+      <Complete>false</Complete>
+      <Missing>
+        <MissingAttribute>Interval</MissingAttribute>
+      </Missing>
+      <FieldCount>11</FieldCount>
+      <Length>12</Length>
+      <Fields>
+        <Field>
+          <Order>1</Order>
+          <Id>manufacturerCode</Id>
+          <Name>Manufacturer Code</Name>
+          <Description>Simrad</Description>
+          <BitLength>11</BitLength>
+          <BitOffset>0</BitOffset>
+          <BitStart>0</BitStart>
+          <Match>1857</Match>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>2044</RangeMax>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>MANUFACTURER_CODE</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>2</Order>
+          <Id>reserved</Id>
+          <Name>Reserved</Name>
+          <BitLength>2</BitLength>
+          <BitOffset>11</BitOffset>
+          <BitStart>3</BitStart>
+          <Resolution>1</Resolution>
+          <FieldType>RESERVED</FieldType>
+        </Field>
+        <Field>
+          <Order>3</Order>
+          <Id>industryCode</Id>
+          <Name>Industry Code</Name>
+          <Description>Marine Industry</Description>
+          <BitLength>3</BitLength>
+          <BitOffset>13</BitOffset>
+          <BitStart>5</BitStart>
+          <Match>4</Match>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>6</RangeMax>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>INDUSTRY_CODE</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>4</Order>
+          <Id>address</Id>
+          <Name>Address</Name>
+          <Description>NMEA 2000 address of the autopilot that ran the command</Description>
+          <BitLength>8</BitLength>
+          <BitOffset>16</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>255</RangeMax>
+          <FieldType>ADDRESS</FieldType>
+        </Field>
+        <Field>
+          <Order>5</Order>
+          <Id>reserved5</Id>
+          <Name>Reserved</Name>
+          <BitLength>8</BitLength>
+          <BitOffset>24</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <FieldType>RESERVED</FieldType>
+        </Field>
+        <Field>
+          <Order>6</Order>
+          <Id>networkGroup</Id>
+          <Name>Network Group</Name>
+          <BitLength>8</BitLength>
+          <BitOffset>32</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>252</RangeMax>
+          <UnknownValue>255</UnknownValue>
+          <OutOfRangeValue>254</OutOfRangeValue>
+          <ReservedValue>253</ReservedValue>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>SIMNET_NETWORK_GROUP</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>7</Order>
+          <Id>commandType</Id>
+          <Name>Command Type</Name>
+          <Description>Follow Up</Description>
+          <BitLength>8</BitLength>
+          <BitOffset>40</BitOffset>
+          <BitStart>0</BitStart>
+          <Match>2</Match>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>255</RangeMax>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>SIMNET_EVENT_TYPE</LookupEnumeration>
+          <PartOfPrimaryKey>true</PartOfPrimaryKey>
+        </Field>
+        <Field>
+          <Order>8</Order>
+          <Id>event</Id>
+          <Name>Event</Name>
+          <Description>Non Follow Up mode</Description>
+          <BitLength>8</BitLength>
+          <BitOffset>48</BitOffset>
+          <BitStart>0</BitStart>
+          <Match>13</Match>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>252</RangeMax>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>SIMNET_AP_EVENTS</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>9</Order>
+          <Id>spare9</Id>
+          <Name>Spare</Name>
+          <BitLength>8</BitLength>
+          <BitOffset>56</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <FieldType>SPARE</FieldType>
+        </Field>
+        <Field>
+          <Order>10</Order>
+          <Id>direction</Id>
+          <Name>Direction</Name>
+          <Description>Left rudder (port) or Right rudder (starboard) while the key is pressed; 0xFF (shown as unknown) when it is released</Description>
+          <BitLength>8</BitLength>
+          <BitOffset>64</BitOffset>
+          <BitStart>0</BitStart>
+          <Resolution>1</Resolution>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>252</RangeMax>
+          <UnknownValue>255</UnknownValue>
+          <OutOfRangeValue>254</OutOfRangeValue>
+          <ReservedValue>253</ReservedValue>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>SIMNET_DIRECTION</LookupEnumeration>
+        </Field>
+        <Field>
+          <Order>11</Order>
+          <Id>reserved11</Id>
+          <Name>Reserved</Name>
+          <BitLength>24</BitLength>
+          <BitOffset>72</BitOffset>
           <BitStart>0</BitStart>
           <Resolution>1</Resolution>
           <FieldType>RESERVED</FieldType>

@@ -285,6 +285,11 @@ FieldType fieldTypeList[] = {
      .baseFieldType = "UFIX16",
      .resolution = 0.001},
 
+    {.name = "UFIX16_2",
+     .description = "Fixed point unsigned with 2 digits resolution",
+     .baseFieldType = "UFIX16",
+     .resolution = 0.01},
+
     {.name = "UFIX8_2",
      .description = "Fixed point unsigned with 2 digits resolution",
      .baseFieldType = "UFIX8",
@@ -339,6 +344,14 @@ FieldType fieldTypeList[] = {
      .baseFieldType = "FIX16",
      .unit = "deg",
      .resolution = 0.1,
+     .physical = &ANGLE},
+
+    {.name = "ANGLE_UFIX16_BAM",
+     .description = "Angle, binary angular measure",
+     .encodingDescription = "Angle in units of 360/65536 degree; the full 16-bit range is one turn",
+     .baseFieldType = "UFIX16",
+     .unit = "deg",
+     .resolution = 0.0054931640625,
      .physical = &ANGLE},
 
     {.name = "ANGLE_FIX8_DEG",

@@ -2,14 +2,16 @@ name: SIMNET_ALARM_COMMAND
 kind: pair
 bits: 8
 values:
-  56: Deactivate
+  56: Acknowledge
   57: Activate
-  58: Acknowledge
+  58: Deactivate
   68: Silence
   88: Tack/Gybe Confirm
   104: Alarm History
   107: MOB Activated
   108: MOB Cancelled
 valueNotes:
+  56: sent by the display on which the user acknowledges the alarm; see #1234
+  58: sent by the device that raised the alarm once its cause has ended, acknowledged or not; see #1234
   88: no Alarm ID; the AP48 head brackets each 130850 Command AP Tack with this (confirm prompt shown/cleared)
   107: broadcast to all groups, no Alarm ID; the MOB position rides the standard PGN 127233

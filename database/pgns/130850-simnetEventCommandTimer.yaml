@@ -2,7 +2,7 @@ pgn: 130850
 id: simnetEventCommandTimer
 description: 'Simnet: Event Command: Timer'
 type: Fast
-variantOrder: 9
+variantOrder: 10
 priority: 2
 missing:
 - Fields

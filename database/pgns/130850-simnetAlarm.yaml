@@ -2,7 +2,7 @@ pgn: 130850
 id: simnetAlarm
 description: 'Simnet: Alarm'
 type: Fast
-variantOrder: 10
+variantOrder: 11
 priority: 2
 interval: irregular
 missing:
@@ -103,7 +103,29 @@ samples:
     address: 255
     networkGroup: "Default"
     eventType: "Alarm"
-    command: "Deactivate"
+    command: "Acknowledge"
     alarmId: "Heading missing"
     f: 1
+    g: 0
+- raw: "2026-11-16-15:08:01.918,2,130850,18,255,12,41,9f,ff,ff,01,ff,38,00,15,00,04,00"  # from canboat/canboat#1234: user acknowledges on a Triton2
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 255
+    networkGroup: "Default"
+    eventType: "Alarm"
+    command: "Acknowledge"
+    alarmId: "Nav data missing"
+    f: 4
+    g: 0
+- raw: "2026-11-16-15:06:55.187,2,130850,4,255,12,41,9f,ff,ff,01,ff,3a,00,15,00,04,00"  # from canboat/canboat#1234: the NAC-3 clears its alarm
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 255
+    networkGroup: "Default"
+    eventType: "Alarm"
+    command: "Deactivate"
+    alarmId: "Nav data missing"
+    f: 4
     g: 0
