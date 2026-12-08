@@ -395,6 +395,34 @@ fields then appear on other displays). A *partial* reset of a single field on a
 display does **not** go on the wire — only the enable/disable and full-reset
 commands are broadcast.
 
+### Timer state — PGN 65305, report 23 (Simnet: Sailing Processor Status)
+
+A B&G sailing processor broadcasts its state once a second as PGN 65305 report
+23. Its `Flags` word shows whether the race timer runs (bit 0) and which trip
+logs are enabled (bits 2 and 3), so a listener can follow the timers without
+having seen the 130850 commands. The race timer bit is set in the
+`simrad_event_timer_start` and `…_stop` captures and in no other sample.
+
+The same word also tells which processor sent it. The Triton2 display picks
+the name from five bits by precedence, so canboat leaves those bits unnamed
+("Processor bit 4" and so on) and the name is worked out like this (#1236):
+
+| Bits set (first rule that applies) | Processor |
+|---|---|
+| 9 | WTP3 |
+| 11 and 7 | Hercules WTP |
+| 11 and 4 | Hercules |
+| 11 | Triton Edge |
+| 7 and 10 | H3000 - Hercules |
+| 7 | H5000 - Performance |
+| 4 | H5000 - Hercules |
+| 10 | H3000 - Hydra |
+| none of these | H5000 - Hydra |
+
+In the samples: a Triton Edge sends bit 11 alone (`bandg_tritonedge.raw`), a
+Hercules bits 4, 8 and 11 (`navico-source-selection.raw`), and an H5000
+Performance bits 4 and 7 (`h5000-settings-dumps.raw`).
+
 ## Man overboard — PGN 130850 + 127233
 
 A man-overboard is an alarm-class event (byte 5 = 255) with byte 6 = **107 MOB

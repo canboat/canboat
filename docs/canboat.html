@@ -3353,9 +3353,11 @@ limitations under the License.
             PGN 65305
             - Simnet: Sailing Processor Status</h3><p>
               This PGN description applies when the following field(s) match:
-              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Report</td><td>23</td></tr></table></p><p>This PGN has been seen to be reported by a Sailing Processor.</p><p>
+              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Report</td><td>23</td></tr></table></p><p>Broadcast once a second by a B&amp;G sailing processor (Triton Edge, Hercules, H5000, H3000, WTP3). Flags is a little-endian 32-bit word. Bit 0 is set while the race timer runs, bits 2 and 3 while trip 1 and trip 2 are enabled. A B&amp;G Triton2 display reads bits 5 and 6 as "start line end position is fresh" (otherwise it shows the position as stale) and bit 8 as "do not damp water speed locally". Bits 4, 7, 9, 10 and 11 together tell which processor this is, by precedence: bit 9 = WTP3; else bit 11 = Hercules WTP if bit 7, Hercules if bit 4, otherwise Triton Edge; else bit 7 = H3000 - Hercules if bit 10, otherwise H5000 - Performance; else bit 4 = H5000 - Hercules; else bit 10 = H3000 - Hydra; otherwise H5000 - Hydra. Bit 1 and bits 12-31 are not used by the Triton2.</p><p>
+              For a detailed explanation see:
+              <a href="navico_alarms_and_commands.html">navico_alarms_and_commands.html</a></p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
-                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li></ul></p><p>
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li></ul></p><p>
             This
              single-frame 
             PGN is
@@ -3380,8 +3382,10 @@ limitations under the License.
                   Sailing Processor Status</td><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                       lookup
-                      <a href="#lookup-SIMNET_DEVICE_REPORT">SIMNET_DEVICE_REPORT</a></td><td>true</td></tr><tr><td>6</td><td>Data</td><td/><td/><td>32 bits
-                  <a href="#ft-BINARY">BINARY</a></td><td/></tr></table><h3 id="pgn-65306">0xFF1A:
+                      <a href="#lookup-SIMNET_DEVICE_REPORT">SIMNET_DEVICE_REPORT</a></td><td>true</td></tr><tr><td>6</td><td>Flags</td><td/><td><div class="xs">0 .. 4294967295</div></td><td>32 bits
+                  
+                      bitfield
+                      <a href="#lookupbit-SIMNET_SAILING_PROCESSOR_FLAGS">SIMNET_SAILING_PROCESSOR_FLAGS</a></td><td/></tr></table><h3 id="pgn-65306">0xFF1A:
             PGN 65306
             - BEP Marine: Proprietary PGN 65306</h3><p>
               This PGN description applies when the following field(s) match:
@@ -25759,7 +25763,9 @@ Tried before the general Mercury command/response definition.</p><p>
         (0 - 2^15-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>3</td><td>Standby</td></tr><tr><td>4</td><td>Heading</td></tr><tr><td>6</td><td>Nav</td></tr><tr><td>7</td><td>Awaiting confirmation</td></tr><tr><td>8</td><td>No Drift</td></tr><tr><td>10</td><td>Wind</td></tr></table><h3 id="lookupbit-SIMNET_AP_WIND_MODE">SIMNET_AP_WIND_MODE
         (0 - 2^7-1)
-      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Apparent</td></tr><tr><td>1</td><td>True</td></tr><tr><td>2</td><td>Auto</td></tr></table><h3 id="lookupbit-STATION_STATUS">STATION_STATUS
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Apparent</td></tr><tr><td>1</td><td>True</td></tr><tr><td>2</td><td>Auto</td></tr></table><h3 id="lookupbit-SIMNET_SAILING_PROCESSOR_FLAGS">SIMNET_SAILING_PROCESSOR_FLAGS
+        (0 - 2^31-1)
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Race timer running</td></tr><tr><td>2</td><td>Trip 1 enabled</td></tr><tr><td>3</td><td>Trip 2 enabled</td></tr><tr><td>4</td><td>Processor bit 4</td></tr><tr><td>5</td><td>Port start line position fresh</td></tr><tr><td>6</td><td>Starboard start line position fresh</td></tr><tr><td>7</td><td>Processor bit 7</td></tr><tr><td>8</td><td>Local water speed damping disabled</td></tr><tr><td>9</td><td>Processor bit 9</td></tr><tr><td>10</td><td>Processor bit 10</td></tr><tr><td>11</td><td>Processor bit 11</td></tr></table><h3 id="lookupbit-STATION_STATUS">STATION_STATUS
         (0 - 2^3-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Station in use</td></tr><tr><td>1</td><td>Low SNR</td></tr><tr><td>2</td><td>Cycle Error</td></tr><tr><td>3</td><td>Blink</td></tr></table><h3 id="lookupbit-THRUSTER_CONTROL_EVENTS">THRUSTER_CONTROL_EVENTS
         (0 - 2^7-1)
