@@ -274,6 +274,27 @@ Reply: 41 9F FF &lt;instance&gt; FF &lt;b5&gt; &lt;group&gt; &lt;key lo&gt; &lt;
 </tbody>
 </table>
 <p>The trip enable/disable commands carry the trip index in the parameter bytes, and a trip started on one display is picked up network-wide (the distance/time/average fields then appear on other displays). A <em>partial</em> reset of a single field on a display does <strong>not</strong> go on the wire — only the enable/disable and full-reset commands are broadcast.</p>
+<h3 id="timer-state-pgn-65305-report-23-simnet-sailing-processor-status">Timer state — PGN 65305, report 23 (Simnet: Sailing Processor Status)</h3>
+<p>A B&amp;G sailing processor broadcasts its state once a second as PGN 65305 report 23. Its <code>Data</code> field (shown as "Flags") shows whether the race timer runs (bit 0) and which trip logs are enabled (bits 2 and 3), so a listener can follow the timers without having seen the 130850 commands. The race timer bit is set in the <code>simrad_event_timer_start</code> and <code>…_stop</code> captures and in no other sample.</p>
+<p>The same word also tells which processor sent it. The Triton2 display picks the name from five bits by precedence, so canboat leaves those bits unnamed ("Processor bit 4" and so on) and the name is worked out like this (#1236):</p>
+<table>
+<thead><tr>
+<th>Bits set (first rule that applies)</th>
+<th>Processor</th>
+</tr></thead>
+<tbody>
+<tr><td>9</td><td>WTP3</td></tr>
+<tr><td>11 and 7</td><td>Hercules WTP</td></tr>
+<tr><td>11 and 4</td><td>Hercules</td></tr>
+<tr><td>11</td><td>Triton Edge</td></tr>
+<tr><td>7 and 10</td><td>H3000 - Hercules</td></tr>
+<tr><td>7</td><td>H5000 - Performance</td></tr>
+<tr><td>4</td><td>H5000 - Hercules</td></tr>
+<tr><td>10</td><td>H3000 - Hydra</td></tr>
+<tr><td>none of these</td><td>H5000 - Hydra</td></tr>
+</tbody>
+</table>
+<p>In the samples: a Triton Edge sends bit 11 alone (<code>bandg_tritonedge.raw</code>), a Hercules bits 4, 8 and 11 (<code>navico-source-selection.raw</code>), and an H5000 Performance bits 4 and 7 (<code>h5000-settings-dumps.raw</code>).</p>
 <h2 id="man-overboard-pgn-130850-127233">Man overboard — PGN 130850 + 127233</h2>
 <p>A man-overboard is an alarm-class event (byte 5 = 255) with byte 6 = <strong>107 MOB Activated</strong> / <strong>108 MOB Cancelled</strong>, broadcast to all groups (byte 4 = <code>0xff</code>, no alarm id). Unlike depth/wind alarms — which burst from several devices — the MOB is emitted only by the <strong>originating display</strong> and is not re-broadcast by the other devices.</p>
 <p>The MOB <strong>position</strong> does not ride 130850; it rides the standard NMEA 2000 PGN <strong>127233 (Man Overboard Notification)</strong>, emitted by the same source at the same instant. So a complete MOB is a <em>pair</em>: 130850 carries the lifecycle (Activated/Cancelled) and 127233 carries the latitude/longitude. To follow a MOB in a capture, watch for the 130850 <code>MOB Activated</code> and read the position from the paired 127233.</p>

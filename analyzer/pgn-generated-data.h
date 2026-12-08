@@ -1719,7 +1719,7 @@ Pgn pgnList[] = {
 
     {"Simnet: Sailing Processor Status",
      65305,
-     PACKET_FIELDS_UNKNOWN | PACKET_FIELD_LENGTHS_UNKNOWN | PACKET_RESOLUTION_UNKNOWN,
+     PACKET_FIELDS_UNKNOWN,
      PACKET_SINGLE,
      {
       {.name = "Manufacturer Code", .camelName = "manufacturerCode", .fieldType = "LOOKUP", .size = 11, .resolution = 1.0, .hasMatchValue = true, .matchValue = 1857, .description = "Simrad", .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupMANUFACTURER_CODE, .lookup.name = "MANUFACTURER_CODE"},
@@ -1727,11 +1727,12 @@ Pgn pgnList[] = {
       {.name = "Industry Code", .camelName = "industryCode", .fieldType = "LOOKUP", .size = 3, .resolution = 1.0, .hasMatchValue = true, .matchValue = 4, .description = "Marine Industry", .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupINDUSTRY_CODE, .lookup.name = "INDUSTRY_CODE"},
       {.name = "Model", .camelName = "model", .fieldType = "LOOKUP", .size = 8, .resolution = 1.0, .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupSIMNET_DEVICE_MODEL, .lookup.name = "SIMNET_DEVICE_MODEL"},
       {.name = "Report", .camelName = "report", .fieldType = "LOOKUP", .size = 8, .resolution = 1.0, .hasMatchValue = true, .matchValue = 23, .description = "Sailing Processor Status", .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupSIMNET_DEVICE_REPORT, .lookup.name = "SIMNET_DEVICE_REPORT", .partOfPrimaryKey = true},
-      {.name = "Data", .camelName = "data", .fieldType = "BINARY", .size = 32, .resolution = 1.0}
+      {.name = "Flags", .camelName = "data", .fieldType = "BITLOOKUP", .size = 32, .resolution = 1.0, .lookup.type = LOOKUP_TYPE_BIT, LOOKUP_BIT_MEMBER = lookupSIMNET_SAILING_PROCESSOR_FLAGS, .lookup.name = "SIMNET_SAILING_PROCESSOR_FLAGS"}
      },
      .camelDescription = "simnetSailingProcessorStatus",
      .interval = 1000,
-     .explanation = "This PGN has been seen to be reported by a Sailing Processor."},
+     .explanation = "Broadcast once a second by a B&G sailing processor (Triton Edge, Hercules, H5000, H3000, WTP3). Flags is a little-endian 32-bit word. Bit 0 is set while the race timer runs, bits 2 and 3 while trip 1 and trip 2 are enabled. A B&G Triton2 display reads bits 5 and 6 as \"start line end position is fresh\" (otherwise it shows the position as stale) and bit 8 as \"do not damp water speed locally\". Bits 4, 7, 9, 10 and 11 together tell which processor this is, by precedence: bit 9 = WTP3; else bit 11 = Hercules WTP if bit 7, Hercules if bit 4, otherwise Triton Edge; else bit 7 = H3000 - Hercules if bit 10, otherwise H5000 - Performance; else bit 4 = H5000 - Hercules; else bit 10 = H3000 - Hydra; otherwise H5000 - Hydra. Bit 1 and bits 12-31 are not used by the Triton2.",
+     .researchDoc = "navico_alarms_and_commands"},
 
     {"BEP Marine: Proprietary PGN 65306",
      65306,

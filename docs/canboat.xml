@@ -4537,6 +4537,19 @@ limitations under the License.
       <BitPair Bit="1" Name="True" />
       <BitPair Bit="2" Name="Auto" />
     </LookupBitEnumeration>
+    <LookupBitEnumeration Name="SIMNET_SAILING_PROCESSOR_FLAGS" MaxValue="31">
+      <BitPair Bit="0" Name="Race timer running" />
+      <BitPair Bit="2" Name="Trip 1 enabled" />
+      <BitPair Bit="3" Name="Trip 2 enabled" />
+      <BitPair Bit="4" Name="Processor bit 4" />
+      <BitPair Bit="5" Name="Port start line position fresh" />
+      <BitPair Bit="6" Name="Starboard start line position fresh" />
+      <BitPair Bit="7" Name="Processor bit 7" />
+      <BitPair Bit="8" Name="Local water speed damping disabled" />
+      <BitPair Bit="9" Name="Processor bit 9" />
+      <BitPair Bit="10" Name="Processor bit 10" />
+      <BitPair Bit="11" Name="Processor bit 11" />
+    </LookupBitEnumeration>
     <LookupBitEnumeration Name="STATION_STATUS" MaxValue="3">
       <BitPair Bit="0" Name="Station in use" />
       <BitPair Bit="1" Name="Low SNR" />
@@ -16171,13 +16184,12 @@ limitations under the License.
       <PGN>65305</PGN>
       <Id>simnetSailingProcessorStatus</Id>
       <Description>Simnet: Sailing Processor Status</Description>
-      <Explanation>This PGN has been seen to be reported by a Sailing Processor.</Explanation>
+      <Explanation>Broadcast once a second by a B&amp;G sailing processor (Triton Edge, Hercules, H5000, H3000, WTP3). Flags is a little-endian 32-bit word. Bit 0 is set while the race timer runs, bits 2 and 3 while trip 1 and trip 2 are enabled. A B&amp;G Triton2 display reads bits 5 and 6 as &quot;start line end position is fresh&quot; (otherwise it shows the position as stale) and bit 8 as &quot;do not damp water speed locally&quot;. Bits 4, 7, 9, 10 and 11 together tell which processor this is, by precedence: bit 9 = WTP3; else bit 11 = Hercules WTP if bit 7, Hercules if bit 4, otherwise Triton Edge; else bit 7 = H3000 - Hercules if bit 10, otherwise H5000 - Performance; else bit 4 = H5000 - Hercules; else bit 10 = H3000 - Hydra; otherwise H5000 - Hydra. Bit 1 and bits 12-31 are not used by the Triton2.</Explanation>
+      <ResearchDoc>navico_alarms_and_commands</ResearchDoc>
       <Type>Single</Type>
       <Complete>false</Complete>
       <Missing>
         <MissingAttribute>Fields</MissingAttribute>
-        <MissingAttribute>FieldLengths</MissingAttribute>
-        <MissingAttribute>Resolution</MissingAttribute>
       </Missing>
       <FieldCount>6</FieldCount>
       <Length>8</Length>
@@ -16262,12 +16274,15 @@ limitations under the License.
         <Field>
           <Order>6</Order>
           <Id>data</Id>
-          <Name>Data</Name>
+          <Name>Flags</Name>
           <BitLength>32</BitLength>
           <BitOffset>32</BitOffset>
           <BitStart>0</BitStart>
           <Resolution>1</Resolution>
-          <FieldType>BINARY</FieldType>
+          <RangeMin>0</RangeMin>
+          <RangeMax>4294967295</RangeMax>
+          <FieldType>BITLOOKUP</FieldType>
+          <LookupBitEnumeration>SIMNET_SAILING_PROCESSOR_FLAGS</LookupBitEnumeration>
         </Field>
       </Fields>
     </PGNInfo>
