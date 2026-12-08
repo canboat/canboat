@@ -403,9 +403,28 @@ fn decode_bits(
                                         .find(|(v, _)| *v == e.raw)
                                         .map(|(_, n)| n.clone())
                                 });
-                                Value::Lookup {
-                                    value: e.raw,
-                                    name: nm,
+                                // An unnamed value in the top-of-range sentinels of
+                                // its width is "not available", as both runtime
+                                // decoders read it (unnamed_dynamic_lookup_value in
+                                // the Rust engine, the lookup sentinels in C).
+                                let reserved: u64 = match vbits {
+                                    8.. => 3,
+                                    4.. => 2,
+                                    2.. => 1,
+                                    _ => 0,
+                                };
+                                let top = if vbits >= 64 {
+                                    u64::MAX
+                                } else {
+                                    (1u64 << vbits) - 1
+                                };
+                                if nm.is_none() && e.raw > top - reserved {
+                                    Value::Unavailable
+                                } else {
+                                    Value::Lookup {
+                                        value: e.raw,
+                                        name: nm,
+                                    }
                                 }
                             }
                             None => Value::Unavailable,

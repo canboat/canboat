@@ -219,7 +219,7 @@ Reply: 41 9F FF &lt;instance&gt; FF &lt;b5&gt; &lt;group&gt; &lt;key lo&gt; &lt;
 <li>While the cause holds, the NAC-3 repeats <code>Activate</code> about every 8.8 s, each followed within about 1 ms by the 130856 text.</li>
 <li>A user acknowledgement on one display is one <code>Acknowledge</code> from that display. The NAC-3 keeps repeating <code>Activate</code> after it, until the cause ends.</li>
 <li>When the cause ends the NAC-3 sends <code>Deactivate</code>, acknowledged or not.</li>
-<li>Helm displays sometimes send a <code>Deactivate</code> of their own, 40–55 s after the acknowledgement, followed by a 130846 "Alert bits" (key 32789). Which display does this, and why, is not determined.</li>
+<li>Helm displays sometimes send a <code>Deactivate</code> of their own, 40–55 s after the acknowledgement, followed by a 130846 "Alert bits" (see below). Which display does this, and why, is not determined.</li>
 <li>A Zeus SR-10 MFD repeated <code>Acknowledge</code> every 17–18 s for an alarm the NAC-3 kept raising.</li>
 <li>The last two bytes (canboat's <code>F</code> and <code>G</code>) stay the same for one alarm id; <code>F</code> is 1 to 4. Meaning not determined.</li>
 </ul>
@@ -239,8 +239,8 @@ Reply: 41 9F FF &lt;instance&gt; FF &lt;b5&gt; &lt;group&gt; &lt;key lo&gt; &lt;
 </tbody>
 </table>
 <p>So an autopilot may number some alarms differently from the displays. Read the 130856 text that follows the command when the id and the source disagree.</p>
-<h3 id="which-alarms-are-switched-on-130846-key-32789-alert-bits">Which alarms are switched on — 130846 key 32789 "Alert bits"</h3>
-<p>A display broadcasts which autopilot alarms are switched on in its menu as a 130846 Set of key 32789 (<code>41 9F FF FF 01 FF FF 15 80 01 08</code> + 8 bytes). The first seven bytes hold 28 two-bit fields: field <em>n</em> is bits 2*n*–2*n*+1, <code>01</code> = on, <code>00</code> = off. canboat's <code>SIMNET_ALERT_BITFIELD</code> names the lower bit of each field. Switching each alarm off and on in a Triton2 menu confirmed fields 3–18 and 21–25 against those names (#1234). "Low boat speed" and "True wind shift" are not in this bit field: they are 130845 keys of their own (22296 "AP low boat speed", where 0 switches the alarm off, and 11524 "True wind shift").</p>
+<h3 id="which-alarms-are-switched-on-130846-alert-bits">Which alarms are switched on — 130846 "Alert bits"</h3>
+<p>A display broadcasts which autopilot alarms are switched on in its menu as a 130846 Set (<code>41 9F FF FF 01 FF FF 15 80 01 08</code> + 8 bytes). Its key bytes are <code>FF 15 80</code>: group <code>FF</code>, key <code>0x8015</code>, the 24-bit key 8394239. canboat's <code>SIMNET_KEY_VALUE</code> has "Alert bits" as 32789 (<code>15 80 00</code> on the wire), which no capture we have contains, so these frames decode with a numeric key and a raw value. Naming 8394239 needs 24-bit key-value keys in the schema, as the profile names above do. The first seven bytes hold 28 two-bit fields: field <em>n</em> is bits 2*n*–2*n*+1, <code>01</code> = on, <code>00</code> = off. canboat's <code>SIMNET_ALERT_BITFIELD</code> names the lower bit of each field. Switching each alarm off and on in a Triton2 menu confirmed fields 3–18 and 21–25 against those names (#1234). "Low boat speed" and "True wind shift" are not in this bit field: they are 130845 keys of their own (22296 "AP low boat speed", where 0 switches the alarm off, and 11524 "True wind shift").</p>
 <h3 id="the-alarm-record-pgn-130825-navico-alarm">The alarm record — PGN 130825 (Navico: Alarm)</h3>
 <p>The alarm <em>status</em> is a small fixed record:</p>
 <table>
