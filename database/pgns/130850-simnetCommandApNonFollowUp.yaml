@@ -1,0 +1,109 @@
+pgn: 130850
+id: simnetCommandApNonFollowUp
+description: 'Simnet: Command AP Non Follow Up'
+type: Fast
+variantOrder: 8
+priority: 2
+explanation: 'Non-follow-up (NFU) steering from a pilot keypad, in Standby: the rudder moves while the key is held. On a press
+  the keypad sends this twice in a row, first with Direction 0xFF and then with the direction; on release it sends it once with
+  0xFF. Nothing is sent while the key is held. An autopilot addressed by it echoes each one on PGN 130851.'
+researchDoc: navico_alarms_and_commands
+notes: 'Triton2 Pilot Keypad to a B&G NAC-3, canboat/canboat#1234; the 2011 sample is from merrimac-actisense-serial-2011.raw.'
+fields:
+- id: manufacturerCode
+  name: Manufacturer Code
+  type: LOOKUP
+  bits: 11
+  description: Simrad
+  match: 1857
+  lookup: MANUFACTURER_CODE
+- id: reserved
+  name: Reserved
+  type: RESERVED
+  bits: 2
+- id: industryCode
+  name: Industry Code
+  type: LOOKUP
+  bits: 3
+  description: Marine Industry
+  match: 4
+  lookup: INDUSTRY_CODE
+- id: address
+  name: Address
+  type: ADDRESS
+  description: NMEA 2000 address of commanded device
+- id: reserved5
+  name: Reserved
+  type: RESERVED
+  bits: 8
+- id: networkGroup
+  name: Network Group
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_NETWORK_GROUP
+- id: commandType
+  name: Command Type
+  type: LOOKUP
+  bits: 8
+  description: Follow Up
+  match: 2
+  lookup: SIMNET_EVENT_TYPE
+  primaryKey: true
+- id: event
+  name: Event
+  type: LOOKUP
+  bits: 8
+  description: Non Follow Up mode
+  match: 13
+  lookup: SIMNET_AP_EVENTS
+- id: spare9
+  name: Spare
+  type: SPARE
+  bits: 8
+- id: direction
+  name: Direction
+  type: LOOKUP
+  bits: 8
+  description: Left rudder (port) or Right rudder (starboard) while the key is pressed; 0xFF (shown as unknown) when it is released
+  lookup: SIMNET_DIRECTION
+- id: reserved11
+  name: Reserved
+  type: RESERVED
+  bits: 24
+samples:
+- raw: "2026-11-16-15:31:58.402,2,130850,2,255,12,41,9f,04,ff,ff,02,0d,00,ff,00,00,00"  # from canboat/canboat#1234: key pressed, first message
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 4
+    networkGroup: ~
+    commandType: "Follow Up"
+    event: "Non Follow Up mode"
+    direction: ~
+- raw: "2026-11-16-15:31:58.403,2,130850,2,255,12,41,9f,04,ff,ff,02,0d,00,04,00,00,00"  # from canboat/canboat#1234: port key pressed
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 4
+    networkGroup: ~
+    commandType: "Follow Up"
+    event: "Non Follow Up mode"
+    direction: "Left rudder (port)"
+- raw: "2026-11-16-15:32:14.616,2,130850,2,255,12,41,9f,04,ff,ff,02,0d,00,05,00,00,00"  # from canboat/canboat#1234: starboard key pressed
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 4
+    networkGroup: ~
+    commandType: "Follow Up"
+    event: "Non Follow Up mode"
+    direction: "Right rudder (starboard)"
+- raw: "2023-01-01-00:00:00.000,2,130850,10,255,12,41,9f,02,ff,ff,02,0d,00,04,ff,ff,ff"  # from merrimac-actisense-serial-2011.raw
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 2
+    networkGroup: ~
+    commandType: "Follow Up"
+    event: "Non Follow Up mode"
+    direction: "Left rudder (port)"

@@ -208,6 +208,82 @@ with the value just chosen.
 
 See #730 (and #727 for the shared Section 10 SSI/token/value wire shape).
 
+### Autopilot settings — PGN 130845 (Simnet: Key Value)
+
+A B&G NAC-3 autopilot computer keeps its settings as 130845 keys, which a
+display reads (Operation 0), sets (1) and gets a reply for (2). Values that do
+not fit in four bytes go in 130846 instead. All of this is from #1234: a NAC-3
+(firmware 1.1.07.02) with Triton2 displays, each value compared with the
+Triton2 menu.
+
+The frames:
+
+```
+Read:  41 9F <device> <instance> FF FF <group> <key lo> <key hi> 00 FF FF FF FF
+Reply: 41 9F FF <instance> FF <b5> <group> <key lo> <key hi> 02 <value, 4 bytes LE>
+```
+
+- The NAC-3 and its rudder feedback node put `FF` in the Address byte of a reply.
+  A Simrad RF25 rudder feedback unit puts its own address there.
+- The Source byte (`b5`) of a reply is the same for every reply of one key, but
+  differs between keys (for example `20` for 2584 and `03` for 3096). Its meaning
+  is not determined.
+- A display writes a one-byte setting as one byte followed by `FF FF FF`, and a
+  two-byte one with `FF FF`. A value read back can keep that padding: 3610
+  "Autotrim", instance 1, read back as `48 01 FF FF`.
+- **Instance is the steering profile.** The NAC-3 keeps six (0–5) for the keys
+  marked "per profile". With boat type Sail the Triton2 shows only two of them:
+  "Low speed" is instance 0 and "High speed" is instance 1. A display sets most
+  keys with instance `FF`, and names the instance when it changes one profile.
+
+| Key | Group/key | Name | Unit | Per profile |
+|---:|---|---|---|---|
+| 265 | 09/0001 | Rudder calibration starboard | angle (signed) | |
+| 521 | 09/0002 | Rudder calibration port | angle (signed, negative) | |
+| 532 | 14/0002 | Minimum power | % | |
+| 1556 | 14/0006 | Rudder deadband | angle; 0 = Auto | |
+| 7444 | 14/001D | Drive voltage | 0.01 V | |
+| 24852 | 14/0061 | Drive engage | 0 = Clutch, 1 = Auto | |
+| 25364 | 14/0063 | Minimum rudder | angle | |
+| 2584 | 18/000A | Boat type | 0 = Sail | |
+| 2840 | 18/000B | Tack angle | 360/65536 degree | yes |
+| 3096 | 18/000C | Transition speed | 0.01 m/s | |
+| 22040 | 18/0056 | Boat length | 0.1 m | |
+| 22296 | 18/0057 | AP low boat speed (alarm threshold; 0 = off) | 0.01 m/s | |
+| 30744 | 18/0078 | Off heading limit | angle | yes |
+| 31000 | 18/0079 | Init rudder | 0 = Actual, 1 = Midships | yes |
+| 31256 | 18/007A | Rudder limit | angle | yes |
+| 32536 | 18/007F | Cruising speed | 0.01 m/s | |
+| 37144 | 18/0091 | Manual speed | 0.01 m/s | |
+| 3354 | 1A/000D | Rudder gain | 0.01 | yes |
+| 3610 | 1A/000E | Autotrim | raw; likely 0.1 s, not checked | yes |
+| 3866 | 1A/000F | Counter rudder | 0.01 | yes |
+| 4122 | 1A/0010 | Turn rate | 3.125e-8 rad/s, 4 bytes | yes |
+| 3099 | 1B/000C | Course change confirm angle | angle | yes |
+| 4379 | 1B/0011 | Track response | the menu value, one byte | yes |
+| 33051 | 1B/0081 | Track approach angle | angle | yes |
+| 2076 | 1C/0008 | Tack time | 0.1 s | yes |
+| 2332 | 1C/0009 | Wind mode | bits: 0 Apparent, 1 True, 2 Auto | yes |
+
+"Angle" is 0.0001 rad. Group/key is the notation of #1234: the group byte, then
+the 16-bit key. The tack angle is the exception among the angles: it is a
+binary angle, so 95° is written as 17294 and the NAC-3 replies with the nearest
+value it keeps, 17279 (94.92°). The turn rate comes back 2 higher than written.
+
+**Profile names** are key 18/8008 in 130846, 10 characters padded with `00`, one
+per instance. After a factory reset they are LO SPD, HI SPD, WORK2 … WORK5; once
+the boat type is set to Sail they become ENGINE, REACH, RUN, BEAT, WORK4 and
+WORK5. The Triton2 does not show them. canboat does not name this key yet: the
+key-value lookups in the schema hold 16-bit keys, and this one needs 24 bits.
+
+**After a set of the boat type** the NAC-3 broadcasts a reply for about 50 keys,
+each for all six instances, without a read request. This is the quickest way to
+see what a NAC-3 has. Many of these keys are not identified; #1234 lists them.
+
+The NAC-3 did not answer for group 19 (named the "Low" profile in other sources)
+or for 11524 "True wind shift"; the display still writes the latter (`F0 D8` on,
+`00 00` off, three times 0.5 s apart), and the alarm's threshold is not in it.
+
 ### The lifecycle command — PGN 130850 (Simnet: Alarm)
 
 When byte 5 = 255 (Alarm), byte 6 carries the lifecycle command
@@ -216,9 +292,9 @@ When byte 5 = 255 (Alarm), byte 6 carries the lifecycle command
 | Command | meaning |
 |---------|---------|
 | 57 Activate | the limit was crossed — raise the alarm |
-| 58 Acknowledge | a user acknowledged it |
+| 56 Acknowledge | a user acknowledged it, sent by the display it was acknowledged on |
 | 68 Silence | a user muted the audible part |
-| 56 Deactivate | the condition cleared — clear the alarm |
+| 58 Deactivate | the cause has ended — clear the alarm |
 | 104 Alarm History | history request |
 | 107 MOB Activated | man overboard raised (see MOB below) |
 | 108 MOB Cancelled | man overboard cleared |
@@ -229,6 +305,56 @@ When an alarm fires, the participating devices broadcast `Activate` for that id
 alarm id is seen cycling Activate → … → Deactivate. **Because these are broadcast
 commands, acknowledging an alarm on one display clears it on the others** — that
 is the network mechanism behind cross-device acknowledge.
+
+> **56 and 58 were the other way round before #1234.** canboat called 56
+> "Deactivate" and 58 "Acknowledge", a guess from firmware, never checked against
+> the bus. A capture of a B&G NAC-3 autopilot with three Triton2 displays shows
+> otherwise. 56 came only from a display, at the moment the user acknowledged
+> the alarm on it. 58 came from the NAC-3 (the device that raised the alarm)
+> 1–2 s after the cause had ended, whether the alarm had been acknowledged or
+> not, and the NAC-3's repeated `Activate` stopped after it.
+
+### How a B&G NAC-3 runs an alarm
+
+From the #1234 capture (NAC-3 firmware 1.1.07.02, Triton2 displays):
+
+- While the cause holds, the NAC-3 repeats `Activate` about every 8.8 s, each
+  followed within about 1 ms by the 130856 text.
+- A user acknowledgement on one display is one `Acknowledge` from that display.
+  The NAC-3 keeps repeating `Activate` after it, until the cause ends.
+- When the cause ends the NAC-3 sends `Deactivate`, acknowledged or not.
+- Helm displays sometimes send a `Deactivate` of their own, 40–55 s after the
+  acknowledgement, followed by a 130846 "Alert bits" (key 32789). Which display
+  does this, and why, is not determined.
+- A Zeus SR-10 MFD repeated `Acknowledge` every 17–18 s for an alarm the NAC-3
+  kept raising.
+- The last two bytes (canboat's `F` and `G`) stay the same for one alarm id; `F`
+  is 1 to 4. Meaning not determined.
+
+The NAC-3's 130856 texts do not always match canboat's `SIMNET_ALARM_ID`, which
+comes from the NOS displays' alarm table:
+
+| Id | NAC-3 text | `SIMNET_ALARM_ID` |
+|---:|---|---|
+| 0x10 (16) | Low boat speed | Low boat speed |
+| 0x15 (21) | Navigation data missing | Nav data missing |
+| 0x17 (23) | Off heading | XTE |
+| 0x3F (63) | Rudder limit | Engine low oil pressure |
+| 0x4D (77) | Drive computer missing | Engine warning level 1 |
+
+So an autopilot may number some alarms differently from the displays. Read the
+130856 text that follows the command when the id and the source disagree.
+
+### Which alarms are switched on — 130846 key 32789 "Alert bits"
+
+A display broadcasts which autopilot alarms are switched on in its menu as a
+130846 Set of key 32789 (`41 9F FF FF 01 FF FF 15 80 01 08` + 8 bytes). The
+first seven bytes hold 28 two-bit fields: field *n* is bits 2*n*–2*n*+1, `01` =
+on, `00` = off. canboat's `SIMNET_ALERT_BITFIELD` names the lower bit of each
+field. Switching each alarm off and on in a Triton2 menu confirmed fields 3–18
+and 21–25 against those names (#1234). "Low boat speed" and "True wind shift"
+are not in this bit field: they are 130845 keys of their own (22296 "AP low boat
+speed", where 0 switches the alarm off, and 11524 "True wind shift").
 
 ### The alarm record — PGN 130825 (Navico: Alarm)
 
@@ -324,6 +450,14 @@ as their own 130850 variants:
 | 17 | Tack | `simnetCommandApTack` |
 | 26 | Change course | `simnetCommandApChangeCourse` |
 
+Non-follow-up steering from a pilot keypad uses byte 5 = 2 (Follow Up) with
+byte 6 = 13, `simnetCommandApNonFollowUp`. Byte 8 is the direction: 4 = left
+rudder (port), 5 = right rudder (starboard), `0xff` = released. A Triton2 Pilot
+Keypad sends two messages on a press, first with `0xff` and then with the
+direction, and one with `0xff` on release. It sends nothing while the key is
+held, and the rudder keeps moving until the release (#1234; an earlier
+description had these sent continuously while pressed).
+
 The mode commands carry no parameters — bytes 8–11 are `0xff`. Only *Change
 course* uses the trailing bytes:
 
@@ -350,6 +484,12 @@ still useful as a cross-check:
   angle.
 - **PGN 127237 (Heading/Track Control)** — the standard PGN, carrying the active
   heading-to-steer.
+
+**Nav needs confirmation.** After a Nav command the NAC-3 sets bit 7 of its
+65305 mode ("Awaiting confirmation"), and a display asks the user to confirm.
+If nobody confirms, the NAC-3 goes back to the previous mode after 10 s, without
+any 130850 on the bus. In Auto, mode `10 00` became `90 00` and returned to
+`10 00`; in Standby, `08 00` became `88 00` and returned (#1234).
 
 An accepted command does not mean the mode engaged: the autopilot refuses
 Heading/Wind/Nav when its sensor stack is incomplete (a Triton² logs "Reduced

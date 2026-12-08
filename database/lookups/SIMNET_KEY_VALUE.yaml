@@ -32,6 +32,9 @@ values:
 - value: 264
   name: Deep water
   type: LENGTH_UFIX16_CM
+- value: 265
+  name: Rudder calibration starboard
+  type: ANGLE_FIX16
 - value: 516
   name: True wind low
   type: SPEED_UFIX16_CM
@@ -41,6 +44,12 @@ values:
 - value: 520
   name: Shallow water
   type: LENGTH_UFIX16_CM
+- value: 521
+  name: Rudder calibration port
+  type: ANGLE_FIX16
+- value: 532
+  name: Minimum power
+  type: PERCENTAGE_UINT8
 - value: 768
   name: Local field
   type: PERCENTAGE_FIX16
@@ -74,9 +83,50 @@ values:
 - value: 1349
   name: True wind speed damping
   type: DURATION_UFIX16_1_111S
+- value: 1556
+  name: Rudder deadband
+  type: ANGLE_UFIX16
 - value: 1800
   name: Anchor depth
   type: LENGTH_UFIX16_CM
+- value: 2076
+  name: Tack time
+  type: DURATION_UFIX16_DS
+- value: 2332
+  name: Wind mode
+  type: BITLOOKUP
+  bits: 8
+  lookup: SIMNET_AP_WIND_MODE
+  lookupKind: bit
+- value: 2584
+  name: Boat type
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_BOAT_TYPE
+- value: 2840
+  name: Tack angle
+  type: ANGLE_UFIX16_BAM
+- value: 3096
+  name: Transition speed
+  type: SPEED_UFIX16_CM
+- value: 3099
+  name: Course change confirm angle
+  type: ANGLE_UFIX16
+- value: 3354
+  name: Rudder gain
+  type: UFIX16_2
+- value: 3610
+  name: Autotrim
+  type: UINT16
+- value: 3866
+  name: Counter rudder
+  type: UFIX16_2
+- value: 4122
+  name: Turn rate
+  type: ROTATION_FIX32
+- value: 4379
+  name: Track response
+  type: UINT8
 - value: 4863
   name: Backlight level
   type: LOOKUP
@@ -143,6 +193,9 @@ values:
 - value: 6144
   name: Compass calibration status
   type: UINT16
+- value: 7444
+  name: Drive voltage
+  type: VOLTAGE_UFIX16_10MV
 - value: 9983
   name: Night mode
   type: LOOKUP
@@ -154,8 +207,33 @@ values:
 - value: 16903
   name: Race timer duration
   type: DURATION_UFIX32_MIN
+- value: 22040
+  name: Boat length
+  type: LENGTH_UFIX16_DM
 - value: 22296
   name: AP low boat speed
+  type: SPEED_UFIX16_CM
+- value: 24852
+  name: Drive engage
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_DRIVE_ENGAGE
+- value: 25364
+  name: Minimum rudder
+  type: ANGLE_UFIX16
+- value: 30744
+  name: Off heading limit
+  type: ANGLE_UFIX16
+- value: 31000
+  name: Init rudder
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_INIT_RUDDER
+- value: 31256
+  name: Rudder limit
+  type: ANGLE_UFIX16
+- value: 32536
+  name: Cruising speed
   type: SPEED_UFIX16_CM
 - value: 32789
   name: Alert bits
@@ -163,11 +241,17 @@ values:
   bits: 64
   lookup: SIMNET_ALERT_BITFIELD
   lookupKind: bit
+- value: 33051
+  name: Track approach angle
+  type: ANGLE_UFIX16
 - value: 36871
   name: Distance unit (small)
   type: LOOKUP
   bits: 8
   lookup: SIMNET_DISTANCE_SMALL_UNIT
+- value: 37144
+  name: Manual speed
+  type: SPEED_UFIX16_CM
 - value: 40711
   name: Race timer auto start
   type: LOOKUP
@@ -192,6 +276,9 @@ values:
   name: Day mode invert
   type: UINT8
 valueNotes:
+  265: 'NAC-3 rudder feedback and RF25: the calibrated starboard end; see #1234'
+  521: 'NAC-3 rudder feedback and RF25: the calibrated port end, negative; see #1234'
+  532: 'see #1234'
   768: 'compass local magnetic field %, see #718'
   1280: 'see #730'
   1283: 'see #730'
@@ -202,6 +289,18 @@ valueNotes:
   1337: 'see #730'
   1345: 'see #730'
   1349: 'see #730'
+  1556: '0 = Auto; see #1234'
+  2076: 'see #1234'
+  2332: 'the display writes the mode plus 0x18 (bits 3 and 4), meaning not determined; see #1234'
+  2584: 'see #1234'
+  2840: 'the NAC-3 replies with a slightly rounded value (95 deg written, 94.92 deg read back); see #1234'
+  3096: 'see #1234'
+  3099: 'see #1234'
+  3354: 'one value per steering profile (Instance); see #1234'
+  3610: 'raw value; 0.1 s per unit is likely but was not checked against the menu; see #1234'
+  3866: 'one value per steering profile (Instance); see #1234'
+  4122: 'one value per steering profile (Instance); written as 4 bytes; see #1234'
+  4379: 'one byte, the menu value as is; see #1234'
   5120: 'see #729'
   5123: 'see #729'
   5125: 'see #729'
@@ -212,8 +311,18 @@ valueNotes:
   5163: 'see #729'
   5164: 'see #729'
   5174: 'always fires alongside key 5127 Distance unit; only value 0 observed, meaning unconfirmed, see #729'
+  7444: 'see #1234'
   16903: 'u32 minutes, see #409'
+  22040: 'see #1234'
+  24852: 'see #1234'
+  25364: 'see #1234'
+  30744: 'see #1234'
+  31000: 'one byte; see #1234'
+  31256: 'see #1234'
+  32536: 'see #1234'
+  33051: 'see #1234'
   36871: 'see #729'
+  37144: 'see #1234'
   40711: 'see #409'
   49159: 'see #409'
   53760: 'see #718'

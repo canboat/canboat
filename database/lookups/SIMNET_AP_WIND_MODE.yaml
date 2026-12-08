@@ -1,0 +1,7 @@
+name: SIMNET_AP_WIND_MODE
+kind: bit
+bits: 8
+values:
+  0: Apparent
+  1: 'True'
+  2: Auto

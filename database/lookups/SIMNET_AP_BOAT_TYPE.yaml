@@ -1,0 +1,5 @@
+name: SIMNET_AP_BOAT_TYPE
+kind: pair
+bits: 8
+values:
+  0: Sail

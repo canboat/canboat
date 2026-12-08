@@ -83,9 +83,9 @@ samples:
     instance: 0
     networkGroup: ~
     source: 152
-    key: 30744
+    key: "Off heading limit"
     operation: "Reply"
-    value: "0xa30d0000"
+    value: 0.3491
 - raw: "2023-01-01-00:00:00.000,3,130845,4,255,14,41,9f,03,00,ff,ff,18,79,00,00,ff,ff,ff,ff"  # from merrimac-2022.raw
   expects:
     manufacturerCode: "Simrad"
@@ -94,9 +94,9 @@ samples:
     instance: 0
     networkGroup: ~
     source: ~
-    key: 31000
+    key: "Init rudder"
     operation: "Read"
-    value: "0xffffffff"
+    value: 255
 - raw: "2026-11-08-12:56:13.033,3,130845,34,255,14,41,9f,ff,ff,ff,02,03,00,00,02,17,04,ff,ff"  # from canboat/canboat#1184
   expects:
     manufacturerCode: "Simrad"
@@ -130,3 +130,47 @@ samples:
     key: "Air temperature offset"
     operation: "Reply"
     value: -13
+- raw: "2026-11-16-16:18:29.500,3,130845,18,255,14,41,9f,04,ff,ff,ff,18,0b,00,01,8e,43,ff,ff"  # from canboat/canboat#1234: tack angle set to 95 deg on a Triton2
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 4
+    instance: ~
+    networkGroup: ~
+    source: ~
+    key: "Tack angle"
+    operation: "Set"
+    value: 94.999
+- raw: "2026-11-16-16:47:44.881,3,130845,4,255,14,41,9f,ff,01,ff,20,1a,0d,00,02,32,00,ff,ff"  # from canboat/canboat#1234: High speed profile (instance 1) gain 0.50
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 255
+    instance: 1
+    networkGroup: ~
+    source: 32
+    key: "Rudder gain"
+    operation: "Reply"
+    value: 0.5
+- raw: "2026-11-16-19:41:05.359,3,130845,4,255,14,41,9f,ff,00,ff,20,1a,10,00,02,a8,16,22,00"  # from canboat/canboat#1234: turn rate 240 deg/min
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 255
+    instance: 0
+    networkGroup: ~
+    source: 32
+    key: "Turn rate"
+    operation: "Reply"
+    value: 0.06981325
+- raw: "2026-11-16-19:33:40.413,2,130845,12,255,14,41,9f,0c,ff,ff,ff,09,01,00,02,8b,18,ff,ff"  # from canboat/canboat#1234: RF25 starboard calibration 36.00 deg
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 12
+    instance: ~
+    networkGroup: ~
+    source: ~
+    key: "Rudder calibration starboard"
+    operation: "Reply"
+    value: 0.6283

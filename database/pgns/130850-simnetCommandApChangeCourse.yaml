@@ -2,7 +2,7 @@ pgn: 130850
 id: simnetCommandApChangeCourse
 description: 'Simnet: Command AP Change Course'
 type: Fast
-variantOrder: 8
+variantOrder: 9
 priority: 2
 missing:
 - Fields

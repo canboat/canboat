@@ -1,0 +1,89 @@
+pgn: 130851
+id: simnetApCommandReplyNonFollowUp
+description: 'Simnet: AP command Reply Non Follow Up'
+type: Fast
+variantOrder: 2
+priority: 7
+explanation: Reply emitted by the autopilot echoing a 130850 'Command AP Non Follow Up' that was addressed to it, 0.17 to 0.32 s later.
+researchDoc: navico_alarms_and_commands
+notes: 'B&G NAC-3 echoing a Triton2 Pilot Keypad, canboat/canboat#1234.'
+fields:
+- id: manufacturerCode
+  name: Manufacturer Code
+  type: LOOKUP
+  bits: 11
+  description: Simrad
+  match: 1857
+  lookup: MANUFACTURER_CODE
+- id: reserved
+  name: Reserved
+  type: RESERVED
+  bits: 2
+- id: industryCode
+  name: Industry Code
+  type: LOOKUP
+  bits: 3
+  description: Marine Industry
+  match: 4
+  lookup: INDUSTRY_CODE
+- id: address
+  name: Address
+  type: ADDRESS
+  description: NMEA 2000 address of the autopilot that ran the command
+- id: reserved5
+  name: Reserved
+  type: RESERVED
+  bits: 8
+- id: networkGroup
+  name: Network Group
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_NETWORK_GROUP
+- id: commandType
+  name: Command Type
+  type: LOOKUP
+  bits: 8
+  description: Follow Up
+  match: 2
+  lookup: SIMNET_EVENT_TYPE
+  primaryKey: true
+- id: event
+  name: Event
+  type: LOOKUP
+  bits: 8
+  description: Non Follow Up mode
+  match: 13
+  lookup: SIMNET_AP_EVENTS
+- id: spare9
+  name: Spare
+  type: SPARE
+  bits: 8
+- id: direction
+  name: Direction
+  type: LOOKUP
+  bits: 8
+  description: Left rudder (port) or Right rudder (starboard) while the key is pressed; 0xFF (shown as unknown) when it is released
+  lookup: SIMNET_DIRECTION
+- id: reserved11
+  name: Reserved
+  type: RESERVED
+  bits: 24
+samples:
+- raw: "2026-11-16-15:31:58.634,7,130851,4,255,12,41,9f,04,ff,ff,02,0d,00,ff,00,00,00"  # from canboat/canboat#1234
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 4
+    networkGroup: ~
+    commandType: "Follow Up"
+    event: "Non Follow Up mode"
+    direction: ~
+- raw: "2026-11-16-15:31:58.642,7,130851,4,255,12,41,9f,04,ff,ff,02,0d,00,04,00,00,00"  # from canboat/canboat#1234
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 4
+    networkGroup: ~
+    commandType: "Follow Up"
+    event: "Non Follow Up mode"
+    direction: "Left rudder (port)"
