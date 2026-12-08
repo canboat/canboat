@@ -16273,7 +16273,7 @@ limitations under the License.
         </Field>
         <Field>
           <Order>6</Order>
-          <Id>flags</Id>
+          <Id>data</Id>
           <Name>Flags</Name>
           <BitLength>32</BitLength>
           <BitOffset>32</BitOffset>

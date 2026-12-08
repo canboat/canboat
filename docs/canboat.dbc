@@ -569,7 +569,7 @@ BO_ 2566854910 PGN_65304_multiplexed: 8 Vector__XXX
 BO_ 2566855166 PGN_65305_multiplexed: 8 Vector__XXX
  SG_ m10_spare7_1 m10 : 48|16@1+ (1,0) [0|0] "" Vector__XXX
  SG_ m2_spare7 m2 : 40|24@1+ (1,0) [0|0] "" Vector__XXX
- SG_ m23_flags m23 : 32|32@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ m23_data m23 : 32|32@1+ (1,0) [0|0] "" Vector__XXX
  SG_ m11_spare6_1 m11 : 32|32@1+ (1,0) [0|0] "" Vector__XXX
  SG_ m10_mode m10 : 32|16@1+ (1,0) [0|0] "" Vector__XXX
  SG_ m3_spare6 m3 : 32|32@1+ (1,0) [0|0] "" Vector__XXX
@@ -3348,7 +3348,7 @@ SG_MUL_VAL_ 2566855166 m2_status m40769_report 2-2;
 SG_MUL_VAL_ 2566855166 m3_spare6 m40769_report 3-3;
 SG_MUL_VAL_ 2566855166 m10_mode m40769_report 10-10;
 SG_MUL_VAL_ 2566855166 m11_spare6_1 m40769_report 11-11;
-SG_MUL_VAL_ 2566855166 m23_flags m40769_report 23-23;
+SG_MUL_VAL_ 2566855166 m23_data m40769_report 23-23;
 SG_MUL_VAL_ 2566855166 m2_spare7 m40769_report 2-2;
 SG_MUL_VAL_ 2566855166 m10_spare7_1 m40769_report 10-10;
 SG_MUL_VAL_ 2566857470 m39207_data manufacturerIndustry 39207-39207;

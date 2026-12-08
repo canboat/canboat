@@ -275,7 +275,7 @@ Reply: 41 9F FF &lt;instance&gt; FF &lt;b5&gt; &lt;group&gt; &lt;key lo&gt; &lt;
 </table>
 <p>The trip enable/disable commands carry the trip index in the parameter bytes, and a trip started on one display is picked up network-wide (the distance/time/average fields then appear on other displays). A <em>partial</em> reset of a single field on a display does <strong>not</strong> go on the wire — only the enable/disable and full-reset commands are broadcast.</p>
 <h3 id="timer-state-pgn-65305-report-23-simnet-sailing-processor-status">Timer state — PGN 65305, report 23 (Simnet: Sailing Processor Status)</h3>
-<p>A B&amp;G sailing processor broadcasts its state once a second as PGN 65305 report 23. Its <code>Flags</code> word shows whether the race timer runs (bit 0) and which trip logs are enabled (bits 2 and 3), so a listener can follow the timers without having seen the 130850 commands. The race timer bit is set in the <code>simrad_event_timer_start</code> and <code>…_stop</code> captures and in no other sample.</p>
+<p>A B&amp;G sailing processor broadcasts its state once a second as PGN 65305 report 23. Its <code>Data</code> field (shown as "Flags") shows whether the race timer runs (bit 0) and which trip logs are enabled (bits 2 and 3), so a listener can follow the timers without having seen the 130850 commands. The race timer bit is set in the <code>simrad_event_timer_start</code> and <code>…_stop</code> captures and in no other sample.</p>
 <p>The same word also tells which processor sent it. The Triton2 display picks the name from five bits by precedence, so canboat leaves those bits unnamed ("Processor bit 4" and so on) and the name is worked out like this (#1236):</p>
 <table>
 <thead><tr>

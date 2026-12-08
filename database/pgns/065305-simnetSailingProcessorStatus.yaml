@@ -50,7 +50,7 @@ fields:
   match: 23
   lookup: SIMNET_DEVICE_REPORT
   primaryKey: true
-- id: flags
+- id: data
   name: Flags
   type: BITLOOKUP
   bits: 32
@@ -62,33 +62,33 @@ samples:
     industryCode: "Marine Industry"
     model: "Other device"
     report: "Sailing Processor Status"
-    flags: ["Trip 1 enabled", "Trip 2 enabled", "Processor bit 11"]
+    data: ["Trip 1 enabled", "Trip 2 enabled", "Processor bit 11"]
 - raw: "2023-01-01-00:00:00.000,7,65305,40,255,8,41,9f,03,17,00,00,00,00"  # from merrimac-actisense-serial-2011.raw
   expects:
     manufacturerCode: "Simrad"
     industryCode: "Marine Industry"
     model: 3
     report: "Sailing Processor Status"
-    flags: []
+    data: []
 - raw: "2023-01-01-00:00:00.000,7,65305,38,255,8,41,9f,01,17,10,09,00,00"  # from navico-source-selection.raw
   expects:
     manufacturerCode: "Simrad"
     industryCode: "Marine Industry"
     model: "Other device"
     report: "Sailing Processor Status"
-    flags: ["Processor bit 4", "Local water speed damping disabled", "Processor bit 11"]
+    data: ["Processor bit 4", "Local water speed damping disabled", "Processor bit 11"]
 - raw: "2023-06-13-10:39:47.198,7,65305,16,255,8,41,9f,01,17,00,08,00,00"  # from bandg_tritonedge.raw
   expects:
     model: "Other device"
     report: "Sailing Processor Status"
-    flags: ["Processor bit 11"]
+    data: ["Processor bit 11"]
 - raw: "2026-06-25-13:13:48.109,7,65305,38,255,8,41,9f,01,17,11,09,00,00"  # from simrad_event_timer_start.raw
   expects:
     model: "Other device"
     report: "Sailing Processor Status"
-    flags: ["Race timer running", "Processor bit 4", "Local water speed damping disabled", "Processor bit 11"]
+    data: ["Race timer running", "Processor bit 4", "Local water speed damping disabled", "Processor bit 11"]
 - raw: "2026-11-08-10:02:34.304,7,65305,27,255,8,41,9f,01,17,98,00,00,00"  # from h5000-settings-dumps.raw
   expects:
     model: "Other device"
     report: "Sailing Processor Status"
-    flags: ["Trip 2 enabled", "Processor bit 4", "Processor bit 7"]
+    data: ["Trip 2 enabled", "Processor bit 4", "Processor bit 7"]

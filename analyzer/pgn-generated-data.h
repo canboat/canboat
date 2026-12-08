@@ -1727,7 +1727,7 @@ Pgn pgnList[] = {
       {.name = "Industry Code", .camelName = "industryCode", .fieldType = "LOOKUP", .size = 3, .resolution = 1.0, .hasMatchValue = true, .matchValue = 4, .description = "Marine Industry", .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupINDUSTRY_CODE, .lookup.name = "INDUSTRY_CODE"},
       {.name = "Model", .camelName = "model", .fieldType = "LOOKUP", .size = 8, .resolution = 1.0, .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupSIMNET_DEVICE_MODEL, .lookup.name = "SIMNET_DEVICE_MODEL"},
       {.name = "Report", .camelName = "report", .fieldType = "LOOKUP", .size = 8, .resolution = 1.0, .hasMatchValue = true, .matchValue = 23, .description = "Sailing Processor Status", .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupSIMNET_DEVICE_REPORT, .lookup.name = "SIMNET_DEVICE_REPORT", .partOfPrimaryKey = true},
-      {.name = "Flags", .camelName = "flags", .fieldType = "BITLOOKUP", .size = 32, .resolution = 1.0, .lookup.type = LOOKUP_TYPE_BIT, LOOKUP_BIT_MEMBER = lookupSIMNET_SAILING_PROCESSOR_FLAGS, .lookup.name = "SIMNET_SAILING_PROCESSOR_FLAGS"}
+      {.name = "Flags", .camelName = "data", .fieldType = "BITLOOKUP", .size = 32, .resolution = 1.0, .lookup.type = LOOKUP_TYPE_BIT, LOOKUP_BIT_MEMBER = lookupSIMNET_SAILING_PROCESSOR_FLAGS, .lookup.name = "SIMNET_SAILING_PROCESSOR_FLAGS"}
      },
      .camelDescription = "simnetSailingProcessorStatus",
      .interval = 1000,

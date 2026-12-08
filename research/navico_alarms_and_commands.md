@@ -398,7 +398,7 @@ commands are broadcast.
 ### Timer state — PGN 65305, report 23 (Simnet: Sailing Processor Status)
 
 A B&G sailing processor broadcasts its state once a second as PGN 65305 report
-23. Its `Flags` word shows whether the race timer runs (bit 0) and which trip
+23. Its `Data` field (shown as "Flags") shows whether the race timer runs (bit 0) and which trip
 logs are enabled (bits 2 and 3), so a listener can follow the timers without
 having seen the 130850 commands. The race timer bit is set in the
 `simrad_event_timer_start` and `…_stop` captures and in no other sample.
