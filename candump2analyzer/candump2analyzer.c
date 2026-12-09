@@ -410,6 +410,15 @@ int main(int argc, char **argv)
       continue;
     }
 
+    // The SocketCAN candump styles keep CAN_ERR_FLAG (0x20000000) on an error
+    // frame (candump -e, and pcap2candump.py from a capture made with error
+    // reporting). It holds controller state, not NMEA 2000 data, and the Rust
+    // readers skip it too. Other formats use the bits above 28 differently.
+    if ((format == FMT_1 || format == FMT_2 || format == FMT_3 || format == FMT_7) && (canid & 0x20000000) != 0)
+    {
+      continue;
+    }
+
     unsigned int pri = 0;
     unsigned int src = 0;
     unsigned int dst = 255;

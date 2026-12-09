@@ -73,6 +73,19 @@ test-timed:
 	  cut -d, -f1 $(TEMPDIR)/$$f.full | diff - $$f.ts || exit 1; \
 	done
 
+#
+# An error frame (candump -e, or pcap2candump.py from a capture made with
+# error reporting) keeps CAN_ERR_FLAG in its identifier. It is controller
+# state, not NMEA 2000 data, and is skipped, as the Rust readers skip it;
+# the data frame after it still comes through.
+#
+tests: test-error-frames
+
+test-error-frames:
+	printf '(1.000000) can0 20000004#0004000000000000\n(1.000100) can0 20000880#0000000000000000\n(1.000200) can0 09F119CC#FF765ACBF7FA04FF\n' \
+	  | $(CANDUMP2ANALYZER) | cut -d, -f2- > $(TEMPDIR)/error-frames.out
+	printf '2,127257,204,255,8,ff,76,5a,cb,f7,fa,04,ff\n' | diff - $(TEMPDIR)/error-frames.out
+
 tests: test-navico-first
 
 test-navico-first:
