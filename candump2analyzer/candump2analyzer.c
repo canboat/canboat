@@ -392,6 +392,17 @@ int main(int argc, char **argv)
       pcanData    = p + pcanDataOff;
     }
 
+    // The SocketCAN candump styles keep CAN_ERR_FLAG (0x20000000) on an error
+    // frame (candump -e, and pcap2candump.py from a capture made with error
+    // reporting). It holds controller state, not NMEA 2000 data, and the Rust
+    // readers skip it too. Other formats use the bits above 28 differently.
+    // Before the payload check: pretty candump -e appends "ERRORFRAME" after
+    // the bytes, which is not a malformed line.
+    if ((format == FMT_1 || format == FMT_2 || format == FMT_3 || format == FMT_7) && (canid & 0x20000000) != 0)
+    {
+      continue;
+    }
+
     if ((format == FMT_1 || format == FMT_2 || format == FMT_7) && !bracketPayloadComplete(p, size))
     {
       fprintf(stderr,
@@ -406,15 +417,6 @@ int main(int argc, char **argv)
     // standard frames use an 11-bit identifier (max 0x7ff) and cannot be NMEA
     // 2000, so the analyzer can't decode them -- skip them.
     if (canid <= 0x7ff)
-    {
-      continue;
-    }
-
-    // The SocketCAN candump styles keep CAN_ERR_FLAG (0x20000000) on an error
-    // frame (candump -e, and pcap2candump.py from a capture made with error
-    // reporting). It holds controller state, not NMEA 2000 data, and the Rust
-    // readers skip it too. Other formats use the bits above 28 differently.
-    if ((format == FMT_1 || format == FMT_2 || format == FMT_3 || format == FMT_7) && (canid & 0x20000000) != 0)
     {
       continue;
     }

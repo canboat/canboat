@@ -208,6 +208,11 @@ fn header(id_tok: &str, standard: bool) -> Result<Option<(u8, u32, u8, u8)>, Par
     if (id_tok.len() <= 3) != standard {
         return Ok(None);
     }
+    // An error frame (candump -e keeps CAN_ERR_FLAG, 0x2000_0000) is
+    // controller state, not bus data: skip it, as candump2analyzer does.
+    if !standard && canid & 0x2000_0000 != 0 && canid <= 0x3FFF_FFFF {
+        return Ok(None);
+    }
     // No more bits than the frame kind has: 11, or 29.
     if canid > if standard { 0x7FF } else { 0x1FFF_FFFF } {
         return Err(ParseError::BadInteger {
@@ -526,9 +531,20 @@ mod tests {
         use super::{parse_can, parse_line_for};
         assert!(parse_line_for("(1.0) can0 FFF#01", true).is_err());
         assert!(parse_line_for("(1.0) can0 7FF#01", true).unwrap().is_some());
-        assert!(parse_line_for("(1.0) can0 20000000#01", false).is_err());
+        assert!(parse_line_for("(1.0) can0 40000000#01", false).is_err());
         assert!(parse_can("(1.0) can0 FFF#01").is_err());
         assert!(parse_can("(1.0) can0 1FFFFFFF#01").unwrap().is_some());
+        // Error frames, -l and pretty (with candump -e's ERRORFRAME), are skipped quietly.
+        assert!(
+            parse_can("(1.0) can0 20000004#0004000000000000")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            parse_can(" (1.0)  can0  20000004   [8]  00 04 00 00 00 00 00 00   ERRORFRAME")
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
