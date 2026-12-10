@@ -42,6 +42,8 @@ const PCAP_MAGIC_US: u32 = 0xa1b2c3d4;
 /// SocketCAN flag bits carried in the high byte of the 32-bit CAN id
 /// (EFF / RTR / ERR); masking them off leaves the 29-bit ISO 11783 id.
 const CAN_EFF_MASK: u32 = 0x1FFF_FFFF;
+/// SocketCAN's flag for an error frame: controller state, not bus data.
+const CAN_ERR_FLAG: u32 = 0x2000_0000;
 
 /// Path fragments identifying the two NetLogger capture directories in a
 /// `.nif` tar. `Filtered` sorts before `Raw` so it is emitted first.
@@ -281,10 +283,11 @@ impl PcapPlainReader {
             }
 
             self.off = rec + incl_len;
-            let canid =
-                u32::from_be_bytes(self.cur[rec..rec + 4].try_into().unwrap()) & CAN_EFF_MASK;
-            // Match candump2analyzer: standard CAN identifiers are not NMEA 2000.
-            if canid <= 0x7ff {
+            let raw_id = u32::from_be_bytes(self.cur[rec..rec + 4].try_into().unwrap());
+            let canid = raw_id & CAN_EFF_MASK;
+            // Match candump2analyzer: standard CAN identifiers and error
+            // frames are not NMEA 2000.
+            if canid <= 0x7ff || raw_id & CAN_ERR_FLAG != 0 {
                 continue;
             }
             let frame = {
@@ -562,6 +565,21 @@ mod tests {
                     .count(),
                 2
             );
+        }
+    }
+
+    #[test]
+    fn error_frames_are_skipped_whatever_their_class_bits() {
+        for little in [false, true] {
+            // 0x2000_0004: controller problem, masks to a standard id.
+            // 0x2000_0880: class bits that mask to 0x880, above 0x7ff.
+            for id in [0x2000_0004u32, 0xA000_0004, 0x2000_0880, 0x3FFF_FFFF] {
+                let mut capture = two_record_pcap(little);
+                capture[40..44].copy_from_slice(&id.to_be_bytes());
+                let output = read_all(VecDeque::from([Source::Plain(capture)]));
+                assert_eq!(output.lines().count(), 1, "{id:#x}: {output}");
+                assert!(output.contains(",128267,35,255,8,"), "{output}");
+            }
         }
     }
 
