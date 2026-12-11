@@ -20,6 +20,10 @@ on:
     branches: [ "master" ]
   workflow_dispatch:
 
+# The job only reads the repository, so the token needs no write access.
+permissions:
+  contents: read
+
 jobs:
   contract-compat:
     name: contract upward-compatibility

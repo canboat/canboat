@@ -5,6 +5,10 @@ on:
     branches: [master]
   pull_request:
 
+# The jobs only build and test, so the token needs no write access.
+permissions:
+  contents: read
+
 # push CI runs only on master so every merge to the default branch gets its own
 # full run. Feature branches are covered by their PR's pull_request events, which
 # avoids a duplicate push run racing the PR run and leaving cancelled red checks
