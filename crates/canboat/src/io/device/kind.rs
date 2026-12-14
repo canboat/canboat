@@ -51,6 +51,9 @@ pub enum Kind {
     Canalyst,
     /// A Waveshare USB-CAN-A on its serial port. canboat is the node.
     UsbCanA,
+    /// An EByte ECAN-E01/W01 CAN-to-Ethernet gateway over TCP. canboat is
+    /// the node; the bit rate is set with EByte's own tool.
+    Ebyte,
 }
 
 /// The data formats of an Actisense gateway, by Actisense's names.
@@ -398,6 +401,7 @@ impl Kind {
         Kind::SocketCan,
         Kind::Canalyst,
         Kind::UsbCanA,
+        Kind::Ebyte,
     ];
 
     /// canboat 8.3.0's names for three kinds, which still parse.
@@ -423,6 +427,7 @@ impl Kind {
             Kind::SocketCan => "socketcan",
             Kind::Canalyst => "canalyst",
             Kind::UsbCanA => "usb-can-a",
+            Kind::Ebyte => "ebyte",
         }
     }
 
@@ -489,6 +494,7 @@ impl Kind {
             Kind::SocketCan => "Linux SocketCAN interface",
             Kind::Canalyst => "CANalyst-II, Waveshare USB-CAN-B",
             Kind::UsbCanA => "Waveshare USB-CAN-A",
+            Kind::Ebyte => "EByte ECAN-E01/ECAN-W01 (CAN over TCP)",
         }
     }
 
@@ -534,6 +540,8 @@ impl Kind {
             Kind::UsbCanA => &[Serial {
                 baud: crate::engine::codec::usb_can_a::BAUD,
             }],
+            // CAN1 on an E01/E01S and a W01/W01S alike.
+            Kind::Ebyte => &[Tcp { port: 8881 }],
         }
     }
 
@@ -561,6 +569,8 @@ impl Kind {
             Kind::SocketCan => &[Bitrate, ConfigureLink, Node, NoClaim],
             Kind::Canalyst => &[Bitrate, Channel, Node, NoClaim],
             Kind::UsbCanA => &[Baud, Bitrate, Node, NoClaim],
+            // The bit rate is set with EByte's tool; the value here is only checked.
+            Kind::Ebyte => &[Bitrate, Node, NoClaim],
         }
     }
 
@@ -574,9 +584,12 @@ impl Kind {
         let (rx, tx) = match self {
             Kind::Ikonvert => (ListUse::Stored, ListUse::StoredExclusive),
             Kind::NGT1 => (ListUse::Ignored, ListUse::TransmitEnable),
-            Kind::Aos | Kind::SocketCan | Kind::Canalyst | Kind::UsbCanA | Kind::Candump => {
-                (ListUse::Advertised, ListUse::Advertised)
-            }
+            Kind::Aos
+            | Kind::SocketCan
+            | Kind::Canalyst
+            | Kind::UsbCanA
+            | Kind::Ebyte
+            | Kind::Candump => (ListUse::Advertised, ListUse::Advertised),
             _ => (ListUse::Ignored, ListUse::Ignored),
         };
         PgnListUse { rx, tx }
@@ -645,6 +658,12 @@ impl Kind {
             },
             Kind::UsbCanA => Capabilities {
                 bitrates: Bitrates::Only(&crate::engine::codec::usb_can_a::RATES),
+                ..CONTROLLER
+            },
+            // The gateway's bit rate is set with EByte's tool, not in band;
+            // the value is only checked against what the gateway can run at.
+            Kind::Ebyte => Capabilities {
+                bitrates: Bitrates::Only(&crate::engine::codec::canalyst::BITRATES),
                 ..CONTROLLER
             },
         }

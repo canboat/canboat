@@ -36,8 +36,8 @@ pub mod usb;
 
 #[cfg(feature = "io")]
 pub use stream::{
-    BstD0Reader, BstReader, EblReader, EblWriter, FrameReader, FrameWriter, LineFrameReader,
-    MxpgnWriter, PlainWriter, TextLineWriter, UsbCanAReader, copy,
+    BstD0Reader, BstReader, EblReader, EblWriter, EbyteReader, FrameReader, FrameWriter,
+    LineFrameReader, MxpgnWriter, PlainWriter, TextLineWriter, UsbCanAReader, copy,
 };
 
 #[cfg(feature = "io")]

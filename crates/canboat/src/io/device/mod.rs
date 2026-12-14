@@ -43,6 +43,8 @@ pub mod canboat_csv;
 #[cfg(feature = "io")]
 pub mod candump;
 #[cfg(feature = "io")]
+pub mod ebyte;
+#[cfg(feature = "io")]
 pub mod ikonvert;
 #[cfg(feature = "io")]
 mod iso11783_node;
@@ -60,7 +62,6 @@ pub mod replay;
 #[cfg(feature = "io")]
 pub mod socketcan;
 pub mod supervisor;
-#[cfg(feature = "io")]
 pub mod usb_can_a;
 
 pub use supervisor::DeviceFactory;

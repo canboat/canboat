@@ -41,6 +41,7 @@ use crate::engine::format::ydwg02::YDNU_RAW_MODE;
 
 use super::Refused;
 use super::canalyst::{Message, PACKET_LEN, Packets, encode_packets, messages};
+use super::ebyte;
 use super::usb_can_a::{self, Frames, bitrates, config_packet, encode_frame};
 
 pub use super::raw_can::CanFrame;
@@ -312,6 +313,49 @@ impl RawCodec for UsbCanA {
 
     fn write_gap(&self) -> Duration {
         usb_can_a::write_gap(self.bitrate)
+    }
+}
+
+/// EByte ECAN-E01 / W01 raw CAN frames in 13-byte records over TCP. There
+/// is no configuration packet to open with - the gateway's bit rate is set
+/// with EByte's own tool, and the in-band command is never sent unasked.
+/// Remote frames are skipped.
+#[derive(Debug, Default)]
+pub struct Ebyte {
+    records: ebyte::Records,
+}
+
+impl RawCodec for Ebyte {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            sends: true,
+            standard_frames: true,
+        }
+    }
+
+    fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
+        if bytes.starts_with(b"Sorry,Limited") {
+            events.push(Event::Error(
+                "the EByte gateway is saturated with TCP clients (it answered \"Sorry,Limited\")"
+                    .into(),
+            ));
+            return;
+        }
+        let skipped = self.records.skipped;
+        self.records.push(bytes, |f| events.push(Event::Frame(f)));
+        if self.records.skipped != skipped {
+            events.push(Event::Error(format!(
+                "skipped {} bytes to find an EByte record",
+                self.records.skipped - skipped
+            )));
+        }
+    }
+
+    fn send(&mut self, frame: &CanFrame) -> Result<Vec<u8>, Refused> {
+        check(frame, true)?;
+        let mut out = Vec::new();
+        ebyte::encode_frame(frame, &mut out);
+        Ok(out)
     }
 }
 

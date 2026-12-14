@@ -775,6 +775,7 @@ mod tests {
                 "socketcan",
                 "canalyst",
                 "usb-can-a",
+                "ebyte",
             ]
         );
     }

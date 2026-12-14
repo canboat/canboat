@@ -768,6 +768,75 @@ impl<R: Read> FrameReader for UsbCanAReader<R> {
     }
 }
 
+/// Reads a capture of EByte ECAN-E01/W01 records, as `nc gateway 8881 >
+/// capture.bin` writes it.
+pub struct EbyteReader<R: Read> {
+    inner: R,
+    records: crate::engine::codec::ebyte::Records,
+    protocol: BusProtocol,
+    reassembler: crate::engine::Reassembler,
+    queue: VecDeque<RawFrame>,
+    buf: Box<[u8; 8192]>,
+    eof: bool,
+}
+
+impl<R: Read> EbyteReader<R> {
+    /// A reader of an NMEA 2000 capture.
+    pub fn new(inner: R) -> Self {
+        Self::with_protocol(inner, BusProtocol::Nmea2000)
+    }
+
+    /// A reader of a capture of a bus carrying `protocol`.
+    pub fn with_protocol(inner: R, protocol: BusProtocol) -> Self {
+        Self {
+            inner,
+            records: Default::default(),
+            protocol,
+            reassembler: crate::engine::Reassembler::new(),
+            queue: VecDeque::new(),
+            buf: Box::new([0u8; 8192]),
+            eof: false,
+        }
+    }
+}
+
+impl<R: Read> FrameReader for EbyteReader<R> {
+    fn read_frame(&mut self) -> io::Result<Option<RawFrame>> {
+        use crate::engine::codec::{Event, raw_can};
+        loop {
+            if let Some(frame) = self.queue.pop_front() {
+                return Ok(Some(frame));
+            }
+            if self.eof {
+                return Ok(None);
+            }
+            let n = self.inner.read(&mut self.buf[..])?;
+            if n == 0 {
+                self.eof = true;
+                continue;
+            }
+            let (protocol, reassembler) = (self.protocol, &mut self.reassembler);
+            let mut events = Vec::new();
+            self.records.push(&self.buf[..n], |f| {
+                raw_can::receive(
+                    protocol,
+                    reassembler,
+                    f.id,
+                    f.extended,
+                    &f.data,
+                    None,
+                    &mut events,
+                )
+            });
+            for event in events {
+                if let Event::Frame(frame) = event {
+                    self.queue.push_back(frame);
+                }
+            }
+        }
+    }
+}
+
 /// The receiving end of a device's frame channel is a blocking
 /// A device's [`FrameSender`](crate::io::device::FrameSender) is a
 /// [`FrameWriter`]: each frame is queued to the device's writer

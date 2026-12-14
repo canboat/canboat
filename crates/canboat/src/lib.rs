@@ -291,6 +291,10 @@ pub mod read {
     /// A [`FrameSource`] over an Actisense `.ebl` binary log.
     #[cfg(feature = "io")]
     pub use crate::io::EblReader;
+    /// A [`FrameSource`] over the bytes an EByte ECAN-E01/W01 sends over
+    /// TCP, with their fast-packets joined.
+    #[cfg(feature = "io")]
+    pub use crate::io::EbyteReader;
     /// A [`FrameSource`] over any canboat ASCII line format (PLAIN / FAST /
     /// Actisense / YDWG-02 / iKonvert): honours `# format=` headers, otherwise
     /// autodetects. Wrap a file, a stdin lock, or [`open_capture`].
