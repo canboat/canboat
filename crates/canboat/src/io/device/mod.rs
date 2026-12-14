@@ -62,6 +62,7 @@ pub mod replay;
 #[cfg(feature = "io")]
 pub mod socketcan;
 pub mod supervisor;
+#[cfg(feature = "io")]
 pub mod usb_can_a;
 
 pub use supervisor::DeviceFactory;

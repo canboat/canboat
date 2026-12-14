@@ -810,6 +810,15 @@ impl<R: Read> FrameReader for EbyteReader<R> {
             if self.eof {
                 return Ok(None);
             }
+            // The gateway answering instead of a capture: what came before it
+            // is still read, then this ends the conversion with the reason
+            // rather than looking like a short capture.
+            if self.records.saturated {
+                return Err(io::Error::other(
+                    "the capture holds the EByte gateway's \"Sorry,Limited\" reply: it was \
+                     saturated with TCP clients and did not pass frames on",
+                ));
+            }
             let n = self.inner.read(&mut self.buf[..])?;
             if n == 0 {
                 self.eof = true;
@@ -885,6 +894,31 @@ mod tests {
         let back = r.read_frame().unwrap().expect("the 244-byte message");
         assert_eq!(back.data.len(), crate::engine::format::ebl::MAX_DATA_LEN);
         assert!(r.read_frame().unwrap().is_none());
+    }
+
+    /// A capture with only the gateway's reply must not read as a short
+    /// capture with nothing in it: it is an error that says why.
+    #[test]
+    fn the_ebyte_reader_reports_the_saturation_reply() {
+        let mut r = EbyteReader::new(Cursor::new(b"Sorry,Limited".to_vec()));
+        let err = r.read_frame().expect_err("the reply is not a capture");
+        assert!(err.to_string().contains("Sorry,Limited"), "{err}");
+    }
+
+    /// A capture that does hold frames before the reply still reads them.
+    #[test]
+    fn the_ebyte_reader_reads_past_the_records_before_the_reply() {
+        let mut bytes = vec![
+            0x88, 0x1c, 0xff, 0x00, 0x09, 0x3f, 0x9f, 0xdc, 0xff, 0xff, 0xff, 0xff, 0xff,
+        ];
+        bytes.extend_from_slice(b"Sorry,Limited");
+        let mut r = EbyteReader::new(Cursor::new(bytes));
+        let frame = r
+            .read_frame()
+            .unwrap()
+            .expect("the record before the reply");
+        assert_eq!((frame.pgn, frame.src), (65280, 0x09));
+        assert!(r.read_frame().is_err(), "the reply ends it");
     }
 
     #[test]
