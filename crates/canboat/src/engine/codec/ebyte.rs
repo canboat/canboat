@@ -36,6 +36,10 @@ use super::raw_can::CanFrame;
 /// Bytes in a record.
 pub const FRAME_LEN: usize = 13;
 
+/// The gateway's answer when it has no free TCP client slot: 13 ASCII
+/// bytes, sent instead of records.
+pub const LIMITED: &[u8] = b"Sorry,Limited";
+
 /// Append the record that carries `frame`.
 pub(crate) fn encode_frame(frame: &CanFrame, out: &mut Vec<u8>) {
     debug_assert!(frame.data.len() <= 8);
@@ -90,12 +94,29 @@ pub struct Records {
     buf: Vec<u8>,
     /// Bytes skipped to find the next record.
     pub skipped: u64,
+    /// Set when the gateway answered that it is out of TCP client slots.
+    /// The reply arrives instead of records, so this is checked on the byte
+    /// stream, before any record can come out of it.
+    pub saturated: bool,
 }
 
 impl Records {
     /// Call `each` for every data record `bytes` completes.
+    ///
+    /// The saturation reply is exactly [`FRAME_LEN`] bytes long and starts
+    /// with 'S' (0x53), which has the reserved bits set: the scan below
+    /// skips it as noise. It is looked for here instead, so that it is
+    /// reported rather than silently dropped, and a reply split across
+    /// reads is still found.
     pub fn push(&mut self, bytes: &[u8], mut each: impl FnMut(CanFrame)) {
+        if self.saturated {
+            return;
+        }
         self.buf.extend_from_slice(bytes);
+        if let Some(at) = self.buf.windows(LIMITED.len()).position(|w| w == LIMITED) {
+            self.saturated = true;
+            self.buf.truncate(at);
+        }
         let mut at = 0;
         while self.buf.len() - at >= FRAME_LEN {
             let r: &[u8; FRAME_LEN] = self.buf[at..at + FRAME_LEN].try_into().expect("13 bytes");
@@ -113,6 +134,9 @@ impl Records {
             }
         }
         self.buf.drain(..at);
+        if self.saturated {
+            self.buf.clear();
+        }
     }
 }
 
@@ -193,6 +217,39 @@ mod tests {
         let mut wire = hex("88 1c ff 00 09 3f 9f dc ff ff ff ff ff");
         wire.extend(hex("88 1c ff 00 09 3f 9f dc ff ff ff ff ff"));
         assert_eq!(frames(&wire).len(), 2);
+    }
+
+    /// The saturation reply is 13 bytes, which is exactly a record long: it
+    /// must be recognised, whole or split across reads, and yield no frame.
+    #[test]
+    fn the_saturation_reply_is_recognised_however_it_is_split() {
+        for split in 1..LIMITED.len() {
+            let mut records = Records::default();
+            let mut got = Vec::new();
+            records.push(&LIMITED[..split], |f| got.push(f));
+            records.push(&LIMITED[split..], |f| got.push(f));
+            assert!(got.is_empty(), "split at {split}: {got:?}");
+            assert!(records.saturated, "split at {split}");
+        }
+        // And whole, in one read.
+        let mut records = Records::default();
+        let mut got = Vec::new();
+        records.push(LIMITED, |f| got.push(f));
+        assert!(got.is_empty());
+        assert!(records.saturated);
+    }
+
+    /// A record that arrives before the reply still comes out: the reply
+    /// only ends the stream from the point it is seen.
+    #[test]
+    fn records_before_the_saturation_reply_still_come_out() {
+        let mut wire = hex("88 1c ff 00 09 3f 9f dc ff ff ff ff ff");
+        wire.extend_from_slice(LIMITED);
+        let mut records = Records::default();
+        let mut got = Vec::new();
+        records.push(&wire, |f| got.push(f));
+        assert_eq!(got.len(), 1);
+        assert!(records.saturated);
     }
 
     /// A lost byte, the reserved bits set, a length above eight and noise

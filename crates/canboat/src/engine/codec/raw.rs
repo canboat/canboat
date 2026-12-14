@@ -334,16 +334,14 @@ impl RawCodec for Ebyte {
     }
 
     fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
-        if bytes.starts_with(b"Sorry,Limited") {
+        let (was_saturated, skipped) = (self.records.saturated, self.records.skipped);
+        self.records.push(bytes, |f| events.push(Event::Frame(f)));
+        if self.records.saturated && !was_saturated {
             events.push(Event::Error(
                 "the EByte gateway is saturated with TCP clients (it answered \"Sorry,Limited\")"
                     .into(),
             ));
-            return;
-        }
-        let skipped = self.records.skipped;
-        self.records.push(bytes, |f| events.push(Event::Frame(f)));
-        if self.records.skipped != skipped {
+        } else if self.records.skipped != skipped {
             events.push(Event::Error(format!(
                 "skipped {} bytes to find an EByte record",
                 self.records.skipped - skipped

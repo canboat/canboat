@@ -35,6 +35,15 @@ impl Link for Ebyte {
         bits.max(Duration::from_micros(700))
     }
 
+    /// The gateway answering "Sorry,Limited" instead of passing frames on
+    /// is the end of the stream: it has no free client slot and will not
+    /// send anything else.
+    fn ended(decoder: &Records) -> Option<String> {
+        decoder.saturated.then(|| {
+            "the EByte gateway is saturated with TCP clients (it answered \"Sorry,Limited\")".into()
+        })
+    }
+
     fn decode(decoder: &mut Records, bytes: &[u8], frames: &mut Vec<CanFrame>) {
         let skipped = decoder.skipped;
         decoder.push(bytes, |f| frames.push(f));

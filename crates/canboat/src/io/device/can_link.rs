@@ -50,6 +50,13 @@ pub(crate) trait Link: Send + 'static {
     /// Add the frames `bytes` complete to `frames`.
     fn decode(decoder: &mut Self::Decoder, bytes: &[u8], frames: &mut Vec<CanFrame>);
 
+    /// Why the decoder has given up on the stream, if it has: a gateway that
+    /// answered instead of passing frames on. Reading stops with that.
+    fn ended(decoder: &Self::Decoder) -> Option<String> {
+        let _ = decoder;
+        None
+    }
+
     /// Append the bytes that carry `frames`.
     fn encode(frames: &[CanFrame], out: &mut Vec<u8>);
 }
@@ -195,6 +202,10 @@ fn read_frames<L: Link>(
         let when = now_ms();
         let mut frames = Vec::new();
         L::decode(&mut decoder, &buf[..n], &mut frames);
+        if let Some(why) = L::ended(&decoder) {
+            let _ = input.send(Input::Gone(io::Error::other(why)));
+            return;
+        }
         if !frames.is_empty() && input.send(Input::Rx(frames, when)).is_err() {
             return;
         }
