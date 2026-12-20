@@ -8,11 +8,18 @@ permissions:
   contents: write
   pull-requests: write
 
+# One run at a time: two runs regenerating the same release branch race each
+# other's push. A newer run waits for the older instead of cancelling it.
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
 jobs:
   release-please:
     runs-on: ubuntu-latest
     outputs:
       pr: ${{ steps.rp.outputs.pr }}
+      release_branch: ${{ steps.branch.outputs.name }}
       prs_created: ${{ steps.rp.outputs.prs_created }}
       releases_created: ${{ steps.rp.outputs.releases_created }}
     steps:
@@ -22,6 +29,19 @@ jobs:
           # A PAT (RELEASE_PLEASE_TOKEN) is preferred so that the regenerate job's
           # push below re-triggers CI on the release PR. Falls back to GITHUB_TOKEN.
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      # The open release PR's branch, if there is one. Not from the action's
+      # `pr` output: that is empty when this run left the PR as it was, yet an
+      # earlier run's regenerate may have failed (#1237: its push lost a race
+      # with a merge into the release branch, and the next run skipped it).
+      - name: find the release PR
+        id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name=$(gh pr list -R "$GITHUB_REPOSITORY" --state open --label "autorelease: pending" \
+            --json headRefName -q '[.[].headRefName|select(startswith("release-please--"))][0] // ""')
+          echo "name=$name" >> "$GITHUB_OUTPUT"
 
   # release-please bumps VERSION in common/version.h and the workspace version in
   # Cargo.toml. Both are stamped into files it does NOT itself update:
@@ -34,21 +54,16 @@ jobs:
   # updated release PR needs the same re-stamping as a new one.
   regenerate:
     needs: release-please
-    if: ${{ needs.release-please.outputs.pr != '' && needs.release-please.outputs.pr != 'null' }}
+    if: ${{ needs.release-please.outputs.release_branch != '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ fromJson(needs.release-please.outputs.pr).headBranchName }}
+          ref: ${{ needs.release-please.outputs.release_branch }}
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: update & install tools
         run: sudo apt-get update && sudo apt-get install -y xsltproc libxml2-utils python3-setuptools
-
-      - name: regenerate
-        run: |
-          make
-          make generated
 
       # Sync Cargo.lock to the workspace version release-please just wrote
       # into Cargo.toml. --workspace updates only the member packages;
@@ -60,14 +75,33 @@ jobs:
       # cargo cannot resolve even already-locked third-party crates from the
       # index and fails with "no matching package named `indexmap` found".
       # It only appeared in CI because a warm local cache hides it.
-      - name: re-stamp Cargo.lock
-        run: cargo update --workspace
-
-      - name: commit regenerated files
+      #
+      # A push can still lose a race with someone merging into the release
+      # branch (a human push does not wait for the concurrency group). Then
+      # start again from the branch as it is now and regenerate once more:
+      # rebasing the old commit could carry files stamped for a superseded
+      # version.
+      - name: regenerate, re-stamp Cargo.lock and push
+        env:
+          BRANCH: ${{ needs.release-please.outputs.release_branch }}
         run: |
-          if ! git diff --exit-code; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin "$BRANCH"
+            git reset --hard "origin/$BRANCH"
+            make
+            make generated
+            cargo update --workspace
+            if git diff --quiet; then
+              echo "nothing to regenerate"
+              exit 0
+            fi
             git commit -am "chore: regenerate docs/*, canboat.dbc and Cargo.lock for release"
-            git push
-          fi
+            if git push origin "HEAD:$BRANCH"; then
+              exit 0
+            fi
+            echo "push rejected (attempt $attempt); starting again from the branch as it is now"
+            sleep 10
+          done
+          exit 1
