@@ -84,10 +84,19 @@ jobs:
       - name: regenerate, re-stamp Cargo.lock and push
         env:
           BRANCH: ${{ needs.release-please.outputs.release_branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3; do
+            # Push only while an open, pending release PR still owns the
+            # branch: one closed during a lost race leaves no PR to repair.
+            open=$(gh pr list -R "$GITHUB_REPOSITORY" --state open --label "autorelease: pending" \
+              --head "$BRANCH" --json number -q 'length')
+            if [ "$open" != 1 ]; then
+              echo "no open release PR on $BRANCH any more; nothing to do"
+              exit 0
+            fi
             git fetch origin "$BRANCH"
             git reset --hard "origin/$BRANCH"
             make
