@@ -310,6 +310,12 @@ jobs:
       - name: Set up Cygwin
         uses: cygwin/cygwin-install-action@v7
         with:
+            # Not the action's default, mirrors.kernel.org: its Cygwin tree
+            # stopped answering on 2026-12-20 (connection timeouts, every
+            # build-windows run failed in this step). setup.exe needs setup.ini
+            # from every site listed, so a second site is no fallback: one
+            # healthy mirror, from https://cygwin.com/mirrors-report.html.
+            site: https://cygwin.mirror.constant.com/
             packages: make,gcc-core,zip
             install-dir: C:\tools\cygwin
             add-to-path: false

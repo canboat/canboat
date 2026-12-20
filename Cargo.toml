@@ -36,7 +36,6 @@ env_logger = { version = "0.11", default-features = false, features = ["humantim
 serialport = { version = "4", default-features = false }
 
 tokio        = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "macros", "sync"] }
-tokio-serial = "5"
 futures      = "0.3"
 
 # Container formats: `.nif` is gzip(tar); the inner CAN captures are
