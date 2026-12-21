@@ -315,6 +315,14 @@ is the network mechanism behind cross-device acknowledge.
 > the alarm on it. 58 came from the NAC-3 (the device that raised the alarm)
 > 1–2 s after the cause had ended, whether the alarm had been acknowledged or
 > not, and the NAC-3's repeated `Activate` stopped after it.
+>
+> `Deactivate` is not only sent by the device that raised the alarm. In
+> `samples/navico-source-selection.raw` src 32 raises "No GPS fix" at
+> 07:43:02.770, and about a second later, after a GPS source change, src 48, 49
+> and 50 send `Deactivate` for it, and src 32 too. Four devices, the source
+> among them, acknowledging within a second with no user would make no sense;
+> each one seeing its fix return does. So every device that tracks the
+> condition sends `Deactivate` when it sees the cause end.
 
 ### How a B&G NAC-3 runs an alarm
 
