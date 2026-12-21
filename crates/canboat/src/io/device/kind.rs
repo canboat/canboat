@@ -49,7 +49,8 @@ pub enum Kind {
     SocketCan,
     /// A CANalyst-II (Waveshare USB-CAN-B) over USB. canboat is the node.
     Canalyst,
-    /// A Waveshare USB-CAN-A on its serial port. canboat is the node.
+    /// A Waveshare USB-CAN-A on its serial port, or directly over USB.
+    /// canboat is the node.
     UsbCanA,
     /// An SLCAN adapter (CANable, CANtact, USBtin, Lawicel) on its serial
     /// port. canboat is the node.
@@ -543,9 +544,12 @@ impl Kind {
             Kind::Candump | Kind::Plain => &[Tcp { port: 2599 }],
             Kind::SocketCan => &[Interface],
             Kind::Canalyst | Kind::GsUsb => &[Usb],
-            Kind::UsbCanA => &[Serial {
-                baud: crate::engine::codec::usb_can_a::BAUD,
-            }],
+            Kind::UsbCanA => &[
+                Serial {
+                    baud: crate::engine::codec::usb_can_a::BAUD,
+                },
+                Usb,
+            ],
             Kind::Slcan => &[
                 Serial {
                     baud: crate::engine::codec::slcan::BAUD,

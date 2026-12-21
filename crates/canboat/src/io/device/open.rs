@@ -899,10 +899,7 @@ impl Device {
                 ));
             }
             Kind::UsbCanA => {
-                let (reader, writer) = super::usb_can_a::open_rw(&self.address, self.baud)
-                    .map_err(|e| {
-                        io::Error::new(e.kind(), format!("opening USB-CAN-A {}: {e}", self.address))
-                    })?;
+                let (reader, writer) = self.usb_can_a_rw()?;
                 super::usb_can_a::run(reader, writer, self.node_config(protocol), claim())?
             }
             Kind::Slcan => {
@@ -954,6 +951,24 @@ impl Device {
                 format!("opening CANalyst-II {}: {e}", self.address),
             )
         })
+    }
+
+    /// A USB-CAN-A's serial port, or its serial chip over USB.
+    fn usb_can_a_rw(&self) -> io::Result<crate::io::net::Pair> {
+        #[cfg(feature = "raw-usb")]
+        let usb = crate::io::usb::Selector::parse(&self.address)
+            .map(|selector| crate::io::ch34x::open_rw(&selector?, self.serial_baud()));
+        #[cfg(not(feature = "raw-usb"))]
+        let usb = self.address.starts_with("usb").then(|| {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "opening it over USB needs canboat built with the raw-usb feature",
+            ))
+        });
+        usb.unwrap_or_else(|| crate::io::open_serial_rw(&self.address, self.serial_baud()))
+            .map_err(|e| {
+                io::Error::new(e.kind(), format!("opening USB-CAN-A {}: {e}", self.address))
+            })
     }
 
     /// The codec [`open_raw`](Self::open_raw) runs: `None` for SocketCAN,
@@ -1026,7 +1041,7 @@ impl Device {
                     "a gs_usb adapter needs canboat built with the raw-usb feature",
                 ));
             }
-            Kind::UsbCanA => crate::io::open_serial_rw(&self.address, self.serial_baud())?,
+            Kind::UsbCanA => self.usb_can_a_rw()?,
             Kind::Actisense(ActisenseFormat::RawActisense) if !self.is_network() => {
                 crate::io::open_serial_rw(&self.address, self.serial_baud())?
             }

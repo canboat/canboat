@@ -21,6 +21,8 @@ pub mod address_claim;
 pub mod analyze;
 #[cfg(feature = "raw-usb")]
 pub mod canalyst;
+#[cfg(feature = "raw-usb")]
+pub mod ch34x;
 #[cfg(feature = "io")]
 pub mod container;
 #[cfg(feature = "raw")]

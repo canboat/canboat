@@ -65,7 +65,7 @@ nav { font-size: .9em; margin-bottom: 1rem; }
 <tr><td><code>aos</code></td><td></td><td>AOS NMEA 2000/0183 Simulator</td><td>serial (115200), <code>usb</code>, <code>tcp://</code> (6001)</td><td>rw</td><td>–</td><td>–</td></tr>
 <tr><td><code>socketcan</code></td><td></td><td>Linux SocketCAN interface</td><td><code>can0</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
 <tr><td><code>canalyst</code></td><td></td><td>CANalyst-II, Waveshare USB-CAN-B</td><td><code>usb</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
-<tr><td><code>usb-can-a</code></td><td></td><td>Waveshare USB-CAN-A</td><td>serial (2000000)</td><td>rw</td><td>yes</td><td>yes</td></tr>
+<tr><td><code>usb-can-a</code></td><td></td><td>Waveshare USB-CAN-A</td><td>serial (2000000), <code>usb</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
 <tr><td><code>slcan</code></td><td></td><td>SLCAN adapters: CANable, CANtact, USBtin, Lawicel</td><td>serial (115200), <code>usb</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
 <tr><td><code>gs-usb</code></td><td></td><td>candleLight (gs_usb) adapters: CANable, CANtact</td><td><code>usb</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
 </tbody>
@@ -147,6 +147,14 @@ SUBSYSTEM==&quot;tty&quot;, ACTION==&quot;add&quot;, ENV{ID_SERIAL}==&quot;Actis
 <li>On <strong>Linux</strong> the kernel's <code>gs_usb</code> driver makes a SocketCAN interface of it, so use <code>--kind socketcan can0</code>. <code>--kind gs-usb</code> is for a system without that driver, or with it unbound, and needs write access to the USB device: a udev rule such as candleLight's <code>70-candle-usb.rules</code>.</li>
 <li>With <strong>SLCAN</strong> firmware the same boards are serial ports instead: see <a href="#slcan-adapters">SLCAN adapters</a>. There is no need to change the firmware.</li>
 <li>The candleLight project linked above does not support the <strong>CANable 2</strong> (STM32G431). We tested that board with <a href="https://github.com/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight">another developer's build</a>, which has no license.</li>
+</ul>
+<h3 id="the-usb-can-a-without-a-serial-driver">The USB-CAN-A without a serial driver</h3>
+<p><code>--kind usb-can-a usb</code> opens the adapter's CH340 serial chip directly over USB, so it needs no serial driver.</p>
+<ul>
+<li>On <strong>macOS</strong> nothing may have the adapter's serial port open meanwhile. If you do use the port: with WCH's driver installed the adapter has two, and only WCH's own, <code>/dev/cu.wchusbserial…</code>, may work.</li>
+<li>On <strong>Windows</strong> bind the adapter (<code>1A86 7523</code>) to WinUSB first, as below for the CANalyst-II; not tried yet. Or use its COM port, with WCH's driver.</li>
+<li>On <strong>Linux</strong> the kernel's <code>ch341</code> driver has the adapter; use its serial port, <code>/dev/ttyUSB0</code>.</li>
+<li><code>usb</code> takes any CH340, and most have no serial number, so with another one attached use the serial port.</li>
 </ul>
 <h3 id="the-canalyst-ii-on-windows">The CANalyst-II on Windows</h3>
 <p>canboat opens a CANalyst-II (Waveshare USB-CAN-B) directly over USB, and on Windows that only works when the adapter is bound to Microsoft's <strong>WinUSB</strong> driver. It does not get WinUSB by itself, and the vendor's software installs its own driver. So:</p>
