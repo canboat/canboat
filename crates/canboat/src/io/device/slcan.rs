@@ -1,0 +1,293 @@
+// (C) 2009-2026, Kees Verruijt, Harlingen, The Netherlands.
+
+//! SLCAN device: a full NMEA 2000 or J1939 node on the adapter
+//! ([`super::can_link`]), as on a CANalyst-II, its frames in the ASCII lines
+//! of [`crate::engine::codec::slcan`] over the adapter's serial port.
+
+use std::io::{self, Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
+use std::time::Duration;
+
+use crate::engine::codec::raw_can::CanFrame;
+use crate::engine::codec::slcan::{
+    CLOSE, Lines, OPEN_FAILED, bitrates, encode_frame, open_commands,
+};
+
+use super::DeviceHandle;
+use super::can_link::{self, Link};
+use super::iso11783_node::Config;
+
+struct Slcan;
+
+impl Link for Slcan {
+    const NAME: &'static str = "slcan";
+    const FRAMES_PER_WRITE: usize = 1;
+    const READ_LEN: usize = 4096;
+    const CLOSE: &'static [u8] = CLOSE;
+    type Decoder = Lines;
+
+    /// As for the USB-CAN-A. A CANable holds a few dozen frames and drops
+    /// what does not fit, without saying so.
+    fn write_gap(bitrate: u32) -> Duration {
+        crate::engine::codec::usb_can_a::write_gap(bitrate)
+    }
+
+    fn ended(decoder: &Lines) -> Option<String> {
+        decoder.open_failed.then(|| OPEN_FAILED.into())
+    }
+
+    fn decode(decoder: &mut Lines, bytes: &[u8], frames: &mut Vec<CanFrame>) {
+        let (skipped, refused) = (decoder.skipped, decoder.refused);
+        decoder.push(bytes, |f| frames.push(f));
+        if decoder.skipped != skipped {
+            log::debug!("slcan: dropped {} damaged lines", decoder.skipped - skipped);
+        }
+        // Once for the first, then less and less often.
+        if decoder.refused != refused && decoder.refused.ilog2() != refused.max(1).ilog2()
+            || refused == 0 && decoder.refused > 0
+        {
+            log::warn!(
+                "slcan: the adapter refused {} frames so far; is anything else on the bus?",
+                decoder.refused
+            );
+        }
+    }
+
+    fn encode(frames: &[CanFrame], out: &mut Vec<u8>) {
+        for f in frames {
+            encode_frame(f, out);
+        }
+    }
+}
+
+/// Open the adapter's CAN channel at `config.bitrate`, and run the node on
+/// it. `claim_addr` follows the address the node holds, as for SocketCAN.
+pub fn run(
+    reader: Box<dyn Read + Send>,
+    mut writer: Box<dyn Write + Send>,
+    config: Config,
+    claim_addr: Arc<AtomicU8>,
+) -> io::Result<DeviceHandle> {
+    let commands = open_commands(config.bitrate).ok_or_else(|| {
+        let rates: Vec<String> = bitrates().map(|r| r.to_string()).collect();
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "an SLCAN adapter runs at {}, not {} bit/s",
+                rates.join(", "),
+                config.bitrate
+            ),
+        )
+    })?;
+    writer.write_all(&commands)?;
+    writer.flush()?;
+    can_link::run::<Slcan>(reader, writer, config, claim_addr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
+    use std::thread;
+
+    use crate::engine::format::{iso11783_compose, iso11783_decompose};
+    use crate::engine::frame::RawFrame;
+    use crate::io::device::socketcan::CLAIM_UNCLAIMED;
+
+    /// An adapter: it answers as a Lawicel does, or not at all as a CANable,
+    /// and passes `bus` on once its channel is open.
+    #[derive(Default)]
+    struct State {
+        answers: bool,
+        refuses_rate: bool,
+        open: bool,
+        line: Vec<u8>,
+        commands: Vec<String>,
+        sent: Vec<CanFrame>,
+        bus: Vec<u8>,
+        out: VecDeque<u8>,
+    }
+
+    #[derive(Clone, Default)]
+    struct Adapter(Arc<Mutex<State>>);
+
+    impl Adapter {
+        fn new(answers: bool, bus: &[u8]) -> Self {
+            Self(Arc::new(Mutex::new(State {
+                answers,
+                bus: bus.to_vec(),
+                ..State::default()
+            })))
+        }
+
+        fn run(&self, config: Config, claim: &Arc<AtomicU8>) -> DeviceHandle {
+            run(
+                Box::new(self.clone()),
+                Box::new(self.clone()),
+                config,
+                claim.clone(),
+            )
+            .unwrap()
+        }
+    }
+
+    impl Write for Adapter {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            let s = &mut *self.0.lock().unwrap();
+            for &b in data {
+                if b != b'\r' {
+                    s.line.push(b);
+                    continue;
+                }
+                let line = String::from_utf8(std::mem::take(&mut s.line)).unwrap();
+                let ok = match line.as_bytes()[0] {
+                    b'C' => std::mem::replace(&mut s.open, false),
+                    b'S' => !s.open && !s.refuses_rate,
+                    b'O' => {
+                        s.open = true;
+                        let bus = std::mem::take(&mut s.bus);
+                        s.out.extend(bus);
+                        true
+                    }
+                    _ => {
+                        let mut wire = line.clone().into_bytes();
+                        wire.push(b'\r');
+                        Lines::default().push(&wire, |f| s.sent.push(f));
+                        continue;
+                    }
+                };
+                if s.answers {
+                    s.out.push_back(if ok { b'\r' } else { 0x07 });
+                }
+                s.commands.push(line);
+            }
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Read for Adapter {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.lock().unwrap().out.read(out)?;
+            if n == 0 {
+                thread::sleep(Duration::from_millis(5));
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Ok(n)
+        }
+    }
+
+    fn unclaimed() -> Arc<AtomicU8> {
+        Arc::new(AtomicU8::new(CLAIM_UNCLAIMED))
+    }
+
+    #[test]
+    fn received_frames_reach_the_application() {
+        let mut bus = Vec::new();
+        encode_frame(
+            &CanFrame::extended(iso11783_compose(2, 127250, 0x21, 255), &[1; 8]).unwrap(),
+            &mut bus,
+        );
+        for answers in [true, false] {
+            let config = Config {
+                no_claim: true,
+                ..Config::default()
+            };
+            let handle = Adapter::new(answers, &bus).run(config, &unclaimed());
+            let f = handle
+                .frames_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap();
+            assert_eq!(
+                (f.pgn, f.src, f.data.as_slice()),
+                (127250, 0x21, &[1; 8][..])
+            );
+            handle.join();
+        }
+    }
+
+    /// The channel is opened first; the node then claims its address and
+    /// sends from it, fast-packets split, and closes the channel at the end.
+    #[test]
+    fn the_node_opens_claims_sends_and_closes() {
+        let adapter = Adapter::new(true, &[]);
+        let claim = unclaimed();
+        let config = Config {
+            address: 77,
+            unique: 1234,
+            heartbeat_ms: 0,
+            ..Config::default()
+        };
+        let handle = adapter.run(config, &claim);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while claim.load(Ordering::Relaxed) != 77 {
+            assert!(std::time::Instant::now() < deadline, "never claimed");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let data: Vec<u8> = (0..20).collect();
+        handle
+            .send_frame(RawFrame::new(None, 3, 129029, 0, 255, data.iter().copied()))
+            .unwrap();
+        assert_eq!(handle.close(), super::super::Closed::Confirmed);
+
+        let s = adapter.0.lock().unwrap();
+        assert_eq!(s.commands[..4], ["C", "C", "S5", "O"]);
+        assert_eq!(s.commands.last().unwrap(), "C");
+        assert!(!s.open);
+        let of = |pgn| {
+            s.sent
+                .iter()
+                .map(|f| iso11783_decompose(f.id))
+                .filter(|&(_, p, src, _)| p == pgn && src == 77)
+                .count()
+        };
+        assert!(of(60928) > 0, "claimed");
+        assert_eq!(of(129029), 3, "20 bytes: 3 fast-packet frames");
+    }
+
+    /// An adapter that will not take the bit rate must not stay on the bus.
+    #[test]
+    fn a_refused_bit_rate_ends_the_device_and_closes_the_channel() {
+        let adapter = Adapter::new(true, &[]);
+        adapter.0.lock().unwrap().refuses_rate = true;
+        let config = Config {
+            no_claim: true,
+            ..Config::default()
+        };
+        let handle = adapter.run(config, &unclaimed());
+        assert!(
+            handle
+                .frames_rx
+                .recv_timeout(Duration::from_secs(2))
+                .is_err()
+        );
+        handle.join();
+        let s = adapter.0.lock().unwrap();
+        assert_eq!(s.commands.last().unwrap(), "C");
+        assert!(!s.open);
+    }
+
+    #[test]
+    fn a_bit_rate_the_adapters_disagree_on_is_refused() {
+        let config = Config {
+            bitrate: 800_000,
+            ..Config::default()
+        };
+        let adapter = Adapter::default();
+        let Err(e) = run(
+            Box::new(adapter.clone()),
+            Box::new(adapter.clone()),
+            config,
+            unclaimed(),
+        ) else {
+            panic!("ran at 800 kbit/s");
+        };
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+        assert!(adapter.0.lock().unwrap().commands.is_empty());
+    }
+}

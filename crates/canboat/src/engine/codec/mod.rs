@@ -31,6 +31,7 @@ pub mod ngt1_pcode;
 pub mod ngt1_tx_list;
 pub mod raw;
 pub(crate) mod raw_can;
+pub mod slcan;
 pub mod usb_can_a;
 
 use std::time::Duration;

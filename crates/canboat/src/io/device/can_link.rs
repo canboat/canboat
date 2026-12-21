@@ -5,7 +5,8 @@
 //! Requests, sends the Heartbeat and Product Information, and frames what
 //! the application sends. The node itself is [`super::iso11783_node`];
 //! this module moves its frames over the adapter's [`Link`]: the CANalyst-II
-//! ([`super::canalyst`]) and the Waveshare USB-CAN-A ([`super::usb_can_a`]).
+//! ([`super::canalyst`]), the Waveshare USB-CAN-A ([`super::usb_can_a`])
+//! and the SLCAN adapters ([`super::slcan`]).
 //!
 //! A reader thread turns packets into CAN frames; a worker thread owns
 //! the node and the writer, and takes both the received frames and the
@@ -49,6 +50,15 @@ pub(crate) trait Link: Send + 'static {
 
     /// Add the frames `bytes` complete to `frames`.
     fn decode(decoder: &mut Self::Decoder, bytes: &[u8], frames: &mut Vec<CanFrame>);
+
+    /// Why the decoder has given up on the stream, if it has: an adapter
+    /// that refused to start. Reading stops with that.
+    fn ended(_decoder: &Self::Decoder) -> Option<String> {
+        None
+    }
+
+    /// Written when the device stops, whatever stops it.
+    const CLOSE: &'static [u8] = &[];
 
     /// Append the bytes that carry `frames`.
     fn encode(frames: &[CanFrame], out: &mut Vec<u8>);
@@ -148,6 +158,8 @@ pub(crate) fn run<L: Link>(
                     log::error!("{why}");
                     lost.set(&why);
                 }
+                // The adapter may be gone; after a shutdown it is closed.
+                let _ = worker.close();
                 stop.store(true, Ordering::Relaxed);
             })?
     };
@@ -196,6 +208,10 @@ fn read_frames<L: Link>(
         let mut frames = Vec::new();
         L::decode(&mut decoder, &buf[..n], &mut frames);
         if !frames.is_empty() && input.send(Input::Rx(frames, when)).is_err() {
+            return;
+        }
+        if let Some(why) = L::ended(&decoder) {
+            let _ = input.send(Input::Gone(io::Error::other(why)));
             return;
         }
     }
@@ -412,6 +428,16 @@ impl<L: Link> Worker<L> {
                 self.tx_buf.push_frame(&f);
             }
         }
-        self.write_queued().is_ok() && !tp_unfinished
+        let flushed = self.write_queued().is_ok();
+        self.close().is_ok() && flushed && !tp_unfinished
+    }
+
+    /// Write [`Link::CLOSE`].
+    fn close(&mut self) -> io::Result<()> {
+        if L::CLOSE.is_empty() {
+            return Ok(());
+        }
+        self.writer.write_all(L::CLOSE)?;
+        self.writer.flush()
     }
 }

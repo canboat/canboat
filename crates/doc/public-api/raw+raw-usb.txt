@@ -91,6 +91,7 @@ pub canboat::bus::Kind::Maretron
 pub canboat::bus::Kind::Miniplex
 pub canboat::bus::Kind::Plain
 pub canboat::bus::Kind::SeaSmart
+pub canboat::bus::Kind::Slcan
 pub canboat::bus::Kind::SocketCan
 pub canboat::bus::Kind::UsbCanA
 pub canboat::bus::Kind::YachtDevices
@@ -765,6 +766,19 @@ pub fn canboat::codec::raw::Mxpgn::send(&mut self, &canboat::codec::raw::CanFram
 pub fn canboat::codec::raw::Mxpgn::write_gap(&self) -> core::time::Duration
 impl core::fmt::Debug for canboat::codec::raw::Mxpgn
 pub fn canboat::codec::raw::Mxpgn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct canboat::codec::raw::Slcan
+impl canboat::codec::raw::Slcan
+pub fn canboat::codec::raw::Slcan::bitrates() -> impl core::iter::traits::iterator::Iterator<Item = u32>
+pub fn canboat::codec::raw::Slcan::new(u32) -> core::option::Option<Self>
+impl canboat::codec::raw::RawCodec for canboat::codec::raw::Slcan
+pub fn canboat::codec::raw::Slcan::capabilities(&self) -> canboat::codec::raw::Capabilities
+pub fn canboat::codec::raw::Slcan::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Slcan::open(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Slcan::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Slcan::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
+pub fn canboat::codec::raw::Slcan::write_gap(&self) -> core::time::Duration
+impl core::fmt::Debug for canboat::codec::raw::Slcan
+pub fn canboat::codec::raw::Slcan::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct canboat::codec::raw::UsbCanA
 impl canboat::codec::raw::UsbCanA
 pub fn canboat::codec::raw::UsbCanA::bitrates() -> impl core::iter::traits::iterator::Iterator<Item = u32>
@@ -828,6 +842,13 @@ pub fn canboat::codec::raw::Mxpgn::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Mxpgn::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Mxpgn::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
 pub fn canboat::codec::raw::Mxpgn::write_gap(&self) -> core::time::Duration
+impl canboat::codec::raw::RawCodec for canboat::codec::raw::Slcan
+pub fn canboat::codec::raw::Slcan::capabilities(&self) -> canboat::codec::raw::Capabilities
+pub fn canboat::codec::raw::Slcan::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Slcan::open(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Slcan::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Slcan::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
+pub fn canboat::codec::raw::Slcan::write_gap(&self) -> core::time::Duration
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::UsbCanA
 pub fn canboat::codec::raw::UsbCanA::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::UsbCanA::close(&mut self) -> alloc::vec::Vec<u8>

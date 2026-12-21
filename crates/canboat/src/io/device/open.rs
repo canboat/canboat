@@ -682,6 +682,7 @@ impl Device {
             Kind::Aos => Some("canboat-aos"),
             Kind::Canalyst => Some("canboat-canalyst"),
             Kind::UsbCanA => Some("canboat-usb-can-a"),
+            Kind::Slcan => Some("canboat-slcan"),
             Kind::Candump => Some("canboat-candump"),
             _ => None,
         });
@@ -889,6 +890,16 @@ impl Device {
                     })?;
                 super::usb_can_a::run(reader, writer, self.node_config(protocol), claim())?
             }
+            Kind::Slcan => {
+                let (reader, writer) = crate::io::open_serial_rw(&self.address, self.serial_baud())
+                    .map_err(|e| {
+                        io::Error::new(
+                            e.kind(),
+                            format!("opening SLCAN adapter {}: {e}", self.address),
+                        )
+                    })?;
+                super::slcan::run(reader, writer, self.node_config(protocol), claim())?
+            }
         })
     }
 
@@ -922,6 +933,9 @@ impl Device {
             Kind::Canalyst => Box::new(raw_codec::Canalyst::new()),
             Kind::Candump => Box::new(raw_codec::Candump::with_clock(super::now_ms)),
             Kind::UsbCanA => Box::new(raw_codec::UsbCanA::new(
+                self.bitrate.unwrap_or(NMEA_2000_BITRATE),
+            )?),
+            Kind::Slcan => Box::new(raw_codec::Slcan::new(
                 self.bitrate.unwrap_or(NMEA_2000_BITRATE),
             )?),
             _ => return None,
@@ -960,7 +974,9 @@ impl Device {
                     "a CANalyst-II needs canboat built with the raw-usb feature",
                 ));
             }
-            Kind::UsbCanA => crate::io::open_serial_rw(&self.address, self.serial_baud())?,
+            Kind::UsbCanA | Kind::Slcan => {
+                crate::io::open_serial_rw(&self.address, self.serial_baud())?
+            }
             Kind::Actisense(ActisenseFormat::RawActisense) if !self.is_network() => {
                 crate::io::open_serial_rw(&self.address, self.serial_baud())?
             }

@@ -103,7 +103,7 @@ use crate::io::device::{self, DeviceHandle, FrameSender};
 pub struct Args {
     /// The kind of gateway; without one, frames are read from stdin.
     ///
-    /// With socketcan, canalyst or usb-can-a canboat becomes a full NMEA 2000 bus
+    /// With socketcan, canalyst, usb-can-a or slcan canboat becomes a full NMEA 2000 bus
     /// participant: it claims an address, answers ISO Requests and Group
     /// Functions, and sends Heartbeats.
     #[arg(long, value_enum, value_name = "KIND", requires = "device", help_heading = device_args::GATEWAY)]
@@ -175,7 +175,7 @@ pub struct Args {
     /// Apply a quirk to the bus; repeatable (see the possible values).
     ///
     /// `scx20`, `motion` and `mcu006` impersonate or claim a device and need
-    /// `--kind socketcan`, `canalyst` or `usb-can-a`; `wmm` emits canboat's own PGN and
+    /// `--kind socketcan`, `canalyst`, `usb-can-a` or `slcan`; `wmm` emits canboat's own PGN and
     /// works with any gateway that can send; `gps-rollover` only rewrites
     /// decoded dates and needs no gateway at all.
     /// `gps-rollover=<device>[,<device>...]` also corrects every date the
@@ -440,7 +440,7 @@ pub struct BridgeConfig {
 
 impl BridgeConfig {
     /// Whether the backend runs canboat's own node on a raw CAN link
-    /// (`socketcan`, `canalyst` or `usb-can-a`): it claims an address and
+    /// (`socketcan`, `canalyst`, `usb-can-a` or `slcan`): it claims an address and
     /// sends a frame from the source it names.
     pub(crate) fn is_node(&self) -> bool {
         self.device.as_ref().is_some_and(|dev| {

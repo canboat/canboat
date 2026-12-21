@@ -60,6 +60,8 @@ pub mod raw;
 #[cfg(feature = "io")]
 pub mod replay;
 #[cfg(feature = "io")]
+pub mod slcan;
+#[cfg(feature = "io")]
 pub mod socketcan;
 pub mod supervisor;
 #[cfg(feature = "io")]
