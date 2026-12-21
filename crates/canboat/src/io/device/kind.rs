@@ -540,9 +540,12 @@ impl Kind {
             Kind::UsbCanA => &[Serial {
                 baud: crate::engine::codec::usb_can_a::BAUD,
             }],
-            Kind::Slcan => &[Serial {
-                baud: crate::engine::codec::slcan::BAUD,
-            }],
+            Kind::Slcan => &[
+                Serial {
+                    baud: crate::engine::codec::slcan::BAUD,
+                },
+                Usb,
+            ],
         }
     }
 

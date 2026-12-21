@@ -891,16 +891,20 @@ impl Device {
                 super::usb_can_a::run(reader, writer, self.node_config(protocol), claim())?
             }
             Kind::Slcan => {
-                let (reader, writer) = crate::io::open_serial_rw(&self.address, self.serial_baud())
-                    .map_err(|e| {
-                        io::Error::new(
-                            e.kind(),
-                            format!("opening SLCAN adapter {}: {e}", self.address),
-                        )
-                    })?;
+                let (reader, writer) = self.slcan_rw().map_err(|e| {
+                    io::Error::new(
+                        e.kind(),
+                        format!("opening SLCAN adapter {}: {e}", self.address),
+                    )
+                })?;
                 super::slcan::run(reader, writer, self.node_config(protocol), claim())?
             }
         })
+    }
+
+    /// An SLCAN adapter's serial port, or a CANUSB's FTDI chip over USB.
+    fn slcan_rw(&self) -> io::Result<crate::io::net::Pair> {
+        crate::io::open_serial_rw(&slcan_address(&self.address), self.serial_baud())
     }
 
     /// A CANalyst-II's message endpoints, its channel opened at `bitrate`.
@@ -974,9 +978,8 @@ impl Device {
                     "a CANalyst-II needs canboat built with the raw-usb feature",
                 ));
             }
-            Kind::UsbCanA | Kind::Slcan => {
-                crate::io::open_serial_rw(&self.address, self.serial_baud())?
-            }
+            Kind::Slcan => self.slcan_rw()?,
+            Kind::UsbCanA => crate::io::open_serial_rw(&self.address, self.serial_baud())?,
             Kind::Actisense(ActisenseFormat::RawActisense) if !self.is_network() => {
                 crate::io::open_serial_rw(&self.address, self.serial_baud())?
             }
@@ -986,6 +989,19 @@ impl Device {
             _ => self.line_endpoint()?.0,
         };
         Ok(super::raw::run(codec, reader, writer))
+    }
+}
+
+/// `address`, with a `usb` that names no ids made to mean a CANUSB: LAWICEL's
+/// product id on FTDI's vendor id, for which macOS has no driver.
+fn slcan_address(address: &str) -> std::borrow::Cow<'_, str> {
+    const CANUSB: &str = "usb:0403:ffa8";
+    match address.strip_prefix("usb") {
+        Some("") => CANUSB.into(),
+        Some(serial) if serial.starts_with(':') && !serial[1..].contains(':') => {
+            format!("{CANUSB}{serial}").into()
+        }
+        _ => address.into(),
     }
 }
 
@@ -1017,6 +1033,19 @@ fn describe_transports(transports: &[Transport]) -> String {
 mod tests {
     use super::*;
     use crate::engine::codec::Refused;
+
+    #[test]
+    fn a_plain_usb_is_a_canusb_to_slcan() {
+        for (address, opened) in [
+            ("usb", "usb:0403:ffa8"),
+            ("usb:LWRZ3KK0", "usb:0403:ffa8:LWRZ3KK0"),
+            ("usb:0403:6001", "usb:0403:6001"),
+            ("/dev/ttyUSB0", "/dev/ttyUSB0"),
+            ("COM5", "COM5"),
+        ] {
+            assert_eq!(slcan_address(address), opened);
+        }
+    }
 
     /// An address `kind` is reached at.
     fn reachable(kind: Kind) -> &'static str {
