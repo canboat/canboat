@@ -824,7 +824,7 @@ mod tests {
     fn slcan_round_trips_opens_and_closes() {
         assert!(Slcan::new(800_000).is_none());
         let mut codec = Slcan::new(250_000).unwrap();
-        assert_eq!(codec.open(), b"C\rC\rS5\rO\r");
+        assert_eq!(codec.open(), b"C\rC\rV\rS5\rO\r");
         assert_eq!(codec.close(), b"C\r");
         for f in [
             ext(MASTERBUS_ID, &[0; 8]),
@@ -835,7 +835,7 @@ mod tests {
         }
         assert_eq!(codec.failed(), None);
         let mut events = Vec::new();
-        codec.receive(b"\r\x07\x07", &mut events);
+        codec.receive(b"\r\x07V1011\r\x07", &mut events);
         assert_eq!(events, []);
         assert_eq!(codec.failed().as_deref(), Some(slcan::OPEN_FAILED));
         // Opening again starts afresh.

@@ -9,6 +9,7 @@
 //! | Line | |
 //! |---|---|
 //! | `C` | close the channel |
+//! | `V` | ask for the version, answered `V1011` |
 //! | `S5` | set the bit rate, here 250 kbit/s ([`bitrates`]) |
 //! | `O` | open the channel |
 //! | `Tiiiiiiiildd…` | extended frame: identifier, length, data, all in hex |
@@ -20,8 +21,10 @@
 //! - A Lawicel adapter answers each command, with a carriage return or, when
 //!   it refuses, a BEL, and each frame it is given with `Z` or `z`. A CANable
 //!   answers nothing, so an answer cannot be waited for. A refusal is still
-//!   acted on when it comes: the first commands are two `C`s, which an
-//!   adapter that is closed may refuse, and a refusal after those is real.
+//!   acted on when it comes. An adapter that was left open still has frames
+//!   and answers on their way, and one that is closed may refuse to close, so
+//!   the version is asked for next: only what follows it answers the bit
+//!   rate and the opening.
 //! - A Lawicel adapter can add a timestamp of four hex digits to each frame,
 //!   and keeps that setting across power cycles.
 //! - `S7` is 800 kbit/s on a Lawicel and 750 kbit/s on a CANable, so it is not
@@ -73,17 +76,12 @@ pub fn bitrates() -> impl Iterator<Item = u32> {
 /// Closes the channel.
 pub(crate) const CLOSE: &[u8] = b"C\r";
 
-/// How many `C`s [`open_commands`] starts with. The first also ends a line
-/// that was cut short.
-const CLOSES: u64 = 2;
-
-/// The commands that set the bit rate and open the channel, or `None` for a
-/// bit rate not all adapters have.
+/// The commands that close the channel, set the bit rate and open the channel
+/// again, or `None` for a bit rate not all adapters have.
 pub(crate) fn open_commands(bitrate: u32) -> Option<Vec<u8>> {
     let code = BITRATES.iter().find(|&&(rate, _)| rate == bitrate)?.1;
-    let mut out = CLOSE.repeat(CLOSES as usize);
-    out.extend_from_slice(&[b'S', code, b'\r', b'O', b'\r']);
-    Some(out)
+    // The first `C` may only end a line that was cut short.
+    Some([CLOSE, CLOSE, b"V\r", &[b'S', code, b'\r'], b"O\r"].concat())
 }
 
 /// Append the line that carries `frame`.
@@ -139,11 +137,12 @@ const MAX_LINE: usize = 64;
 #[derive(Debug, Default)]
 pub(crate) struct Lines {
     buf: Vec<u8>,
-    /// Commands and frames answered, either way.
-    answered: u64,
+    /// Commands and frames answered, either way, since the version: `None`
+    /// until that comes.
+    answered: Option<u64>,
     /// Lines dropped because they are not SLCAN, or damaged.
     pub skipped: u64,
-    /// Commands and frames the adapter refused, but for the first `C`s.
+    /// Commands and frames the adapter refused, since the version.
     pub refused: u64,
     /// Whether it refused the bit rate, or to open the channel.
     pub open_failed: bool,
@@ -161,10 +160,10 @@ impl Lines {
                 0x07 => {
                     self.skipped += u64::from(!self.buf.is_empty());
                     self.buf.clear();
-                    self.answered += 1;
-                    if self.answered > CLOSES {
+                    if let Some(answered) = &mut self.answered {
+                        *answered += 1;
                         self.refused += 1;
-                        self.open_failed |= self.answered <= CLOSES + 2;
+                        self.open_failed |= *answered <= 2;
                     }
                 }
                 b'\n' => {}
@@ -175,10 +174,18 @@ impl Lines {
         }
     }
 
+    /// The adapter did what it was told.
+    fn accepted(&mut self) {
+        if let Some(answered) = &mut self.answered {
+            *answered += 1;
+        }
+    }
+
     fn line(&mut self, each: &mut impl FnMut(CanFrame)) {
         match self.buf.first() {
-            None => self.answered += 1,
-            Some(b'z' | b'Z') if self.buf.len() == 1 => self.answered += 1,
+            None => self.accepted(),
+            Some(b'z' | b'Z') if self.buf.len() == 1 => self.accepted(),
+            Some(b'V') if self.buf.len() > 1 => self.answered = Some(0),
             Some(b't' | b'T') => match data_frame(&self.buf) {
                 Some(frame) => each(frame),
                 None => self.skipped += 1,
@@ -277,23 +284,32 @@ mod tests {
 
     #[test]
     fn the_channel_is_closed_before_the_rate_is_set() {
-        assert_eq!(open_commands(250_000).unwrap(), b"C\rC\rS5\rO\r");
-        assert_eq!(open_commands(500_000).unwrap(), b"C\rC\rS6\rO\r");
-        assert_eq!(open_commands(1_000_000).unwrap(), b"C\rC\rS8\rO\r");
+        assert_eq!(open_commands(250_000).unwrap(), b"C\rC\rV\rS5\rO\r");
+        assert_eq!(open_commands(500_000).unwrap(), b"C\rC\rV\rS6\rO\r");
+        assert_eq!(open_commands(1_000_000).unwrap(), b"C\rC\rV\rS8\rO\r");
         // 800 kbit/s on one adapter, 750 on another.
         assert_eq!(open_commands(800_000), None);
         assert_eq!(open_commands(750_000), None);
     }
 
-    /// An adapter that is closed may refuse to close; refusing the bit rate
-    /// or to open is a failure, and refusing a frame later is counted.
+    /// An adapter that is closed may refuse to close, and one that was left
+    /// open has answers and part of a line on their way; refusing the bit
+    /// rate or to open is a failure, and refusing a frame later is counted.
     #[test]
-    fn a_refusal_counts_after_the_closes() {
-        let (_, lines) = read(b"\x07\x07\r\r");
-        assert_eq!((lines.refused, lines.open_failed), (0, false));
-        let (_, lines) = read(b"\r\x07\r\rZ\r\x07");
+    fn a_refusal_counts_after_the_version() {
+        for before in [
+            &b"\x07\x07"[..],
+            b"\r\x07",
+            b"A5\rZ\r\r\x07",
+            b"\r\r\x07",
+            b"\x07\x07\x07",
+        ] {
+            let (_, lines) = read(&[before, b"V1011\r\r\r"].concat());
+            assert_eq!((lines.refused, lines.open_failed), (0, false));
+        }
+        let (_, lines) = read(b"\r\x07V1011\r\r\rZ\r\x07");
         assert_eq!((lines.refused, lines.open_failed), (1, false));
-        for refused in [&b"\r\x07\x07\r"[..], b"\r\r\r\x07"] {
+        for refused in [&b"\r\x07V1011\r\x07\r"[..], b"\r\r\rV1011\r\r\x07"] {
             let (_, lines) = read(refused);
             assert_eq!((lines.refused, lines.open_failed), (1, true));
         }

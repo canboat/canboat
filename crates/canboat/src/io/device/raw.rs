@@ -326,7 +326,7 @@ mod tests {
     fn a_refused_open_ends_the_link() {
         let handle = run(
             Slcan::new(250_000).unwrap(),
-            Box::new(Once(Some(b"\r\r\x07\x07t12320102\r".to_vec()))),
+            Box::new(Once(Some(b"\r\x07V1011\r\x07\x07t12320102\r".to_vec()))),
             Box::new(Recorder::default()),
         );
         assert_eq!(

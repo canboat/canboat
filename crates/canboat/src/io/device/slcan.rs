@@ -147,6 +147,12 @@ mod tests {
                 }
                 let line = String::from_utf8(std::mem::take(&mut s.line)).unwrap();
                 let ok = match line.as_bytes()[0] {
+                    b'V' => {
+                        if s.answers {
+                            s.out.extend(b"V1011\r");
+                        }
+                        continue;
+                    }
                     b'C' => std::mem::replace(&mut s.open, false),
                     b'S' => !s.open && !s.refuses_rate,
                     b'O' => {
