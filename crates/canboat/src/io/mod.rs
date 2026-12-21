@@ -25,6 +25,8 @@ pub mod canalyst;
 pub mod container;
 #[cfg(feature = "raw")]
 pub mod device;
+#[cfg(feature = "raw-usb")]
+pub mod gs_usb;
 pub mod name;
 #[cfg(feature = "raw")]
 pub(crate) mod net;

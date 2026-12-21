@@ -43,6 +43,8 @@ pub mod canboat_csv;
 #[cfg(feature = "io")]
 pub mod candump;
 #[cfg(feature = "io")]
+pub mod gs_usb;
+#[cfg(feature = "io")]
 pub mod ikonvert;
 #[cfg(feature = "io")]
 mod iso11783_node;

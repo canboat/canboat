@@ -41,7 +41,7 @@ no C equivalent is tier 1 as the only implementation.
 | | |
 | --- | --- |
 | `canboat convert` | decode a capture between any supported formats |
-| `canboat interface` | bridge a live gateway (NGT-1 / iKonvert / Maretron / Yacht Devices / W2K-1 / PRO-NDC / SocketCAN / CANalyst-II / USB-CAN-A) |
+| `canboat interface` | bridge a live gateway (NGT-1 / iKonvert / Maretron / Yacht Devices / W2K-1 / PRO-NDC / SocketCAN / CANalyst-II / USB-CAN-A / candleLight) |
 | `canboat n2kd` | multiplex an analyzer-JSON stream to TCP clients |
 | `canboat server` | the whole device → analyzer → n2kd pipeline in one process |
 | `canboat tui` | interactive terminal browser for a live stream or a capture |

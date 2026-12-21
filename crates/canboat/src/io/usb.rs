@@ -401,7 +401,7 @@ fn control_error(request: u8, e: TransferError) -> io::Error {
 }
 
 /// The bulk IN and OUT endpoint addresses of interface 0.
-fn bulk_endpoints(interface: &Interface) -> io::Result<(u8, u8)> {
+pub(super) fn bulk_endpoints(interface: &Interface) -> io::Result<(u8, u8)> {
     let desc = interface
         .descriptor()
         .ok_or_else(|| io::Error::other("USB interface has no descriptor"))?;

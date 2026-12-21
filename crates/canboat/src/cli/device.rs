@@ -198,11 +198,11 @@ pub struct DeviceArgs {
     )]
     pub bitrate: Option<u32>,
 
-    /// The CAN channel of a two-channel adapter.
+    /// The CAN channel of an adapter that has more than one.
     #[arg(
         long,
         value_name = "N",
-        help = help::only_help(Setting::Channel, "the CAN channel, 0 or 1 [default: 0]."),
+        help = help::only_help(Setting::Channel, "the CAN channel, from 0 [default: 0]."),
         help_heading = help::can_heading()
     )]
     pub channel: Option<u8>,
@@ -647,6 +647,7 @@ mod tests {
             Kind::Canalyst,
             Kind::UsbCanA,
             Kind::Slcan,
+            Kind::GsUsb,
             Kind::Aos,
         ] {
             assert!(
@@ -787,6 +788,7 @@ mod tests {
                 "canalyst",
                 "usb-can-a",
                 "slcan",
+                "gs-usb",
             ]
         );
     }

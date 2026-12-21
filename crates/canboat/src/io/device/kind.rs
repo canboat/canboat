@@ -17,7 +17,7 @@ use crate::engine::BusProtocol;
 /// `canboat interface --kind` takes: `actisense` (the NGT-1),
 /// `actisense:raw-ascii` and the other data formats of an Actisense
 /// gateway, `yachtd`, `miniplex`, `seasmart`, `ikonvert`, `maretron`,
-/// `aos`, `socketcan`, `canalyst`, `usb-can-a` and `slcan`, as well as canboat
+/// `aos`, `socketcan`, `canalyst`, `usb-can-a`, `slcan` and `gs-usb`, as well as canboat
 /// 8.3.0's `ngt1`, `w2k-ascii` and `ydwg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -54,6 +54,9 @@ pub enum Kind {
     /// An SLCAN adapter (CANable, CANtact, USBtin, Lawicel) on its serial
     /// port. canboat is the node.
     Slcan,
+    /// An adapter with candleLight firmware (CANable, CANtact), or another
+    /// that Linux's `gs_usb` driver knows, over USB. canboat is the node.
+    GsUsb,
 }
 
 /// The data formats of an Actisense gateway, by Actisense's names.
@@ -402,6 +405,7 @@ impl Kind {
         Kind::Canalyst,
         Kind::UsbCanA,
         Kind::Slcan,
+        Kind::GsUsb,
     ];
 
     /// canboat 8.3.0's names for three kinds, which still parse.
@@ -428,6 +432,7 @@ impl Kind {
             Kind::Canalyst => "canalyst",
             Kind::UsbCanA => "usb-can-a",
             Kind::Slcan => "slcan",
+            Kind::GsUsb => "gs-usb",
         }
     }
 
@@ -495,6 +500,7 @@ impl Kind {
             Kind::Canalyst => "CANalyst-II, Waveshare USB-CAN-B",
             Kind::UsbCanA => "Waveshare USB-CAN-A",
             Kind::Slcan => "SLCAN adapters: CANable, CANtact, USBtin, Lawicel",
+            Kind::GsUsb => "candleLight (gs_usb) adapters: CANable, CANtact",
         }
     }
 
@@ -536,7 +542,7 @@ impl Kind {
             // canboatjs's N2K IP gateway's port.
             Kind::Candump | Kind::Plain => &[Tcp { port: 2599 }],
             Kind::SocketCan => &[Interface],
-            Kind::Canalyst => &[Usb],
+            Kind::Canalyst | Kind::GsUsb => &[Usb],
             Kind::UsbCanA => &[Serial {
                 baud: crate::engine::codec::usb_can_a::BAUD,
             }],
@@ -571,7 +577,7 @@ impl Kind {
             Kind::Actisense(_) | Kind::Plain => &[],
             Kind::Candump => &[RunNode, Node, NoClaim],
             Kind::SocketCan => &[Bitrate, ConfigureLink, Node, NoClaim],
-            Kind::Canalyst => &[Bitrate, Channel, Node, NoClaim],
+            Kind::Canalyst | Kind::GsUsb => &[Bitrate, Channel, Node, NoClaim],
             Kind::UsbCanA | Kind::Slcan => &[Baud, Bitrate, Node, NoClaim],
         }
     }
@@ -591,6 +597,7 @@ impl Kind {
             | Kind::Canalyst
             | Kind::UsbCanA
             | Kind::Slcan
+            | Kind::GsUsb
             | Kind::Candump => (ListUse::Advertised, ListUse::Advertised),
             _ => (ListUse::Ignored, ListUse::Ignored),
         };
@@ -653,7 +660,8 @@ impl Kind {
                 echoes: true,
                 ..FRAME_GATEWAY
             },
-            Kind::SocketCan => CONTROLLER,
+            // A gs_usb adapter says what it can do once it is open.
+            Kind::SocketCan | Kind::GsUsb => CONTROLLER,
             Kind::Canalyst => Capabilities {
                 bitrates: Bitrates::Only(&crate::engine::codec::canalyst::BITRATES),
                 ..CONTROLLER

@@ -235,7 +235,8 @@ impl Device {
         }
     }
 
-    /// The CAN channel of a CANalyst-II, 0 or 1. Defaults to 0.
+    /// The CAN channel of an adapter that has more than one, a CANalyst-II
+    /// among them, from 0. Defaults to 0.
     pub fn channel(mut self, channel: u8) -> Self {
         self.channel = channel;
         self.with(Setting::Channel)
@@ -683,6 +684,7 @@ impl Device {
             Kind::Canalyst => Some("canboat-canalyst"),
             Kind::UsbCanA => Some("canboat-usb-can-a"),
             Kind::Slcan => Some("canboat-slcan"),
+            Kind::GsUsb => Some("canboat-gs-usb"),
             Kind::Candump => Some("canboat-candump"),
             _ => None,
         });
@@ -883,6 +885,19 @@ impl Device {
                     "a CANalyst-II needs canboat built with the raw-usb feature",
                 ));
             }
+            Kind::GsUsb => {
+                #[cfg(feature = "raw-usb")]
+                {
+                    let config = self.node_config(protocol);
+                    let (reader, writer) = self.gs_usb_rw(config.bitrate)?;
+                    super::gs_usb::run(reader, writer, config, claim())?
+                }
+                #[cfg(not(feature = "raw-usb"))]
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a gs_usb adapter needs canboat built with the raw-usb feature",
+                ));
+            }
             Kind::UsbCanA => {
                 let (reader, writer) = super::usb_can_a::open_rw(&self.address, self.baud)
                     .map_err(|e| {
@@ -905,6 +920,23 @@ impl Device {
     /// An SLCAN adapter's serial port, or a CANUSB's FTDI chip over USB.
     fn slcan_rw(&self) -> io::Result<crate::io::net::Pair> {
         crate::io::open_serial_rw(&slcan_address(&self.address), self.serial_baud())
+    }
+
+    /// A `gs_usb` adapter's records, its channel started at `bitrate`.
+    #[cfg(feature = "raw-usb")]
+    fn gs_usb_rw(&self, bitrate: u32) -> io::Result<crate::io::net::Pair> {
+        let selector = crate::io::usb::Selector::parse(&self.address).unwrap_or_else(|| {
+            Err(invalid(format!(
+                "{}: a gs_usb adapter is usb or usb:SERIAL",
+                self.address
+            )))
+        })?;
+        crate::io::gs_usb::open_rw(&selector, self.channel, bitrate).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("opening gs_usb adapter {}: {e}", self.address),
+            )
+        })
     }
 
     /// A CANalyst-II's message endpoints, its channel opened at `bitrate`.
@@ -936,6 +968,7 @@ impl Device {
             Kind::Actisense(ActisenseFormat::RawActisense) => Box::new(raw_codec::Bst95::new()),
             Kind::Canalyst => Box::new(raw_codec::Canalyst::new()),
             Kind::Candump => Box::new(raw_codec::Candump::with_clock(super::now_ms)),
+            Kind::GsUsb => Box::new(raw_codec::GsUsb::new()),
             Kind::UsbCanA => Box::new(raw_codec::UsbCanA::new(
                 self.bitrate.unwrap_or(NMEA_2000_BITRATE),
             )?),
@@ -979,6 +1012,17 @@ impl Device {
                 ));
             }
             Kind::Slcan => self.slcan_rw()?,
+            Kind::GsUsb => {
+                #[cfg(feature = "raw-usb")]
+                {
+                    self.gs_usb_rw(self.bitrate.unwrap_or(NMEA_2000_BITRATE))?
+                }
+                #[cfg(not(feature = "raw-usb"))]
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a gs_usb adapter needs canboat built with the raw-usb feature",
+                ));
+            }
             Kind::UsbCanA => crate::io::open_serial_rw(&self.address, self.serial_baud())?,
             Kind::Actisense(ActisenseFormat::RawActisense) if !self.is_network() => {
                 crate::io::open_serial_rw(&self.address, self.serial_baud())?
