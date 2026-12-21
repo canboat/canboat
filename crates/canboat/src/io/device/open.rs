@@ -182,10 +182,14 @@ impl Device {
     }
 
     fn with(mut self, setting: Setting) -> Self {
+        self.mark_given(setting);
+        self
+    }
+
+    fn mark_given(&mut self, setting: Setting) {
         if !self.given.contains(&setting) {
             self.given.push(setting);
         }
-        self
     }
 
     /// Its kind.
@@ -235,8 +239,17 @@ impl Device {
 
     /// The Maretron IPG's login password. Defaults to none.
     pub fn password(mut self, password: impl Into<String>) -> Self {
-        self.password = password.into();
-        self.with(Setting::Password)
+        self.set_password(password.into());
+        self
+    }
+
+    /// [`password`](Self::password) in place, for canboat's own callers.
+    /// CodeQL takes whatever a call to a `password` function returns for a
+    /// password: from the builder, that is the whole `Device`, and every
+    /// address or bit rate logged from it.
+    pub(crate) fn set_password(&mut self, password: String) {
+        self.password = password;
+        self.mark_given(Setting::Password);
     }
 
     /// The NGT-1's operating mode. Defaults to Rx All, which passes on
