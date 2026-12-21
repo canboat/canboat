@@ -264,30 +264,33 @@ so it needs no serial driver.
 - On **macOS** nothing may have the adapter's serial port open meanwhile. If
   you do use the port: with WCH's driver installed the adapter has two, and
   only WCH's own, `/dev/cu.wchusbserial…`, may work.
-- On **Windows** bind the adapter (`1A86 7523`) to WinUSB first, as below for
-  the CANalyst-II; not tried yet. Or use its COM port, with WCH's driver.
+- On **Windows** give the adapter (`1A86 7523`) the [WinUSB driver](#the-winusb-driver-on-windows)
+  first. Or use its COM port, with WCH's driver.
 - On **Linux** the kernel's `ch341` driver has the adapter; use its serial
   port, `/dev/ttyUSB0`.
 - `usb` takes any CH340, and most have no serial number, so with another one
   attached use the serial port.
 
-### The CANalyst-II on Windows
+### The WinUSB driver on Windows
 
-canboat opens a CANalyst-II (Waveshare USB-CAN-B) directly over USB, and on
-Windows that only works when the adapter is bound to Microsoft's **WinUSB**
-driver. It does not get WinUSB by itself, and the vendor's software installs
-its own driver. So:
+On Windows canboat can only open a USB adapter directly when it uses
+Microsoft's **WinUSB** driver. A CANalyst-II (Waveshare USB-CAN-B, `04D8 0053`)
+and a USB-CAN-A (`1A86 7523`) do not get that by themselves. WinUSB is part of
+Windows, so there is nothing to download:
 
-1. Run [Zadig](https://zadig.akeo.ie/), select the USB-CAN-B (`04D8 0053`;
-   use *Options → List All Devices* if it is not shown), choose **WinUSB** and
-   click *Replace Driver*.
-2. `canboat interface --kind canalyst usb` and `canboat server --kind canalyst
-   --device usb` then work as on Linux and macOS.
+1. In *Device Manager*, right-click the adapter and choose *Update driver →
+   Browse my computer for drivers → Let me pick from a list*.
+2. Choose *Universal Serial Bus devices*, then *WinUsb Device* as manufacturer
+   and as model, and accept the warning that Windows cannot confirm it fits.
 
-With WinUSB bound, the vendor's own tools (USB-CAN Tool, ControlCAN.dll) no
-longer see the adapter until its original driver is restored (Device Manager →
-*Roll back driver* or *Update driver*). canboat checks the driver, and says so
-when it is not WinUSB. This has not yet been tried on real Windows hardware.
+[Zadig](https://zadig.akeo.ie/) does the same in fewer clicks: select the
+adapter, choose **WinUSB** and click *Install Driver* or *Replace Driver*.
+
+With WinUSB the vendor's own tools and the adapter's COM port no longer work
+until its original driver is restored (Device Manager → *Roll back driver* or
+*Update driver*). canboat checks the driver, and says so when it is not
+WinUSB. The USB-CAN-A has been tested this way on Windows 11; the CANalyst-II
+has not yet.
 
 ## The AOS simulator
 

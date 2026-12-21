@@ -133,7 +133,10 @@ pub fn open_rw(
         0 => {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("no CANalyst-II ({vid:04x}:{pid:04x}) is attached"),
+                format!(
+                    "no CANalyst-II ({vid:04x}:{pid:04x}) is attached{}",
+                    super::usb::NO_DRIVER_HINT
+                ),
             ));
         }
         n => {

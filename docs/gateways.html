@@ -152,17 +152,18 @@ SUBSYSTEM==&quot;tty&quot;, ACTION==&quot;add&quot;, ENV{ID_SERIAL}==&quot;Actis
 <p><code>--kind usb-can-a usb</code> opens the adapter's CH340 serial chip directly over USB, so it needs no serial driver.</p>
 <ul>
 <li>On <strong>macOS</strong> nothing may have the adapter's serial port open meanwhile. If you do use the port: with WCH's driver installed the adapter has two, and only WCH's own, <code>/dev/cu.wchusbserial…</code>, may work.</li>
-<li>On <strong>Windows</strong> bind the adapter (<code>1A86 7523</code>) to WinUSB first, as below for the CANalyst-II; not tried yet. Or use its COM port, with WCH's driver.</li>
+<li>On <strong>Windows</strong> give the adapter (<code>1A86 7523</code>) the <a href="#the-winusb-driver-on-windows">WinUSB driver</a> first. Or use its COM port, with WCH's driver.</li>
 <li>On <strong>Linux</strong> the kernel's <code>ch341</code> driver has the adapter; use its serial port, <code>/dev/ttyUSB0</code>.</li>
 <li><code>usb</code> takes any CH340, and most have no serial number, so with another one attached use the serial port.</li>
 </ul>
-<h3 id="the-canalyst-ii-on-windows">The CANalyst-II on Windows</h3>
-<p>canboat opens a CANalyst-II (Waveshare USB-CAN-B) directly over USB, and on Windows that only works when the adapter is bound to Microsoft's <strong>WinUSB</strong> driver. It does not get WinUSB by itself, and the vendor's software installs its own driver. So:</p>
+<h3 id="the-winusb-driver-on-windows">The WinUSB driver on Windows</h3>
+<p>On Windows canboat can only open a USB adapter directly when it uses Microsoft's <strong>WinUSB</strong> driver. A CANalyst-II (Waveshare USB-CAN-B, <code>04D8 0053</code>) and a USB-CAN-A (<code>1A86 7523</code>) do not get that by themselves. WinUSB is part of Windows, so there is nothing to download:</p>
 <ol>
-<li>Run <a href="https://zadig.akeo.ie/">Zadig</a>, select the USB-CAN-B (<code>04D8 0053</code>; use <em>Options → List All Devices</em> if it is not shown), choose <strong>WinUSB</strong> and click <em>Replace Driver</em>.</li>
-<li><code>canboat interface --kind canalyst usb</code> and <code>canboat server --kind canalyst --device usb</code> then work as on Linux and macOS.</li>
+<li>In <em>Device Manager</em>, right-click the adapter and choose <em>Update driver → Browse my computer for drivers → Let me pick from a list</em>.</li>
+<li>Choose <em>Universal Serial Bus devices</em>, then <em>WinUsb Device</em> as manufacturer and as model, and accept the warning that Windows cannot confirm it fits.</li>
 </ol>
-<p>With WinUSB bound, the vendor's own tools (USB-CAN Tool, ControlCAN.dll) no longer see the adapter until its original driver is restored (Device Manager → <em>Roll back driver</em> or <em>Update driver</em>). canboat checks the driver, and says so when it is not WinUSB. This has not yet been tried on real Windows hardware.</p>
+<p><a href="https://zadig.akeo.ie/">Zadig</a> does the same in fewer clicks: select the adapter, choose <strong>WinUSB</strong> and click <em>Install Driver</em> or <em>Replace Driver</em>.</p>
+<p>With WinUSB the vendor's own tools and the adapter's COM port no longer work until its original driver is restored (Device Manager → <em>Roll back driver</em> or <em>Update driver</em>). canboat checks the driver, and says so when it is not WinUSB. The USB-CAN-A has been tested this way on Windows 11; the CANalyst-II has not yet.</p>
 <h2 id="the-aos-simulator">The AOS simulator</h2>
 <p>The Across Ocean Systems NMEA 2000 / NMEA 0183 Simulator also works as a gateway: <code>--kind aos</code>. It speaks the NGT-1's framing but claims no address of its own, so canboat is the node, as on a CANalyst-II: <code>--address</code> and the other node options apply, and <code>--no-claim</code> leaves it sending from its fixed, unclaimed address 75. Each kind refuses the other: <code>--kind aos</code> gives up on a gateway that turns out to be a real NGT-1 (it answers Actisense BEM commands), and <code>--kind actisense</code> on one that says it is the simulator.</p>
 <h2 id="transmit-and-receive-pgn-lists---tx-pgn---rx-pgn">Transmit and receive PGN lists (<code>--tx-pgn</code>, <code>--rx-pgn</code>)</h2>

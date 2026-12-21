@@ -959,7 +959,7 @@ impl Device {
         let usb = crate::io::usb::Selector::parse(&self.address)
             .map(|selector| crate::io::ch34x::open_rw(&selector?, self.serial_baud()));
         #[cfg(not(feature = "raw-usb"))]
-        let usb = self.address.starts_with("usb").then(|| {
+        let usb = (self.address == "usb" || self.address.starts_with("usb:")).then(|| {
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "opening it over USB needs canboat built with the raw-usb feature",

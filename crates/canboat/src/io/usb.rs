@@ -394,6 +394,14 @@ pub(super) fn streams(
     Ok((Box::new(reader), Box::new(writer)))
 }
 
+/// Ends the message that an adapter is not attached: Windows does not list
+/// one that has no driver at all.
+pub(super) const NO_DRIVER_HINT: &str = if cfg!(target_os = "windows") {
+    ", or it has no driver: give it WinUSB in Device Manager"
+} else {
+    ""
+};
+
 /// On Windows canboat can only open an adapter bound to Microsoft's WinUSB
 /// driver, which few get by themselves; say how to bind it rather than fail
 /// at the claim. `name` is what to call the adapter.
@@ -405,9 +413,10 @@ pub(super) fn check_winusb(info: &nusb::DeviceInfo, name: &str) -> io::Result<()
             io::ErrorKind::Unsupported,
             format!(
                 "{name} uses the {} driver, and canboat needs WinUSB: \
-                 install it with Zadig (https://zadig.akeo.ie), choosing the \
-                 {:04X} {:04X} device and WinUSB; other programs then no \
-                 longer see the adapter until its driver is restored",
+                 choose \"WinUsb Device\" for the {:04X} {:04X} device in Device \
+                 Manager, or install it with Zadig (https://zadig.akeo.ie); \
+                 other programs then no longer see the adapter until its \
+                 driver is restored",
                 driver.map_or("unknown".to_string(), |d| format!("'{d}'")),
                 info.vendor_id(),
                 info.product_id()

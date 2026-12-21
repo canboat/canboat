@@ -25,6 +25,9 @@ use super::usb::{self, Selector};
 /// The ids of a CH340 and of the USB-CAN-A.
 pub const CH340_IDS: (u16, u16) = (0x1A86, 0x7523);
 
+/// Every chip this module can drive: the CH340 and CH341 as serial chips.
+const KNOWN_IDS: [(u16, u16); 3] = [CH340_IDS, (0x1A86, 0x7522), (0x1A86, 0x5523)];
+
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Bulk IN transfers kept queued. The chip has little room of its own: at
@@ -74,11 +77,13 @@ fn baud_register(baud: u32) -> io::Result<(u16, u32)> {
         for fine in 0..=1u16 {
             let clock = CLOCK >> (12 - 3 * prescaler - fine);
             let least = if fine == 1 { 9 } else { 2 };
-            let divisor = ((clock + baud / 2) / baud).clamp(least, 256);
-            let actual = clock / divisor;
-            if best.is_none_or(|(_, b)| actual.abs_diff(baud) < b.abs_diff(baud)) {
-                let value = ((256 - divisor) as u16) << 8 | fine << 2 | prescaler;
-                best = Some((value, actual));
+            for divisor in [clock / baud, clock / baud + 1] {
+                let divisor = divisor.clamp(least, 256);
+                let actual = clock / divisor;
+                if best.is_none_or(|(_, b)| actual.abs_diff(baud) < b.abs_diff(baud)) {
+                    let value = ((256 - divisor) as u16) << 8 | fine << 2 | prescaler;
+                    best = Some((value, actual));
+                }
             }
         }
     }
@@ -88,6 +93,12 @@ fn baud_register(baud: u32) -> io::Result<(u16, u32)> {
 /// The one attached adapter `selector` names: a plain `usb` is any CH340.
 fn find(selector: &Selector) -> io::Result<nusb::DeviceInfo> {
     let (vid, pid) = selector.ids.unwrap_or(CH340_IDS);
+    if !KNOWN_IDS.contains(&(vid, pid)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{vid:04x}:{pid:04x} is no CH340 serial chip"),
+        ));
+    }
     let mut matched: Vec<nusb::DeviceInfo> = nusb::list_devices()
         .wait()
         .map_err(io::Error::other)?
@@ -103,7 +114,10 @@ fn find(selector: &Selector) -> io::Result<nusb::DeviceInfo> {
         1 => Ok(matched.swap_remove(0)),
         0 => Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("no CH340 serial chip ({vid:04x}:{pid:04x}) that matches is attached"),
+            format!(
+                "no CH340 serial chip ({vid:04x}:{pid:04x}) that matches is attached{}",
+                usb::NO_DRIVER_HINT
+            ),
         )),
         // Most carry no serial number, so nothing tells two apart.
         n => Err(io::Error::new(
@@ -200,8 +214,17 @@ mod tests {
         assert_eq!(baud_register(115_200).unwrap(), (0xCC03, 115_384));
         // Only the fine clock comes near: 12 MHz / 13.
         assert_eq!(baud_register(921_600).unwrap(), (0xF307, 923_076));
+        // Between two divisors, the nearer speed and not the nearer divisor.
+        assert_eq!(baud_register(2_450_000).unwrap(), (0xFD03, 2_000_000));
         assert!(baud_register(0).is_err());
         assert!(baud_register(3_000_001).is_err());
+    }
+
+    #[test]
+    fn another_vendors_device_is_refused() {
+        let selector = Selector::parse("usb:0403:6001").unwrap().unwrap();
+        let why = find(&selector).unwrap_err();
+        assert_eq!(why.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]
