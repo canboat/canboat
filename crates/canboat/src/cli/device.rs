@@ -506,7 +506,7 @@ impl DeviceArgs {
             dev = dev.channel(channel);
         }
         if let Some(password) = &self.password {
-            dev = dev.password(password.clone());
+            dev.set_password(password.clone());
         }
         if let Some(pcode) = &self.pcode {
             dev = dev.pcode(pcode.clone());
