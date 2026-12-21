@@ -93,6 +93,12 @@ pub trait RawCodec {
         Duration::ZERO
     }
 
+    /// Why the link cannot be used, once the gateway has refused to open;
+    /// the device then ends. `None` as long as all is well.
+    fn failed(&self) -> Option<String> {
+        None
+    }
+
     /// Bytes to write when the application closes the link on purpose.
     /// Empty when the gateway needs nothing.
     fn close(&mut self) -> Vec<u8> {
@@ -120,6 +126,10 @@ impl<C: RawCodec + ?Sized> RawCodec for Box<C> {
 
     fn write_gap(&self) -> Duration {
         (**self).write_gap()
+    }
+
+    fn failed(&self) -> Option<String> {
+        (**self).failed()
     }
 
     fn close(&mut self) -> Vec<u8> {
@@ -360,7 +370,6 @@ impl RawCodec for Slcan {
 
     fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
         let (skipped, refused) = (self.lines.skipped, self.lines.refused);
-        let open_failed = self.lines.open_failed;
         self.lines.push(bytes, |f| events.push(Event::Frame(f)));
         if self.lines.skipped != skipped {
             events.push(Event::Error(format!(
@@ -368,9 +377,7 @@ impl RawCodec for Slcan {
                 self.lines.skipped - skipped
             )));
         }
-        if self.lines.open_failed && !open_failed {
-            events.push(Event::Error(slcan::OPEN_FAILED.into()));
-        } else if self.lines.refused != refused {
+        if !self.lines.open_failed && self.lines.refused != refused {
             events.push(Event::Error(format!(
                 "the SLCAN adapter refused {} frames",
                 self.lines.refused - refused
@@ -387,6 +394,10 @@ impl RawCodec for Slcan {
 
     fn write_gap(&self) -> Duration {
         usb_can_a::write_gap(self.bitrate)
+    }
+
+    fn failed(&self) -> Option<String> {
+        self.lines.open_failed.then(|| slcan::OPEN_FAILED.into())
     }
 
     fn close(&mut self) -> Vec<u8> {
@@ -822,9 +833,14 @@ mod tests {
             let wire = codec.send(&f).unwrap();
             assert_eq!(receive(&mut codec, &wire), [f]);
         }
+        assert_eq!(codec.failed(), None);
         let mut events = Vec::new();
         codec.receive(b"\r\x07\x07", &mut events);
-        assert_eq!(events, [Event::Error(slcan::OPEN_FAILED.into())]);
+        assert_eq!(events, []);
+        assert_eq!(codec.failed().as_deref(), Some(slcan::OPEN_FAILED));
+        // Opening again starts afresh.
+        codec.open();
+        assert_eq!(codec.failed(), None);
     }
 
     #[test]

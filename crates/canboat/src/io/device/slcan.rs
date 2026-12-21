@@ -80,8 +80,11 @@ pub fn run(
             ),
         )
     })?;
-    writer.write_all(&commands)?;
-    writer.flush()?;
+    if let Err(e) = writer.write_all(&commands).and_then(|()| writer.flush()) {
+        // The channel may be open already.
+        let _ = writer.write_all(CLOSE).and_then(|()| writer.flush());
+        return Err(e);
+    }
     can_link::run::<Slcan>(reader, writer, config, claim_addr)
 }
 

@@ -207,11 +207,12 @@ fn read_frames<L: Link>(
         let when = now_ms();
         let mut frames = Vec::new();
         L::decode(&mut decoder, &buf[..n], &mut frames);
-        if !frames.is_empty() && input.send(Input::Rx(frames, when)).is_err() {
-            return;
-        }
+        // First: nothing that came with a refusal is worth passing on.
         if let Some(why) = L::ended(&decoder) {
             let _ = input.send(Input::Gone(io::Error::other(why)));
+            return;
+        }
+        if !frames.is_empty() && input.send(Input::Rx(frames, when)).is_err() {
             return;
         }
     }

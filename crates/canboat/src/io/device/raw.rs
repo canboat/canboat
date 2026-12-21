@@ -35,7 +35,14 @@ struct Decoder<C> {
 
 impl<C: RawCodec + Send + 'static> DeviceDecoder<CanFrame> for Decoder<C> {
     fn decode(&mut self, bytes: &[u8], events: &mut Vec<DeviceEvent<CanFrame>>) {
-        lock(&self.codec).receive(bytes, &mut self.events);
+        let mut codec = lock(&self.codec);
+        codec.receive(bytes, &mut self.events);
+        if let Some(why) = codec.failed() {
+            // Nothing that came with the refusal is worth passing on.
+            self.events.clear();
+            events.push(DeviceEvent::Fatal(why));
+            return;
+        }
         events.extend(self.events.drain(..).map(|ev| match ev {
             Event::Frame(f) => DeviceEvent::Frame(f),
             Event::Error(e) => DeviceEvent::Error(e),
@@ -274,7 +281,7 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::codec::raw::{Bst95, UsbCanA, Ydwg};
+    use crate::engine::codec::raw::{Bst95, Slcan, UsbCanA, Ydwg};
     use crate::engine::format::bst::encode_bst95_can;
     use std::io::{self, Read, Write};
     use std::time::Instant;
@@ -311,6 +318,21 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    /// An adapter that refuses to open ends the link, and a frame that came
+    /// with the refusal is not passed on.
+    #[test]
+    fn a_refused_open_ends_the_link() {
+        let handle = run(
+            Slcan::new(250_000).unwrap(),
+            Box::new(Once(Some(b"\r\r\x07\x07t12320102\r".to_vec()))),
+            Box::new(Recorder::default()),
+        );
+        assert_eq!(
+            handle.frames_rx.recv_timeout(Duration::from_secs(2)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 
     #[test]
