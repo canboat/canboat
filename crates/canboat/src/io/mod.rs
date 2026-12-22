@@ -3,7 +3,7 @@
 //! Sync `std::io` adapters for the [`engine`](crate::engine).
 //!
 //! These types are thin wrappers around `BufRead` / `Read` /
-//! `serialport`. They exist so the CLI can read from stdin, files, TCP
+//! `serial2`. They exist so the CLI can read from stdin, files, TCP
 //! sockets, or serial ports without each command re-implementing
 //! buffering and EOF handling.
 //!
@@ -96,10 +96,10 @@ impl<R: BufRead> LineReader<R> {
     }
 }
 
-/// How long a read of a serial port waits for a byte before it times out,
+/// How long a read or a write of a serial port waits before it times out,
 /// so a reader can poll.
 #[cfg(feature = "raw")]
-const SERIAL_READ_TIMEOUT: Duration = Duration::from_millis(250);
+const SERIAL_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Open a serial port with canboat-typical defaults (8N1, no flow
 /// control, a small read timeout so callers can poll without blocking
@@ -108,15 +108,19 @@ const SERIAL_READ_TIMEOUT: Duration = Duration::from_millis(250);
 /// `baud` is in bits per second. The Actisense NGT-1 uses 115200;
 /// iKonvert uses 230400.
 #[cfg(feature = "raw")]
-pub fn open_serial(path: &str, baud: u32) -> io::Result<Box<dyn serialport::SerialPort>> {
-    serialport::new(path, baud)
-        .data_bits(serialport::DataBits::Eight)
-        .parity(serialport::Parity::None)
-        .stop_bits(serialport::StopBits::One)
-        .flow_control(serialport::FlowControl::None)
-        .timeout(SERIAL_READ_TIMEOUT)
-        .open()
-        .map_err(|e| io::Error::other(e.to_string()))
+pub fn open_serial(path: &str, baud: u32) -> io::Result<serial2::SerialPort> {
+    let mut port = serial2::SerialPort::open(path, |mut settings: serial2::Settings| {
+        settings.set_raw();
+        settings.set_baud_rate(baud)?;
+        settings.set_char_size(serial2::CharSize::Bits8);
+        settings.set_parity(serial2::Parity::None);
+        settings.set_stop_bits(serial2::StopBits::One);
+        settings.set_flow_control(serial2::FlowControl::None);
+        Ok(settings)
+    })?;
+    port.set_read_timeout(SERIAL_TIMEOUT)?;
+    port.set_write_timeout(SERIAL_TIMEOUT)?;
+    Ok(port)
 }
 
 /// Have the OS probe an idle TCP connection to a gateway, so one that
@@ -142,11 +146,12 @@ pub(crate) fn set_tcp_keepalive(stream: &std::net::TcpStream) -> io::Result<()> 
 }
 
 /// Open a serial port and return an independent `(reader, writer)`
-/// pair as `Read`/`Write` trait objects. Mirrors what the
-/// `actisense-serial` / `ikonvert-serial` binaries do: open the port
-/// once, then `try_clone` the handle so the read and write threads
-/// each own an fd-sharing handle without a mutex. Hides
-/// `serialport::SerialPort` from callers that just want byte streams.
+/// pair as `Read`/`Write` trait objects, for a read thread and a write
+/// thread. Both share the one port: `serial2` reads and writes through a
+/// shared reference, and on Windows it opens the port for overlapped I/O,
+/// so a write goes out while a read waits for bytes. (With a synchronous
+/// handle Windows runs one request at a time, and a write waited for the
+/// read in progress: on a quiet bus, nothing was sent.)
 ///
 /// With the `usb` feature, a `path` of `usb[:SERIAL]` or
 /// `usb:VVVV:PPPP[:SERIAL]` opens an FTDI-based gateway directly over
@@ -160,56 +165,18 @@ pub fn open_serial_rw(
     if let Some(selector) = usb::Selector::parse(path) {
         return usb::open_rw(&selector?, baud);
     }
-    let read_port = open_serial(path, baud)?;
-    let write_port = read_port
-        .try_clone()
-        .map_err(|e| io::Error::other(format!("cloning serial handle for {path}: {e}")))?;
-    Ok((
-        Box::new(SerialIo(read_port)),
-        Box::new(SerialIo(write_port)),
-    ))
+    let port = std::sync::Arc::new(open_serial(path, baud)?);
+    Ok((Box::new(SerialIo(port.clone())), Box::new(SerialIo(port))))
 }
 
-/// Internal wrapper that adapts `Box<dyn SerialPort>` to a concrete
-/// type implementing both `Read` and `Write`.
+/// One end, the reading or the writing one, of a shared serial port.
 #[cfg(feature = "raw")]
-struct SerialIo(Box<dyn serialport::SerialPort>);
+struct SerialIo(std::sync::Arc<serial2::SerialPort>);
 
-#[cfg(all(feature = "raw", not(windows)))]
+#[cfg(feature = "raw")]
 impl Read for SerialIo {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.0.read(buf)
-    }
-}
-
-/// On Windows the reader and the writer share one synchronous handle (the
-/// writer's is a duplicate), and Windows runs one request at a time on it:
-/// a write waits until the read in progress returns. With a reader that
-/// waited in the driver for bytes, a USB-CAN-A behind WCH's CH340 driver
-/// sent nothing on a quiet bus: the node could not even claim an address.
-/// So the reader only asks the driver for bytes that are already there,
-/// and otherwise sleeps a moment with the handle free. (Overlapped I/O,
-/// which lets a read and a write be pending at once, would do without the
-/// polling; `serialport` does not offer it.)
-#[cfg(all(feature = "raw", windows))]
-impl Read for SerialIo {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        const POLL: Duration = Duration::from_millis(1);
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        let start = std::time::Instant::now();
-        loop {
-            let waiting = self.0.bytes_to_read().map_err(io::Error::other)? as usize;
-            if waiting > 0 {
-                let n = buf.len().min(waiting);
-                return self.0.read(&mut buf[..n]);
-            }
-            if start.elapsed() >= SERIAL_READ_TIMEOUT {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            std::thread::sleep(POLL);
-        }
     }
 }
 
@@ -236,5 +203,75 @@ mod tests {
         assert_eq!(lr.next_line().unwrap(), Some("second"));
         assert_eq!(lr.next_line().unwrap(), Some("third"));
         assert_eq!(lr.next_line().unwrap(), None);
+    }
+
+    /// The reader waits for bytes while the writer sends: the write must go
+    /// out without waiting for the read (on Windows it did not, canboat#1282).
+    #[cfg(all(unix, feature = "raw"))]
+    #[test]
+    fn a_serial_write_goes_out_while_a_read_waits() {
+        use std::os::fd::FromRawFd;
+        use std::time::Instant;
+
+        let (mut controller, device) = {
+            let (mut c, mut d) = (0, 0);
+            // SAFETY: openpty fills in two fds; null name/termios/winsize are allowed.
+            let rc = unsafe {
+                libc::openpty(
+                    &mut c,
+                    &mut d,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(rc, 0, "openpty: {}", io::Error::last_os_error());
+            // SAFETY: both fds are fresh and owned from here on.
+            unsafe { (std::fs::File::from_raw_fd(c), std::fs::File::from_raw_fd(d)) }
+        };
+        let path = std::fs::read_link(format!("/dev/fd/{}", {
+            use std::os::fd::AsRawFd;
+            device.as_raw_fd()
+        }))
+        .or_else(|_| {
+            // macOS has no /dev/fd links: ask the tty name.
+            use std::os::fd::AsRawFd;
+            // SAFETY: ttyname returns a static buffer or null.
+            let name = unsafe { libc::ttyname(device.as_raw_fd()) };
+            assert!(!name.is_null(), "ttyname: {}", io::Error::last_os_error());
+            // SAFETY: a NUL-terminated string from ttyname.
+            let name = unsafe { std::ffi::CStr::from_ptr(name) };
+            Ok::<_, io::Error>(std::path::PathBuf::from(name.to_str().unwrap()))
+        })
+        .unwrap();
+
+        let (mut reader, mut writer) = open_serial_rw(path.to_str().unwrap(), 115_200).unwrap();
+        let reading = std::thread::spawn(move || {
+            let mut buf = [0u8; 16];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(n) => return buf[..n].to_vec(),
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => continue,
+                    Err(e) => panic!("read: {e}"),
+                }
+            }
+        });
+        // Let the reader start waiting first.
+        std::thread::sleep(Duration::from_millis(50));
+        let start = Instant::now();
+        // No flush: on Unix that is tcdrain, which waits for the other end
+        // to take the bytes.
+        writer.write_all(b"ping").unwrap();
+        assert!(
+            start.elapsed() < Duration::from_millis(100),
+            "the write waited {:?} for the read",
+            start.elapsed()
+        );
+        let mut got = [0u8; 4];
+        controller.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"ping");
+        controller.write_all(b"pong").unwrap();
+        assert_eq!(reading.join().unwrap(), b"pong");
+        drop(device);
     }
 }

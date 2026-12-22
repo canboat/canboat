@@ -51,7 +51,7 @@ io       = ["raw", "dep:flate2", "dep:tar", "dep:libc"]
 # bus::raw: single CAN frames to and from the gateways that pass them
 # (YDWG RAW, BST-95, USB-CAN-A, $MXPGN, SocketCAN), with no NMEA 2000
 # framing and no node. Only what those links need.
-raw      = ["decode", "dep:serialport", "dep:socket2", "dep:socketcan", "dep:libc"]
+raw      = ["decode", "dep:serial2", "dep:socket2", "dep:socketcan", "dep:libc"]
 # bus::raw::open_canalyst: the CANalyst-II over USB
 raw-usb  = ["raw", "dep:nusb"]
 # FTDI-based gateways (Actisense NGT-1, ...) opened straight over USB as
@@ -94,7 +94,7 @@ indexmap   = { workspace = true, optional = true }
 itoa       = { version = "1", optional = true }
 
 # io
-serialport = { workspace = true, optional = true }
+serial2 = { workspace = true, optional = true }
 # Container captures: `.nif` is gzip(tar); `.pcap.gz` / inner captures
 # are gzip(pcap). flate2's default miniz_oxide backend stays pure-Rust
 # for the static musl release builds.
