@@ -66,12 +66,7 @@ const NO_WAIT: u16 = 0x80;
 /// divisor of 2 to 256, or of 9 to 256 when `fine` is set.
 fn baud_register(baud: u32) -> io::Result<(u16, u32)> {
     const CLOCK: u32 = 48_000_000;
-    if !(46..=3_000_000).contains(&baud) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("baud rate {baud} is out of range for a CH340"),
-        ));
-    }
+    check_baud(baud)?;
     // The best so far: register value, its speed as CLOCK / `per`, and how
     // far that is from `baud` as `miss / per`. Comparing the exact
     // fractions, not truncated speeds, keeps the choice right at low speeds
@@ -97,6 +92,18 @@ fn baud_register(baud: u32) -> io::Result<(u16, u32)> {
     }
     let (value, per, _) = best.expect("every prescaler gives a speed");
     Ok((value, (u64::from(CLOCK) / per) as u32))
+}
+
+/// Refuse a `baud` the chip has no speed near, before anything is opened.
+pub fn check_baud(baud: u32) -> io::Result<()> {
+    if (46..=3_000_000).contains(&baud) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("baud rate {baud} is out of range for a CH340"),
+        ))
+    }
 }
 
 /// Refuse a `selector` that names a chip this module cannot drive, without
@@ -211,7 +218,12 @@ pub fn open_rw(
     let no_wait = if version > 0x27 { NO_WAIT } else { 0 };
     control(SERIAL_INIT, 0, 0)?;
     control(WRITE_REG, REG_BAUD, speed | no_wait)?;
-    control(WRITE_REG, REG_LINE, LINE_8N1)?;
+    // Chips before version 0x30 keep line control in other registers, and
+    // are 8N1 after SERIAL_INIT; Linux's ch341 driver leaves REG_LINE alone
+    // on them too.
+    if version >= 0x30 {
+        control(WRITE_REG, REG_LINE, LINE_8N1)?;
+    }
     control(WRITE_REG, REG_WAIT, SHORT_WAIT)?;
     control(MODEM_CTRL, DTR_RTS_ON, 0)?;
 

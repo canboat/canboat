@@ -548,13 +548,25 @@ impl Device {
             selector.map_err(|e| invalid(format!("{}: {}: {e}", self.kind, self.address)))?;
         if self.kind == Kind::UsbCanA {
             crate::io::ch34x::check(&selector)
+                .and_then(|()| crate::io::ch34x::check_baud(self.serial_baud()))
                 .map_err(|e| invalid(format!("{}: {}: {e}", self.kind, self.address)))?;
         }
         Ok(())
     }
 
+    /// Without `raw-usb` nothing opens a `usb` address: say so here, and
+    /// not on every retry of a supervised open.
     #[cfg(not(feature = "raw-usb"))]
     fn check_usb_selector(&self) -> io::Result<()> {
+        if self.address == "usb" || self.address.starts_with("usb:") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "{}: opening it over USB needs canboat built with the raw-usb feature",
+                    self.kind
+                ),
+            ));
+        }
         Ok(())
     }
 
@@ -1255,6 +1267,30 @@ mod tests {
         assert!(check(Kind::UsbCanA, "usb:1a86:7523").is_ok());
         assert!(check(Kind::UsbCanA, "/dev/ttyUSB0").is_ok());
         assert!(check(Kind::Canalyst, "usb:04d8:0053").is_ok());
+        // A speed the chip has none near would fail on every retry too.
+        let baud = |address, baud| Device::new(Kind::UsbCanA, address).baud(baud).check(None);
+        let why = baud("usb", 3_000_001).expect_err("too fast for a CH340");
+        assert_eq!(why.kind(), io::ErrorKind::InvalidInput);
+        assert!(why.to_string().contains("3000001"), "{why}");
+        assert!(baud("usb:1a86:7523", 45).is_err());
+        assert!(baud("usb", 2_000_000).is_ok());
+        assert!(baud("usb", 3_000_000).is_ok());
+        // A serial port's speed is its driver's business.
+        assert!(baud("/dev/ttyUSB0", 4_000_000).is_ok());
+    }
+
+    #[cfg(not(feature = "raw-usb"))]
+    #[test]
+    fn a_usb_address_without_raw_usb_is_refused_up_front() {
+        let check = |kind, address| Device::new(kind, address).check(None);
+        for address in ["usb", "usb:1a86:7523"] {
+            let why = check(Kind::UsbCanA, address).expect_err(address);
+            assert_eq!(why.kind(), io::ErrorKind::Unsupported, "{address}");
+            assert!(why.to_string().contains("raw-usb"), "{why}");
+        }
+        assert!(check(Kind::UsbCanA, "/dev/ttyUSB0").is_ok());
+        assert!(check(Kind::UsbCanA, "COM3").is_ok());
+        assert!(check(Kind::UsbCanA, "usb-can-a").is_ok());
     }
 
     #[test]
