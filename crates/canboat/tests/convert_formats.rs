@@ -764,3 +764,139 @@ fn manufacturers_are_filtered_by_device() {
         6
     );
 }
+
+/// RAW ASCII lines are CAN frames, so a binary reader's whole messages go
+/// out in their fast-packet frames: the 31 messages of the USB-CAN-A fixture
+/// become its 115 frames again, and read back they decode as pgn-test.in
+/// does, with no line refused.
+#[test]
+fn raw_ascii_from_a_binary_input_is_one_frame_per_line() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../analyzer/tests");
+    let plain = std::fs::read(dir.join("pgn-test.in")).expect("read pgn-test.in");
+    let capture = std::fs::read(dir.join("pgn-test-usb-can-a.bin")).expect("read fixture");
+    let raw = run(
+        &["convert", "--from", "usb-can-a", "--to", "raw-ascii"],
+        &capture,
+    );
+    let raw = String::from_utf8(raw).unwrap();
+    assert_eq!(raw.lines().count(), 115, "{raw}");
+    for line in raw.lines() {
+        // `<time> R <canid>` and at most 8 data bytes.
+        assert!(line.split(' ').count() <= 3 + 8, "{line}");
+    }
+    let out = Command::new(canboat())
+        .args(["convert", "--no-banner", "--from", "raw-ascii"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            child.stdin.take().unwrap().write_all(raw.as_bytes())?;
+            child.wait_with_output()
+        })
+        .expect("run canboat");
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("malformed"), "{stderr}");
+    let want = without_timestamps(&run(&["convert", "--no-banner"], &plain));
+    assert_eq!(without_timestamps(&out.stdout), want);
+}
+
+/// A coalesced PLAIN line of a fast-packet goes out in its frames too, as
+/// the binary inputs' messages do.
+#[test]
+fn raw_ascii_splits_a_coalesced_line() {
+    let input = b"2026-01-01T00:00:00.000Z,3,129029,36,255,43,e6,f1,3a,80,9c,c6,0d,00,12,38,\
+aa,49,eb,51,07,00,0c,44,95,fb,15,b8,00,40,e1,33,00,00,00,00,00,13,fc,09,5a,00,8c,00,ff,ff,ff,7f,00\n";
+    let raw = String::from_utf8(run(&["convert", "--to", "raw-ascii"], input)).unwrap();
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), 7, "{raw}");
+    assert_eq!(lines[0], "00:00:00.000 R 0DF80524 00 2B E6 F1 3A 80 9C C6");
+    assert_eq!(lines[6], "00:00:00.000 R 0DF80524 06 7F 00 FF FF FF FF FF");
+}
+
+/// A conversion whose output goes away stops at once with an error, rather
+/// than reading on: a live gateway never ends its input. Each case feeds
+/// its input for as long as the process runs, and has it gone well before
+/// the time is up.
+#[test]
+fn a_write_error_stops_the_conversion() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../analyzer/tests");
+    let plain = std::fs::read(dir.join("pgn-test.in")).expect("read pgn-test.in");
+    let capture = std::fs::read(dir.join("pgn-test-usb-can-a.bin")).expect("read fixture");
+    let cases: [(&[&str], &[u8]); 4] = [
+        // Text output has no banner, whose write would fail first.
+        (
+            &["convert", "--from", "usb-can-a", "--to", "text"],
+            &capture,
+        ),
+        (&["convert", "--to", "text"], &plain),
+        (
+            &["convert", "--from", "usb-can-a", "--to", "raw-ascii"],
+            &capture,
+        ),
+        (&["convert", "--to", "plain"], &plain),
+    ];
+    for (args, input) in cases {
+        let mut child = Command::new(canboat())
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn canboat");
+        drop(child.stdout.take());
+        let mut stdin = child.stdin.take().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("wait canboat") {
+                break status;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{args:?} still runs with its output gone"
+            );
+            // Fails once the process has gone; try_wait then says so.
+            let _ = stdin.write_all(input);
+        };
+        assert!(!status.success(), "{args:?} exited {status:?}");
+    }
+}
+
+/// `--from` is ignored for a `.pcap` container, which is read as PLAIN
+/// whatever it says, so a binary `--from` does not drop its frames.
+#[test]
+fn a_binary_from_is_ignored_for_a_pcap() {
+    // One SocketCAN record: CAN id 0x09F50B23 with the EFF flag, PGN 128267.
+    let mut pcap = Vec::new();
+    pcap.extend_from_slice(&0xa1b2_c3d4u32.to_le_bytes());
+    pcap.extend_from_slice(&[0u8; 16]); // version, timezone, accuracy, snaplen
+    pcap.extend_from_slice(&227u32.to_le_bytes()); // LINKTYPE_CAN_SOCKETCAN
+    pcap.extend_from_slice(&1_502_984_881u32.to_le_bytes()); // ts_sec
+    pcap.extend_from_slice(&664_000u32.to_le_bytes()); // ts_usec
+    pcap.extend_from_slice(&16u32.to_le_bytes()); // incl_len
+    pcap.extend_from_slice(&16u32.to_le_bytes()); // orig_len
+    pcap.extend_from_slice(&0x89F5_0B23u32.to_be_bytes());
+    pcap.extend_from_slice(&[8, 0, 0, 0]); // dlc, flags/pad
+    pcap.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff]);
+    let path = std::env::temp_dir().join(format!("canboat-from-{}.pcap", std::process::id()));
+    std::fs::write(&path, &pcap).expect("write pcap");
+    let file = path.to_str().unwrap();
+    for from in [
+        "usb-can-a",
+        "actisense-ebl",
+        "raw-actisense",
+        "json",
+        "raw-ascii",
+    ] {
+        for to in ["plain", "json"] {
+            let out = String::from_utf8(run(
+                &["convert", "--no-banner", "--from", from, "--to", to, file],
+                b"",
+            ))
+            .unwrap();
+            assert!(out.contains("128267"), "--from {from} --to {to}: {out:?}");
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+}

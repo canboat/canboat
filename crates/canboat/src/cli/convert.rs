@@ -14,6 +14,7 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -28,6 +29,7 @@ use crate::engine::{BusProtocol, FramePacketType, RawFrame, Reassembled, Reassem
 use crate::io::{
     BstD0Reader, BstReader, EblReader, EblWriter, FrameReader, FrameWriter, LineFrameReader,
     MxpgnWriter, PlainWriter, TextLineWriter, UsbCanAReader, analyze, container, copy,
+    stream::RawAsciiWriter,
 };
 
 /// Output format for `convert --to`.
@@ -375,6 +377,14 @@ impl Args {
         self.file.as_deref().or(self.file_pos.as_deref())
     }
 
+    /// The input format `--from` forces, unless the input is a `.pcap`/`.nif`
+    /// container: [`open_source`] turns that into PLAIN lines, whatever
+    /// `--from` says.
+    fn forced_from(&self) -> Option<FromFormat> {
+        self.from
+            .filter(|_| !self.input().is_some_and(container::is_container))
+    }
+
     /// Whether the input is stdin: none given, or `-`.
     fn reads_stdin(&self) -> bool {
         self.input().is_none_or(|p| p.as_os_str() == "-")
@@ -406,7 +416,7 @@ pub fn run(args: Args) -> Result<()> {
         return Ok(());
     }
     let manufacturers = args.manufacturers.resolve(protocol)?;
-    let forced = args.from.and_then(FromFormat::to_input_format);
+    let forced = args.forced_from().and_then(FromFormat::to_input_format);
     let binary = binary_input(&args);
     let live = args.reads_stdin() && crate::cli::stdin_is_live();
     let mut out = crate::cli::stdout(live);
@@ -458,7 +468,7 @@ impl Binary {
 /// The binary format of the input, if it is one: forced with `--from`,
 /// or (unforced) a `.ebl` filename.
 fn binary_input(args: &Args) -> Option<Binary> {
-    match args.from {
+    match args.forced_from() {
         Some(FromFormat::ActisenseEbl) => Some(Binary::Ebl),
         Some(FromFormat::BstD0) => Some(Binary::BstD0),
         Some(FromFormat::Bst95) => Some(Binary::Bst),
@@ -487,10 +497,11 @@ fn convert_raw<W: Write>(
     out: &mut W,
 ) -> Result<()> {
     let source = open_source(args.input(), args.container_opts())?;
-    let binary_or_json = binary.is_some() || args.from == Some(FromFormat::Json);
+    let binary_or_json = binary.is_some() || args.forced_from() == Some(FromFormat::Json);
     let joined = matches!(
         args.to,
-        OutFormat::Actisense
+        OutFormat::Ydwg02
+            | OutFormat::Actisense
             | OutFormat::ActisenseEbl
             | OutFormat::Mxpgn
             | OutFormat::ActisenseMxpgn
@@ -507,7 +518,7 @@ fn convert_raw<W: Write>(
     });
     let mut reader: Box<dyn FrameReader> = if let Some(binary) = binary {
         binary.reader(source, protocol)
-    } else if args.from == Some(FromFormat::Json) {
+    } else if args.forced_from() == Some(FromFormat::Json) {
         // Bare physical values are read against whatever unit system the
         // input's banner declares; `--units` is only the assumption for
         // a bannerless stream. `-nv` raw values are unit-agnostic.
@@ -523,8 +534,9 @@ fn convert_raw<W: Write>(
         .protocol(protocol)
         .ignore_checksum(args.ignore_checksum);
         // N2K ASCII, an .ebl's N2K messages and SeaSmart carry a fast-packet
-        // whole, and MXPGN splits it into its frames itself, so all need
-        // whole messages; the binary readers above join them already.
+        // whole, and RAW ASCII and MXPGN split it into its frames themselves,
+        // so all need whole messages; the binary readers above join them
+        // already.
         if joined {
             Box::new(Joined::new(lines, protocol))
         } else if let Some(filter) = manufacturers.take() {
@@ -536,7 +548,7 @@ fn convert_raw<W: Write>(
     };
     let mut writer: Box<dyn FrameWriter + '_> = match args.to {
         OutFormat::Plain => Box::new(PlainWriter::new(out)),
-        OutFormat::Ydwg02 => Box::new(TextLineWriter::ydwg02(out)),
+        OutFormat::Ydwg02 => Box::new(RawAsciiWriter::new(out, protocol)),
         OutFormat::Actisense => Box::new(TextLineWriter::actisense(out)),
         OutFormat::ActisenseEbl => Box::new(EblWriter::new(out)),
         OutFormat::Mxpgn => Box::new(MxpgnWriter::new(out, protocol)),
@@ -713,17 +725,16 @@ fn convert_decoded<W: Write>(
 
     let mut line = String::with_capacity(512);
     let mut sink_err: Option<io::Error> = None;
+    // A write error stops the read at once: a live input never ends by
+    // itself, so the conversion would go on reading for nothing.
     let sink = |decoded: &crate::engine::DecodedPgn| {
-        if sink_err.is_some() {
-            return;
-        }
         if let Some(filter) = manufacturers.as_mut()
             && !(filter.keep_message(decoded.pgn, decoded.src, &decoded.data)
                 && args.pgn.is_none_or(|p| decoded.pgn == p)
                 && args.src.is_none_or(|s| decoded.src == s)
                 && args.dst.is_none_or(|d| decoded.dst == d))
         {
-            return;
+            return ControlFlow::Continue(());
         }
         line.clear();
         if as_json {
@@ -736,11 +747,13 @@ fn convert_decoded<W: Write>(
             .and_then(|()| out.write_all(b"\n"))
         {
             sink_err = Some(e);
+            return ControlFlow::Break(());
         }
+        ControlFlow::Continue(())
     };
 
     let source = open_source(args.input(), args.container_opts())?;
-    if binary.is_some() || args.from == Some(FromFormat::Json) {
+    if binary.is_some() || args.forced_from() == Some(FromFormat::Json) {
         // Binary records and re-encoded JSON records are already
         // complete N2K messages, so skip the line-reader / reassembly /
         // coalesced-mode machinery entirely: pull each frame and decode
@@ -763,12 +776,14 @@ fn convert_decoded<W: Write>(
             {
                 continue;
             }
-            if let Ok(decoded) = db.decode(&frame) {
-                sink(&decoded);
+            if let Ok(decoded) = db.decode(&frame)
+                && sink(&decoded).is_break()
+            {
+                break;
             }
         }
     } else {
-        analyze::decode_stream(source, &cfg, sink).context("decoding input")?;
+        analyze::decode_stream_while(source, &cfg, sink).context("decoding input")?;
     }
     if let Some(e) = sink_err {
         return Err(e).context("writing output");

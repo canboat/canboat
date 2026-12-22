@@ -340,35 +340,99 @@ impl<W: Write> MxpgnWriter<W> {
 
 impl<W: Write> FrameWriter for MxpgnWriter<W> {
     fn write_frame(&mut self, frame: &RawFrame) -> io::Result<()> {
-        use crate::engine::{FramePacketType, fastpacket};
+        use crate::engine::fastpacket;
         // canboat's own records never went over the bus, and Quick's
         // 11-bit frames have no PGN.
         if frame.pgn >= fastpacket::CANBOAT_PGN_START || self.protocol.standard_frames() {
             return Ok(());
         }
-        if self.protocol.packet_type(frame.pgn) == FramePacketType::Fast {
-            let e = self.seq.entry((frame.pgn, frame.src)).or_insert(0);
-            let seq = *e;
-            *e = (seq + 1) & 7;
-            let Some(chunks) = fastpacket::fragment(seq, &frame.data) else {
-                log::warn!(
-                    "not writing PGN {}: {} bytes exceed a fast-packet",
-                    frame.pgn,
-                    frame.data.len()
-                );
-                return Ok(());
-            };
-            for chunk in chunks {
-                self.write_one(frame, &chunk)?;
-            }
-        } else if frame.data.len() <= 8 {
-            self.write_one(frame, &frame.data.clone())?;
-        } else {
+        for chunk in bus_frames(self.protocol, &mut self.seq, frame) {
+            self.write_one(frame, &chunk)?;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// The data of each CAN frame that carries the whole message `frame` on a
+/// bus carrying `protocol`: its fast-packet frames, numbered from `seq`, or
+/// the message itself when it fits one frame. No frames, with a warning,
+/// when it fits neither.
+fn bus_frames(
+    protocol: BusProtocol,
+    seq: &mut std::collections::HashMap<(u32, u8), u8>,
+    frame: &RawFrame,
+) -> Vec<Vec<u8>> {
+    use crate::engine::{FramePacketType, fastpacket};
+    if protocol.packet_type(frame.pgn) == FramePacketType::Fast {
+        let e = seq.entry((frame.pgn, frame.src)).or_insert(0);
+        let n = *e;
+        *e = (n + 1) & 7;
+        let Some(chunks) = fastpacket::fragment(n, &frame.data) else {
             log::warn!(
-                "not writing PGN {}: {} bytes do not fit one frame",
+                "not writing PGN {}: {} bytes exceed a fast-packet",
                 frame.pgn,
                 frame.data.len()
             );
+            return Vec::new();
+        };
+        chunks.iter().map(|c| c.to_vec()).collect()
+    } else if frame.data.len() <= 8 {
+        vec![frame.data.to_vec()]
+    } else {
+        log::warn!(
+            "not writing PGN {}: {} bytes do not fit one frame",
+            frame.pgn,
+            frame.data.len()
+        );
+        Vec::new()
+    }
+}
+
+/// A [`FrameWriter`] of RAW ASCII lines (`<time> R <canid> <hex…>`), one
+/// CAN frame each, as a YDWG-02 sends what it receives: it takes whole
+/// messages, and a message longer than a frame goes out in its fast-packet
+/// frames, one line each.
+pub(crate) struct RawAsciiWriter<W: Write> {
+    inner: W,
+    protocol: BusProtocol,
+    /// Per-(pgn, src) fast-packet sequence counters, mod 8.
+    seq: std::collections::HashMap<(u32, u8), u8>,
+    buf: String,
+}
+
+impl<W: Write> RawAsciiWriter<W> {
+    /// Lines for a bus carrying `protocol`, which decides which messages
+    /// are fast-packets.
+    pub(crate) fn new(inner: W, protocol: BusProtocol) -> Self {
+        Self {
+            inner,
+            protocol,
+            seq: Default::default(),
+            buf: String::with_capacity(64),
+        }
+    }
+}
+
+impl<W: Write> FrameWriter for RawAsciiWriter<W> {
+    fn write_frame(&mut self, frame: &RawFrame) -> io::Result<()> {
+        if self.protocol.standard_frames() {
+            // Quick: a message is one frame, as it came.
+            self.buf.clear();
+            write_ydwg02(&mut self.buf, frame).expect("text write to String");
+            self.buf.push('\n');
+            return self.inner.write_all(self.buf.as_bytes());
+        }
+        for chunk in bus_frames(self.protocol, &mut self.seq, frame) {
+            let mut one = RawFrame::new(None, frame.prio, frame.pgn, frame.src, frame.dst, chunk);
+            one.timestamp.clone_from(&frame.timestamp);
+            self.buf.clear();
+            write_ydwg02(&mut self.buf, &one).expect("text write to String");
+            self.buf.push('\n');
+            self.inner.write_all(self.buf.as_bytes())?;
         }
         Ok(())
     }
@@ -379,8 +443,9 @@ impl<W: Write> FrameWriter for MxpgnWriter<W> {
 }
 
 /// A [`FrameWriter`] emitting one line per frame via a core text
-/// encoder (`fn(&mut String, &RawFrame)`), used for the YDWG02,
-/// Actisense-ASCII and SeaSmart output formats. Mirrors [`PlainWriter`].
+/// encoder (`fn(&mut String, &RawFrame)`), used for the Actisense-ASCII
+/// and SeaSmart output formats, whose lines are whole messages. Mirrors
+/// [`PlainWriter`]. RAW ASCII lines are CAN frames: see [`RawAsciiWriter`].
 pub struct TextLineWriter<W: Write> {
     inner: W,
     buf: String,
@@ -388,11 +453,6 @@ pub struct TextLineWriter<W: Write> {
 }
 
 impl<W: Write> TextLineWriter<W> {
-    /// YDWG02 / YDEN received lines (`<time> R <canid> <hex…>`).
-    pub fn ydwg02(inner: W) -> Self {
-        Self::new(inner, write_ydwg02)
-    }
-
     /// Actisense N2K-ASCII lines (`A<time> <sdp> <pgn> <hex>`).
     pub fn actisense(inner: W) -> Self {
         Self::new(inner, write_actisense)
