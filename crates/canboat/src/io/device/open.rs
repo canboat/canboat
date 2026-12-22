@@ -1301,18 +1301,24 @@ mod tests {
             .expect_err("refused")
             .to_string();
         assert!(why.contains("300000") && why.contains("250000"), "{why}");
-        assert!(
-            Device::new(Kind::Canalyst, "usb")
-                .bitrate(500_000)
-                .check(None)
-                .is_ok()
+        // A rate it runs at passes the bit-rate check; without raw-usb the
+        // usb address is then refused, which is a different error.
+        let runs_at = Device::new(Kind::Canalyst, "usb")
+            .bitrate(500_000)
+            .check(None);
+        #[cfg(feature = "raw-usb")]
+        assert!(runs_at.is_ok(), "{runs_at:?}");
+        #[cfg(not(feature = "raw-usb"))]
+        assert_eq!(
+            runs_at.expect_err("usb needs raw-usb").kind(),
+            io::ErrorKind::Unsupported
         );
-        assert!(
-            Device::new(Kind::Canalyst, "usb")
-                .bitrate(300_000)
-                .check(None)
-                .is_err()
-        );
+        let why = Device::new(Kind::Canalyst, "usb")
+            .bitrate(300_000)
+            .check(None)
+            .expect_err("refused")
+            .to_string();
+        assert!(why.contains("300000"), "{why}");
         assert!(
             Device::new(Kind::SocketCan, "can0")
                 .bitrate(300_000)
