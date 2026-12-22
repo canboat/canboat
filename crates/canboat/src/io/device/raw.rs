@@ -283,6 +283,7 @@ mod linux {
 mod tests {
     use super::*;
     use crate::engine::codec::raw::{Bst95, Slcan, UsbCanA, Ydwg};
+    use crate::engine::codec::slcan;
     use crate::engine::format::bst::encode_bst95_can;
     use std::io::{self, Read, Write};
     use std::time::Instant;
@@ -321,19 +322,69 @@ mod tests {
         }
     }
 
-    /// An adapter that refuses to open ends the link, and a frame that came
-    /// with the refusal is not passed on.
+    /// What an adapter answers when it refuses the bit rate and the opening.
+    const REFUSAL: &[u8] = b"\r\x07V1011\r\x07\x07t12320102\r";
+
+    /// An adapter that refuses to open ends the link for good: the reader
+    /// stops without passing on the frame that came with the refusal, the
+    /// handle says why, the writer closes the channel and takes no more
+    /// frames.
     #[test]
     fn a_refused_open_ends_the_link() {
+        let out = Recorder::default();
         let handle = run(
             Slcan::new(250_000).unwrap(),
-            Box::new(Once(Some(b"\r\x07V1011\r\x07\x07t12320102\r".to_vec()))),
-            Box::new(Recorder::default()),
+            Box::new(Once(Some(REFUSAL.to_vec()))),
+            Box::new(out.clone()),
         );
+        let failure = handle.failure();
         assert_eq!(
             handle.frames_rx.recv_timeout(Duration::from_secs(2)),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
         );
+        assert_eq!(failure.get(), Some(slcan::OPEN_FAILED));
+        let frame = CanFrame::extended(0x1F1F_02A7, &[1]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while handle.send_frame(frame.clone()).is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "the writer is still taking frames"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let written: Vec<Vec<u8>> = out
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, b)| b.clone())
+            .collect();
+        let open = Slcan::new(250_000).unwrap().open();
+        assert_eq!(written, [open, slcan::CLOSE.to_vec()]);
+    }
+
+    /// A supervised raw link (`--reconnect`) does not open an adapter that
+    /// refused again.
+    #[test]
+    fn a_refused_open_is_not_retried() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let opened = Arc::new(AtomicU32::new(0));
+        let count = opened.clone();
+        let sup = super::super::supervisor::supervise(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(run(
+                Slcan::new(250_000).unwrap(),
+                Box::new(Once(Some(REFUSAL.to_vec()))),
+                Box::new(Recorder::default()),
+            ))
+        });
+        let failure = sup.failure();
+        assert_eq!(
+            sup.frames_rx.recv_timeout(Duration::from_secs(5)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(failure.get(), Some(slcan::OPEN_FAILED));
+        assert_eq!(opened.load(Ordering::Relaxed), 1);
     }
 
     #[test]
