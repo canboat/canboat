@@ -160,6 +160,7 @@ mod linux {
             cmd_tx,
             vec![reader, writer],
             progress,
+            DeviceFailure::default(),
             lost,
         ))
     }

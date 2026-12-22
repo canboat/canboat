@@ -81,8 +81,13 @@ pub fn run(
         )
     })?;
     if let Err(e) = writer.write_all(&commands).and_then(|()| writer.flush()) {
-        // The channel may be open already.
-        let _ = writer.write_all(CLOSE).and_then(|()| writer.flush());
+        // The channel may be open already. The first close may only end a
+        // command cut short (`O` without its `\r` becomes `OC\r`); the
+        // second is then a whole one.
+        let _ = writer
+            .write_all(CLOSE)
+            .and_then(|()| writer.write_all(CLOSE))
+            .and_then(|()| writer.flush());
         return Err(e);
     }
     can_link::run::<Slcan>(reader, writer, config, claim_addr)
@@ -112,6 +117,10 @@ mod tests {
         sent: Vec<CanFrame>,
         bus: Vec<u8>,
         out: VecDeque<u8>,
+        /// Bytes taken before one write fails, as a port unplugged midway.
+        fails_after: Option<usize>,
+        /// The port is gone: reads end.
+        unplugged: bool,
     }
 
     #[derive(Clone, Default)]
@@ -138,8 +147,16 @@ mod tests {
     }
 
     impl Write for Adapter {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        fn write(&mut self, mut data: &[u8]) -> io::Result<usize> {
             let s = &mut *self.0.lock().unwrap();
+            if let Some(left) = s.fails_after {
+                if left == 0 {
+                    s.fails_after = None;
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                data = &data[..left.min(data.len())];
+                s.fails_after = Some(left - data.len());
+            }
             for &b in data {
                 if b != b'\r' {
                     s.line.push(b);
@@ -182,8 +199,15 @@ mod tests {
 
     impl Read for Adapter {
         fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-            let n = self.0.lock().unwrap().out.read(out)?;
+            let (n, unplugged) = {
+                let s = &mut *self.0.lock().unwrap();
+                (s.out.read(out)?, s.unplugged)
+            };
+            if n == 0 && unplugged {
+                return Ok(0);
+            }
             if n == 0 {
+                // Not holding the lock: the writer must get through.
                 thread::sleep(Duration::from_millis(5));
                 return Err(io::ErrorKind::TimedOut.into());
             }
@@ -269,6 +293,7 @@ mod tests {
             ..Config::default()
         };
         let handle = adapter.run(config, &unclaimed());
+        let (failure, lost) = (handle.failure(), handle.lost());
         assert!(
             handle
                 .frames_rx
@@ -276,8 +301,82 @@ mod tests {
                 .is_err()
         );
         handle.join();
+        assert_eq!(
+            failure.get(),
+            Some(format!("slcan: {OPEN_FAILED}").as_str())
+        );
+        assert_eq!(lost.get(), None);
         let s = adapter.0.lock().unwrap();
         assert_eq!(s.commands.last().unwrap(), "C");
+        assert!(!s.open);
+    }
+
+    /// Supervised, as by `canboat server`: an adapter that went away is
+    /// opened again, one that refused the bit rate is not.
+    #[test]
+    fn a_refused_bit_rate_is_not_reopened_a_lost_adapter_is() {
+        use super::super::supervisor::supervise;
+        use std::sync::atomic::AtomicU32;
+        use std::sync::mpsc;
+
+        for refuses in [true, false] {
+            let opened = Arc::new(AtomicU32::new(0));
+            let count = opened.clone();
+            let sup = supervise(move || {
+                count.fetch_add(1, Ordering::Relaxed);
+                let adapter = Adapter::new(true, &[]);
+                {
+                    let mut s = adapter.0.lock().unwrap();
+                    s.refuses_rate = refuses;
+                    s.unplugged = !refuses;
+                }
+                let config = Config {
+                    no_claim: true,
+                    ..Config::default()
+                };
+                Ok(adapter.run(config, &unclaimed()))
+            });
+            let failure = sup.failure();
+            if refuses {
+                assert!(matches!(
+                    sup.frames_rx.recv_timeout(Duration::from_secs(5)),
+                    Err(mpsc::RecvTimeoutError::Disconnected)
+                ));
+                assert_eq!(
+                    failure.get(),
+                    Some(format!("slcan: {OPEN_FAILED}").as_str())
+                );
+                assert_eq!(opened.load(Ordering::Relaxed), 1);
+            } else {
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while opened.load(Ordering::Relaxed) < 2 {
+                    assert!(std::time::Instant::now() < deadline, "never reopened");
+                    thread::sleep(Duration::from_millis(20));
+                }
+                assert_eq!(failure.get(), None);
+            }
+            sup.join();
+        }
+    }
+
+    /// A write that fails after the `O` but before its `\r` leaves the
+    /// channel closed all the same, and the error is the write's.
+    #[test]
+    fn a_startup_write_cut_short_still_closes_the_channel() {
+        let adapter = Adapter::new(true, &[]);
+        let commands = open_commands(250_000).unwrap();
+        adapter.0.lock().unwrap().fails_after = Some(commands.len() - 1);
+        let Err(e) = run(
+            Box::new(adapter.clone()),
+            Box::new(adapter.clone()),
+            Config::default(),
+            unclaimed(),
+        ) else {
+            panic!("ran on a broken port");
+        };
+        assert_eq!(e.kind(), io::ErrorKind::BrokenPipe);
+        let s = adapter.0.lock().unwrap();
+        assert_eq!(s.commands[s.commands.len() - 2..], ["OC", "C"]);
         assert!(!s.open);
     }
 

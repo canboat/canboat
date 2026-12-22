@@ -73,6 +73,17 @@ enum Input {
     CmdClosed,
     /// The adapter went away.
     Gone(io::Error),
+    /// The adapter refused to start ([`Link::ended`]): opening it again
+    /// would only be refused again.
+    Ended(String),
+}
+
+/// Why the worker stopped, when it was not closed.
+enum Stop {
+    /// The adapter went away, or went quiet; reconnecting may mend it.
+    Lost(String),
+    /// The adapter refused to start: the device is given up on.
+    Failed(String),
 }
 
 /// Frames and data bytes each way, counted as they pass, for the load
@@ -129,6 +140,7 @@ pub(crate) fn run<L: Link>(
     let stop = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(AtomicU64::new(0));
     let lost = DeviceFailure::default();
+    let failure = DeviceFailure::default();
 
     let reader_join = {
         let (input_tx, stop) = (input_tx.clone(), stop.clone());
@@ -149,14 +161,21 @@ pub(crate) fn run<L: Link>(
             let _ = input_tx.send(Input::CmdClosed);
         })?;
     let worker_join = {
-        let (progress, lost) = (progress.clone(), lost.clone());
+        let (progress, lost, failure) = (progress.clone(), lost.clone(), failure.clone());
         thread::Builder::new()
             .name(format!("{}-worker", L::NAME))
             .spawn(move || {
                 let mut worker = Worker::<L>::new(writer, &config, frames_tx, progress);
-                if let Err(why) = worker.run(&config, &input_rx, &claim_addr) {
-                    log::error!("{why}");
-                    lost.set(&why);
+                match worker.run(&config, &input_rx, &claim_addr) {
+                    Ok(()) => {}
+                    Err(Stop::Lost(why)) => {
+                        log::error!("{why}");
+                        lost.set(&why);
+                    }
+                    Err(Stop::Failed(why)) => {
+                        log::error!("{why}");
+                        failure.set(&why);
+                    }
                 }
                 // The adapter may be gone; after a shutdown it is closed.
                 let _ = worker.close();
@@ -168,6 +187,7 @@ pub(crate) fn run<L: Link>(
         cmd_tx,
         vec![worker_join, reader_join],
         progress,
+        failure,
         lost,
     ))
 }
@@ -209,7 +229,7 @@ fn read_frames<L: Link>(
         L::decode(&mut decoder, &buf[..n], &mut frames);
         // First: nothing that came with a refusal is worth passing on.
         if let Some(why) = L::ended(&decoder) {
-            let _ = input.send(Input::Gone(io::Error::other(why)));
+            let _ = input.send(Input::Ended(why));
             return;
         }
         if !frames.is_empty() && input.send(Input::Rx(frames, when)).is_err() {
@@ -270,13 +290,13 @@ impl<L: Link> Worker<L> {
     }
 
     /// Run until closed or until every sender is gone; `Err` with why when
-    /// the adapter went away instead.
+    /// the adapter went away or refused to start instead.
     fn run(
         &mut self,
         config: &Config,
         input: &mpsc::Receiver<Input>,
         claim_addr: &AtomicU8,
-    ) -> Result<(), String> {
+    ) -> Result<(), Stop> {
         claim_addr.store(CLAIM_UNCLAIMED, Ordering::Relaxed);
         let mut published = CLAIM_UNCLAIMED;
         let timeout_ms = config.timeout_secs.saturating_mul(1000);
@@ -289,7 +309,10 @@ impl<L: Link> Worker<L> {
             let now = now_ms();
             self.tx_buf.poll_tp(now);
             if let Err(e) = self.write_queued() {
-                return Err(format!("{}: writing to the adapter: {e}", L::NAME));
+                return Err(Stop::Lost(format!(
+                    "{}: writing to the adapter: {e}",
+                    L::NAME
+                )));
             }
             let claim = &self.node.claim;
             let mut wait = if claim.is_timing() && claim.deadline() > now {
@@ -319,16 +342,20 @@ impl<L: Link> Worker<L> {
                     dispatch_cmd(&mut bus, node, cmd);
                 }
                 Ok(Input::Gone(e)) => {
-                    return Err(format!("{}: the adapter went away: {e}", L::NAME));
+                    return Err(Stop::Lost(format!(
+                        "{}: the adapter went away: {e}",
+                        L::NAME
+                    )));
                 }
+                Ok(Input::Ended(why)) => return Err(Stop::Failed(format!("{}: {why}", L::NAME))),
                 Ok(Input::CmdClosed) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if timeout_ms > 0 && now_ms().saturating_sub(last_frame) >= timeout_ms {
-                return Err(format!(
+                return Err(Stop::Lost(format!(
                     "no data received for {} seconds",
                     config.timeout_secs
-                ));
+                )));
             }
             let (mut bus, node) = self.bus();
             node.tick(&mut bus, now_ms());
