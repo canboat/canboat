@@ -58,10 +58,17 @@ const READ_TRANSFERS: usize = 30;
 const IN_FLIGHT: u32 = 10;
 
 /// Restarts of the channel a frame's number tells apart: number `n` is
-/// frame `n % IN_FLIGHT` since restart `n / IN_FLIGHT`, counting round.
-/// An adapter answers with the number it was given, whatever it is.
-const GENERATIONS: u32 = 16;
-const _: () = assert!(GENERATIONS * IN_FLIGHT < RECEIVED);
+/// frame `n % IN_FLIGHT` since restart `n / IN_FLIGHT`. An adapter answers
+/// with the number it was given, whatever it is.
+///
+/// As many as the 32-bit numbers below [`RECEIVED`] hold, so a late echo
+/// can never be taken for a frame sent since: the writer restarts the
+/// channel only after waiting [`SEND_WAIT`] in vain, so counting round
+/// takes over 13 years of nothing but restarts, while an echo waits in a
+/// transfer the reader has not taken yet, a moment.
+const GENERATIONS: u32 = RECEIVED / IN_FLIGHT;
+const _: () = assert!(GENERATIONS as u64 * IN_FLIGHT as u64 <= RECEIVED as u64);
+const _: () = assert!(GENERATIONS as u64 * SEND_WAIT.as_secs() > 10 * 365 * 24 * 3600);
 
 const HOST_FORMAT: u8 = 0;
 const BITTIMING: u8 = 1;
@@ -266,7 +273,7 @@ pub fn open_rw(
         room,
         long,
         pending: Vec::with_capacity(FRAME_LEN),
-        closed: false,
+        state: State::Running,
     };
     Ok((Box::new(reader), Box::new(writer)))
 }
@@ -320,6 +327,7 @@ impl Room {
         let mut taken = self.lock();
         taken.frames = 0;
         taken.generation = (taken.generation + 1) % GENERATIONS;
+        debug_assert!(taken.generation * IN_FLIGHT + IN_FLIGHT - 1 < RECEIVED);
         self.freed.notify_all();
     }
 
@@ -431,13 +439,56 @@ struct RecordWriter {
     long: bool,
     /// The start of a record not yet whole.
     pending: Vec<u8>,
-    /// Whether a [`close_record`] stopped the channel.
-    closed: bool,
+    state: State,
+}
+
+/// Where a [`RecordWriter`] is in closing its channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Running,
+    /// A [`close_record`] came, but stopping the channel failed: it may
+    /// still run. Frames are refused all the same.
+    Closing,
+    /// The channel is off the bus.
+    Stopped,
+}
+
+/// Wait for the adapter to send what it holds, then take the channel off
+/// the bus with `stop`: `Ok` only if both happened. The channel counts as
+/// stopped only once `stop` succeeds.
+fn close_channel(
+    room: &Room,
+    state: &mut State,
+    stop: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    if *state == State::Running {
+        *state = State::Closing;
+    }
+    let unsent = room.drain(SEND_WAIT);
+    stop()?;
+    *state = State::Stopped;
+    if unsent > 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("the adapter did not send its last {unsent} frames"),
+        ));
+    }
+    Ok(())
+}
+
+/// For a writer dropped: take the channel off the bus with `stop`, once
+/// the last frames are sent, unless that was done. Best effort: the
+/// adapter may be gone.
+fn stop_on_drop(room: &Room, state: State, wait: Duration, stop: impl FnOnce() -> io::Result<()>) {
+    if state != State::Stopped {
+        room.drain(wait);
+        let _ = stop();
+    }
 }
 
 impl RecordWriter {
     fn send(&mut self, mut record: [u8; FRAME_LEN]) -> io::Result<()> {
-        if self.closed {
+        if self.state != State::Running {
             return Err(io::Error::new(
                 io::ErrorKind::NotConnected,
                 "the CAN channel is closed",
@@ -475,16 +526,8 @@ impl RecordWriter {
     /// Wait for the adapter to send what it holds, then take the channel
     /// off the bus: `Ok` only if both happened.
     fn close(&mut self) -> io::Result<()> {
-        self.closed = true;
-        let unsent = self.room.drain(SEND_WAIT);
-        self.control.stop()?;
-        if unsent > 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("the adapter did not send its last {unsent} frames"),
-            ));
-        }
-        Ok(())
+        let control = &self.control;
+        close_channel(&self.room, &mut self.state, || control.stop())
     }
 }
 
@@ -514,10 +557,7 @@ impl Drop for RecordWriter {
     /// Take the channel off the bus, once the last frames are sent, if no
     /// [`close_record`] did. Best effort: the adapter may be gone.
     fn drop(&mut self) {
-        if !self.closed {
-            self.room.drain(READ_TIMEOUT);
-            let _ = self.control.stop();
-        }
+        stop_on_drop(&self.room, self.state, READ_TIMEOUT, || self.control.stop());
     }
 }
 
@@ -597,11 +637,76 @@ mod tests {
         assert_eq!(room.take(none), Some(IN_FLIGHT + 1));
         assert_eq!(received(&record(IN_FLIGHT, 0), 0, &room), None);
         assert_eq!(room.take(none), Some(IN_FLIGHT));
-        // Counting round.
-        for _ in 1..GENERATIONS {
+    }
+
+    #[test]
+    fn an_echo_held_through_many_restarts_still_frees_nothing() {
+        let room = Room::default();
+        let none = Duration::ZERO;
+        assert_eq!(room.take(none), Some(0));
+        // The reader stalls with the echo of that frame 0 queued while
+        // the writer restarts the channel, more often than a 4-bit count
+        // holds.
+        for _ in 0..100 {
             room.clear();
         }
+        let now = 100 * IN_FLIGHT;
+        assert_eq!(room.take(none), Some(now));
+        assert_eq!(received(&record(0, 0), 0, &room), None);
+        assert_eq!(room.take(none), Some(now + 1));
+        assert_eq!(received(&record(now, 0), 0, &room), None);
+        assert_eq!(room.take(none), Some(now));
+    }
+
+    #[test]
+    fn the_numbers_count_round_below_the_received_marker() {
+        let room = Room::default();
+        let none = Duration::ZERO;
+        room.lock().generation = GENERATIONS - 1;
+        let mut last = 0;
+        while let Some(number) = room.take(none) {
+            last = number;
+        }
+        assert_eq!(last, GENERATIONS * IN_FLIGHT - 1);
+        assert!(last < RECEIVED);
+        room.clear();
         assert_eq!(room.take(none), Some(0));
+    }
+
+    #[test]
+    fn a_failed_close_refuses_frames_and_leaves_the_stop_to_drop() {
+        let room = Room::default();
+        let mut state = State::Running;
+        let stops = std::cell::Cell::new(0);
+        let fail = || {
+            stops.set(stops.get() + 1);
+            Err(io::Error::other("the adapter is gone"))
+        };
+        assert!(close_channel(&room, &mut state, fail).is_err());
+        assert_eq!(state, State::Closing);
+        // Dropping the writer stops the channel after all.
+        stop_on_drop(&room, state, Duration::ZERO, fail);
+        assert_eq!(stops.get(), 2);
+
+        // A close that stopped it leaves nothing for drop.
+        let mut state = State::Running;
+        let ok = || {
+            stops.set(stops.get() + 1);
+            Ok(())
+        };
+        assert!(close_channel(&room, &mut state, ok).is_ok());
+        assert_eq!(state, State::Stopped);
+        stop_on_drop(&room, state, Duration::ZERO, ok);
+        assert_eq!(stops.get(), 3);
+
+        // Nor does a channel that was stopped with frames unsent.
+        let mut state = State::Running;
+        room.take(Duration::ZERO);
+        assert_eq!(
+            close_channel(&room, &mut state, ok).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert_eq!(state, State::Stopped);
     }
 
     #[test]
