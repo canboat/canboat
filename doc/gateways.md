@@ -285,6 +285,9 @@ Windows, so there is nothing to download:
 
 [Zadig](https://zadig.akeo.ie/) does the same in fewer clicks: select the
 adapter, choose **WinUSB** and click *Install Driver* or *Replace Driver*.
+Zadig hides devices that already have a driver, and Windows often installs a
+CH340 driver for the USB-CAN-A by itself: if the adapter is not listed, choose
+*Options → List All Devices* first.
 
 With WinUSB the vendor's own tools and the adapter's COM port no longer work
 until its original driver is restored (Device Manager → *Roll back driver* or
