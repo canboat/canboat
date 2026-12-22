@@ -96,6 +96,11 @@ impl<R: BufRead> LineReader<R> {
     }
 }
 
+/// How long a read of a serial port waits for a byte before it times out,
+/// so a reader can poll.
+#[cfg(feature = "raw")]
+const SERIAL_READ_TIMEOUT: Duration = Duration::from_millis(250);
+
 /// Open a serial port with canboat-typical defaults (8N1, no flow
 /// control, a small read timeout so callers can poll without blocking
 /// forever).
@@ -109,7 +114,7 @@ pub fn open_serial(path: &str, baud: u32) -> io::Result<Box<dyn serialport::Seri
         .parity(serialport::Parity::None)
         .stop_bits(serialport::StopBits::One)
         .flow_control(serialport::FlowControl::None)
-        .timeout(Duration::from_millis(250))
+        .timeout(SERIAL_READ_TIMEOUT)
         .open()
         .map_err(|e| io::Error::other(e.to_string()))
 }
@@ -170,10 +175,41 @@ pub fn open_serial_rw(
 #[cfg(feature = "raw")]
 struct SerialIo(Box<dyn serialport::SerialPort>);
 
-#[cfg(feature = "raw")]
+#[cfg(all(feature = "raw", not(windows)))]
 impl Read for SerialIo {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.0.read(buf)
+    }
+}
+
+/// On Windows the reader and the writer share one synchronous handle (the
+/// writer's is a duplicate), and Windows runs one request at a time on it:
+/// a write waits until the read in progress returns. With a reader that
+/// waited in the driver for bytes, a USB-CAN-A behind WCH's CH340 driver
+/// sent nothing on a quiet bus: the node could not even claim an address.
+/// So the reader only asks the driver for bytes that are already there,
+/// and otherwise sleeps a moment with the handle free. (Overlapped I/O,
+/// which lets a read and a write be pending at once, would do without the
+/// polling; `serialport` does not offer it.)
+#[cfg(all(feature = "raw", windows))]
+impl Read for SerialIo {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        const POLL: Duration = Duration::from_millis(1);
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let start = std::time::Instant::now();
+        loop {
+            let waiting = self.0.bytes_to_read().map_err(io::Error::other)? as usize;
+            if waiting > 0 {
+                let n = buf.len().min(waiting);
+                return self.0.read(&mut buf[..n]);
+            }
+            if start.elapsed() >= SERIAL_READ_TIMEOUT {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(POLL);
+        }
     }
 }
 
