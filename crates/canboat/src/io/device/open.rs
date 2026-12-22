@@ -1015,7 +1015,10 @@ impl Device {
             Kind::GsUsb => {
                 #[cfg(feature = "raw-usb")]
                 {
-                    self.gs_usb_rw(self.bitrate.unwrap_or(NMEA_2000_BITRATE))?
+                    let pair = self.gs_usb_rw(self.bitrate.unwrap_or(NMEA_2000_BITRATE))?;
+                    // Close the channel before the close is confirmed.
+                    let codec = Box::new(crate::io::gs_usb::Closing(codec));
+                    return Ok(super::raw::run(codec, pair.0, pair.1));
                 }
                 #[cfg(not(feature = "raw-usb"))]
                 return Err(io::Error::new(

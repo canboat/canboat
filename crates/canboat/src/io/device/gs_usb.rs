@@ -8,7 +8,7 @@ use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
 
-use crate::engine::codec::gs_usb::{FRAME_LEN, Record, Records, encode_frame, parse};
+use crate::engine::codec::gs_usb::{FRAME_LEN, Record, Records, close_record, encode_frame, parse};
 use crate::engine::codec::raw_can::CanFrame;
 
 use super::DeviceHandle;
@@ -35,6 +35,11 @@ impl Link for GsUsb {
         for f in frames {
             out.extend_from_slice(&encode_frame(f));
         }
+    }
+
+    /// Wait for the adapter to send what it holds, and stop the channel.
+    fn shutdown_bytes() -> Vec<u8> {
+        close_record().to_vec()
     }
 }
 

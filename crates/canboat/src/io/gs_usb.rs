@@ -18,9 +18,13 @@ use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, 
 use nusb::{Endpoint, Interface, MaybeFuture};
 
 use super::usb::{Selector, bulk_endpoints, transfer_error};
+use crate::engine::codec::Refused;
 use crate::engine::codec::gs_usb::{
-    FRAME_LEN, LIMITS_LEN, Limits, RECEIVED, Record, address, channel, overflowed, parse,
+    FRAME_LEN, LIMITS_LEN, Limits, RECEIVED, Record, address, channel, close_record, overflowed,
+    parse,
 };
+use crate::engine::codec::raw::{Capabilities, Event, RawCodec};
+use crate::engine::codec::raw_can::CanFrame;
 
 /// The ids Linux's `gs_usb` driver knows.
 const IDS: [(u16, u16); 6] = [
@@ -52,6 +56,12 @@ const READ_TRANSFERS: usize = 30;
 
 /// Frames the adapter is given at once at most, as Linux does.
 const IN_FLIGHT: u32 = 10;
+
+/// Restarts of the channel a frame's number tells apart: number `n` is
+/// frame `n % IN_FLIGHT` since restart `n / IN_FLIGHT`, counting round.
+/// An adapter answers with the number it was given, whatever it is.
+const GENERATIONS: u32 = 16;
+const _: () = assert!(GENERATIONS * IN_FLIGHT < RECEIVED);
 
 const HOST_FORMAT: u8 = 0;
 const BITTIMING: u8 = 1;
@@ -256,21 +266,29 @@ pub fn open_rw(
         room,
         long,
         pending: Vec::with_capacity(FRAME_LEN),
+        closed: false,
     };
     Ok((Box::new(reader), Box::new(writer)))
 }
 
 /// The frames the adapter was given and has not sent yet, a bit for each of
-/// the [`IN_FLIGHT`] numbers.
+/// the [`IN_FLIGHT`] numbers, and the restarts of the channel.
 #[derive(Default)]
 struct Room {
-    taken: Mutex<u32>,
+    state: Mutex<Taken>,
     freed: Condvar,
 }
 
+#[derive(Default)]
+struct Taken {
+    frames: u32,
+    /// Restarts, counting round at [`GENERATIONS`].
+    generation: u32,
+}
+
 impl Room {
-    fn lock(&self) -> MutexGuard<'_, u32> {
-        self.taken.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Taken> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A free number, waiting for one at most `wait`.
@@ -278,24 +296,41 @@ impl Room {
         let full = (1 << IN_FLIGHT) - 1;
         let (mut taken, _) = self
             .freed
-            .wait_timeout_while(self.lock(), wait, |taken| *taken == full)
+            .wait_timeout_while(self.lock(), wait, |taken| taken.frames == full)
             .unwrap_or_else(PoisonError::into_inner);
-        let number = taken.trailing_ones();
-        (number < IN_FLIGHT).then(|| {
-            *taken |= 1 << number;
-            number
+        let slot = taken.frames.trailing_ones();
+        (slot < IN_FLIGHT).then(|| {
+            taken.frames |= 1 << slot;
+            taken.generation * IN_FLIGHT + slot
         })
     }
 
+    /// Free `number`, unless it was given before the last restart: a frame
+    /// sent since then may have its slot.
     fn free(&self, number: u32) {
-        if number < IN_FLIGHT {
-            *self.lock() &= !(1 << number);
-            self.freed.notify_one();
+        let mut taken = self.lock();
+        if number / IN_FLIGHT == taken.generation {
+            taken.frames &= !(1 << (number % IN_FLIGHT));
+            self.freed.notify_all();
         }
     }
 
+    /// Forget the frames given, for a restarted channel.
     fn clear(&self) {
-        *self.lock() = 0;
+        let mut taken = self.lock();
+        taken.frames = 0;
+        taken.generation = (taken.generation + 1) % GENERATIONS;
+        self.freed.notify_all();
+    }
+
+    /// Wait at most `wait` for the adapter to send every frame it was
+    /// given; how many it has not.
+    fn drain(&self, wait: Duration) -> u32 {
+        let (taken, _) = self
+            .freed
+            .wait_timeout_while(self.lock(), wait, |taken| taken.frames != 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        taken.frames.count_ones()
     }
 }
 
@@ -396,21 +431,35 @@ struct RecordWriter {
     long: bool,
     /// The start of a record not yet whole.
     pending: Vec<u8>,
+    /// Whether a [`close_record`] stopped the channel.
+    closed: bool,
 }
 
 impl RecordWriter {
     fn send(&mut self, mut record: [u8; FRAME_LEN]) -> io::Result<()> {
-        let Some(number) = self.room.take(SEND_WAIT) else {
-            // Nobody acknowledges, or the adapter is off the bus. Starting
-            // again drops what it holds, and brings it back.
-            log::warn!(
-                "gs-usb: the adapter cannot send (is anything else on the bus?); \
-                 restarting it, dropping {} frames",
-                IN_FLIGHT + 1
-            );
-            self.control.stop()?;
-            self.room.clear();
-            return self.control.start();
+        if self.closed {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "the CAN channel is closed",
+            ));
+        }
+        let number = match self.room.take(SEND_WAIT) {
+            Some(number) => number,
+            None => {
+                // Nobody acknowledges, or the adapter is off the bus.
+                // Starting again drops what it holds, and brings it back;
+                // this frame is then the first it is given.
+                log::warn!(
+                    "gs-usb: the adapter cannot send (is anything else on the bus?); \
+                     restarting it, dropping {IN_FLIGHT} frames"
+                );
+                self.control.stop()?;
+                self.room.clear();
+                self.control.start()?;
+                self.room.take(Duration::ZERO).ok_or_else(|| {
+                    io::Error::other("the restarted channel has no room for a frame")
+                })?
+            }
         };
         address(&mut record, number, self.control.channel);
         let mut data = record.to_vec();
@@ -422,16 +471,36 @@ impl RecordWriter {
             .transfer_blocking(Buffer::from(data), WRITE_TIMEOUT);
         done.status.map_err(transfer_error)
     }
+
+    /// Wait for the adapter to send what it holds, then take the channel
+    /// off the bus: `Ok` only if both happened.
+    fn close(&mut self) -> io::Result<()> {
+        self.closed = true;
+        let unsent = self.room.drain(SEND_WAIT);
+        self.control.stop()?;
+        if unsent > 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("the adapter did not send its last {unsent} frames"),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Write for RecordWriter {
+    /// Records numbered [`RECEIVED`], which an adapter is never given,
+    /// close the channel ([`close_record`]).
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         let n = data.len().min(FRAME_LEN - self.pending.len());
         self.pending.extend_from_slice(&data[..n]);
         if let Ok(record) = <[u8; FRAME_LEN]>::try_from(self.pending.as_slice()) {
             self.pending.clear();
-            debug_assert_ne!(record[..4], RECEIVED.to_le_bytes());
-            self.send(record)?;
+            if record[..4] == RECEIVED.to_le_bytes() {
+                self.close()?;
+            } else {
+                self.send(record)?;
+            }
         }
         Ok(n)
     }
@@ -442,14 +511,45 @@ impl Write for RecordWriter {
 }
 
 impl Drop for RecordWriter {
-    /// Take the channel off the bus, once the last frames are sent. Best
-    /// effort: the adapter may be gone.
+    /// Take the channel off the bus, once the last frames are sent, if no
+    /// [`close_record`] did. Best effort: the adapter may be gone.
     fn drop(&mut self) {
-        let _ = self
-            .room
-            .freed
-            .wait_timeout_while(self.room.lock(), READ_TIMEOUT, |taken| *taken != 0);
-        let _ = self.control.stop();
+        if !self.closed {
+            self.room.drain(READ_TIMEOUT);
+            let _ = self.control.stop();
+        }
+    }
+}
+
+/// A [`RawCodec`] that ends with [`close_record`], for the writer of
+/// [`open_rw`].
+pub(crate) struct Closing<C>(pub C);
+
+impl<C: RawCodec> RawCodec for Closing<C> {
+    fn capabilities(&self) -> Capabilities {
+        self.0.capabilities()
+    }
+
+    fn open(&mut self) -> Vec<u8> {
+        self.0.open()
+    }
+
+    fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
+        self.0.receive(bytes, events)
+    }
+
+    fn send(&mut self, frame: &CanFrame) -> Result<Vec<u8>, Refused> {
+        self.0.send(frame)
+    }
+
+    fn write_gap(&self) -> Duration {
+        self.0.write_gap()
+    }
+
+    fn close(&mut self) -> Vec<u8> {
+        let mut bytes = self.0.close();
+        bytes.extend_from_slice(&close_record());
+        bytes
     }
 }
 
@@ -457,7 +557,6 @@ impl Drop for RecordWriter {
 mod tests {
     use super::*;
     use crate::engine::codec::gs_usb::encode_frame;
-    use crate::engine::codec::raw_can::CanFrame;
 
     fn record(number: u32, channel: u8) -> [u8; FRAME_LEN] {
         let mut r = encode_frame(&CanFrame::extended(0x09F5_0374, &[1, 2, 3]).unwrap());
@@ -481,7 +580,51 @@ mod tests {
         assert_eq!(received(&record(4, 0), 0, &room), None);
         assert_eq!(room.take(none), Some(4));
         room.clear();
+        assert_eq!(room.take(none), Some(IN_FLIGHT));
+    }
+
+    #[test]
+    fn a_frame_sent_before_a_restart_frees_nothing_after_it() {
+        let room = Room::default();
+        let none = Duration::ZERO;
+        while room.take(none).is_some() {}
+        room.clear();
+        // Slot 0 again, under the next restart's number.
+        assert_eq!(room.take(none), Some(IN_FLIGHT));
+        // The echo of the old frame 0 arrives late: the new one keeps its
+        // slot.
+        assert_eq!(received(&record(0, 0), 0, &room), None);
+        assert_eq!(room.take(none), Some(IN_FLIGHT + 1));
+        assert_eq!(received(&record(IN_FLIGHT, 0), 0, &room), None);
+        assert_eq!(room.take(none), Some(IN_FLIGHT));
+        // Counting round.
+        for _ in 1..GENERATIONS {
+            room.clear();
+        }
         assert_eq!(room.take(none), Some(0));
+    }
+
+    #[test]
+    fn draining_waits_for_the_last_frames() {
+        let room = Arc::new(Room::default());
+        let none = Duration::ZERO;
+        assert_eq!(room.drain(none), 0);
+        room.take(none);
+        room.take(none);
+        assert_eq!(room.drain(none), 2);
+        let other = room.clone();
+        let drainer = std::thread::spawn(move || other.drain(Duration::from_secs(10)));
+        room.free(0);
+        room.free(1);
+        assert_eq!(drainer.join().unwrap(), 0);
+    }
+
+    #[test]
+    fn the_codec_for_the_writer_closes_the_channel() {
+        let mut codec = Closing(crate::engine::codec::raw::GsUsb::new());
+        let bytes = codec.close();
+        assert_eq!(bytes, close_record());
+        assert_eq!(bytes[..4], RECEIVED.to_le_bytes());
     }
 
     #[test]

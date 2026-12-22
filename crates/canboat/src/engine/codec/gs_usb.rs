@@ -106,6 +106,17 @@ pub(crate) fn encode_frame(frame: &CanFrame) -> [u8; FRAME_LEN] {
     out
 }
 
+/// The record that closes the channel when written to the writer
+/// `io::gs_usb::open_rw` returns: that waits for the adapter to send the
+/// frames it holds, then stops the channel, and fails if either did not
+/// happen. An adapter is never given a record numbered [`RECEIVED`].
+#[cfg_attr(not(feature = "io"), allow(dead_code))]
+pub(crate) fn close_record() -> [u8; FRAME_LEN] {
+    let mut record = [0; FRAME_LEN];
+    record[..4].copy_from_slice(&RECEIVED.to_le_bytes());
+    record
+}
+
 /// Number `record`, and direct it to `channel`.
 #[cfg_attr(not(feature = "raw-usb"), allow(dead_code))]
 pub(crate) fn address(record: &mut [u8; FRAME_LEN], number: u32, channel: u8) {
