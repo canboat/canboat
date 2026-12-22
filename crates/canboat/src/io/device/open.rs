@@ -534,6 +534,27 @@ impl Device {
                 describe_transports(transports)
             )));
         }
+        self.check_usb_selector()
+    }
+
+    /// Refuse a `usb` spelling that is malformed, or that names a device the
+    /// kind cannot drive, here and not on every retry of a supervised open.
+    #[cfg(feature = "raw-usb")]
+    fn check_usb_selector(&self) -> io::Result<()> {
+        let Some(selector) = crate::io::usb::Selector::parse(&self.address) else {
+            return Ok(());
+        };
+        let selector =
+            selector.map_err(|e| invalid(format!("{}: {}: {e}", self.kind, self.address)))?;
+        if self.kind == Kind::UsbCanA {
+            crate::io::ch34x::check(&selector)
+                .map_err(|e| invalid(format!("{}: {}: {e}", self.kind, self.address)))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "raw-usb"))]
+    fn check_usb_selector(&self) -> io::Result<()> {
         Ok(())
     }
 
@@ -1217,6 +1238,23 @@ mod tests {
                 .extra_tx_pgns(vec![127258]);
             assert!(!dev.given.iter().any(|&s| !kind.takes(s)), "{kind}");
         }
+    }
+
+    #[cfg(feature = "raw-usb")]
+    #[test]
+    fn a_usb_selector_that_cannot_work_is_refused_up_front() {
+        let check = |kind, address| Device::new(kind, address).check(None);
+        let why = check(Kind::UsbCanA, "usb:0403:6001").expect_err("not a CH340");
+        assert_eq!(why.kind(), io::ErrorKind::InvalidInput);
+        assert!(why.to_string().contains("0403:6001"), "{why}");
+        assert!(check(Kind::UsbCanA, "usb:zz:7523").is_err());
+        assert!(check(Kind::UsbCanA, "usb:1a86:7523:x:y").is_err());
+        assert!(check(Kind::Canalyst, "usb:zz:0053").is_err());
+        // Whether one is attached is left to the open, which may retry.
+        assert!(check(Kind::UsbCanA, "usb").is_ok());
+        assert!(check(Kind::UsbCanA, "usb:1a86:7523").is_ok());
+        assert!(check(Kind::UsbCanA, "/dev/ttyUSB0").is_ok());
+        assert!(check(Kind::Canalyst, "usb:04d8:0053").is_ok());
     }
 
     #[test]

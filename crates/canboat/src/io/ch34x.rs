@@ -72,33 +72,51 @@ fn baud_register(baud: u32) -> io::Result<(u16, u32)> {
             format!("baud rate {baud} is out of range for a CH340"),
         ));
     }
-    let mut best: Option<(u16, u32)> = None;
+    // The best so far: register value, its speed as CLOCK / `per`, and how
+    // far that is from `baud` as `miss / per`. Comparing the exact
+    // fractions, not truncated speeds, keeps the choice right at low speeds
+    // where one divisor step is a fraction of a baud.
+    let mut best: Option<(u16, u64, u64)> = None;
     for prescaler in (0..=3u16).rev() {
         for fine in 0..=1u16 {
-            let clock = CLOCK >> (12 - 3 * prescaler - fine);
+            let shift = 12 - 3 * u32::from(prescaler) - u32::from(fine);
             let least = if fine == 1 { 9 } else { 2 };
-            for divisor in [clock / baud, clock / baud + 1] {
-                let divisor = divisor.clamp(least, 256);
-                let actual = clock / divisor;
-                if best.is_none_or(|(_, b)| actual.abs_diff(baud) < b.abs_diff(baud)) {
+            let near = u64::from(CLOCK) / (u64::from(baud) << shift);
+            for divisor in [near, near + 1] {
+                let divisor = divisor.clamp(least, 256) as u32;
+                let per = u64::from(divisor) << shift;
+                let miss = u64::from(CLOCK).abs_diff(u64::from(baud) * per);
+                if best.is_none_or(|(_, b_per, b_miss)| {
+                    u128::from(miss) * u128::from(b_per) < u128::from(b_miss) * u128::from(per)
+                }) {
                     let value = ((256 - divisor) as u16) << 8 | fine << 2 | prescaler;
-                    best = Some((value, actual));
+                    best = Some((value, per, miss));
                 }
             }
         }
     }
-    Ok(best.expect("every prescaler gives a speed"))
+    let (value, per, _) = best.expect("every prescaler gives a speed");
+    Ok((value, (u64::from(CLOCK) / per) as u32))
+}
+
+/// Refuse a `selector` that names a chip this module cannot drive, without
+/// looking at what is attached: that does not change on a retry.
+pub fn check(selector: &Selector) -> io::Result<()> {
+    let (vid, pid) = selector.ids.unwrap_or(CH340_IDS);
+    if KNOWN_IDS.contains(&(vid, pid)) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{vid:04x}:{pid:04x} is no CH340 serial chip"),
+        ))
+    }
 }
 
 /// The one attached adapter `selector` names: a plain `usb` is any CH340.
 fn find(selector: &Selector) -> io::Result<nusb::DeviceInfo> {
+    check(selector)?;
     let (vid, pid) = selector.ids.unwrap_or(CH340_IDS);
-    if !KNOWN_IDS.contains(&(vid, pid)) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{vid:04x}:{pid:04x} is no CH340 serial chip"),
-        ));
-    }
     let mut matched: Vec<nusb::DeviceInfo> = nusb::list_devices()
         .wait()
         .map_err(io::Error::other)?
@@ -216,8 +234,41 @@ mod tests {
         assert_eq!(baud_register(921_600).unwrap(), (0xF307, 923_076));
         // Between two divisors, the nearer speed and not the nearer divisor.
         assert_eq!(baud_register(2_450_000).unwrap(), (0xFD03, 2_000_000));
+        // Compared before truncation: 48 MHz / 4096 / 255 is 45.96 baud and
+        // nearer 46 than / 254, 46.14, though the latter truncates to 46.
+        assert_eq!(baud_register(46).unwrap(), (0x0100, 45));
+        assert_eq!(baud_register(50).unwrap(), (0x1600, 50));
+        assert_eq!(baud_register(300).unwrap(), (0xD900, 300));
         assert!(baud_register(0).is_err());
         assert!(baud_register(3_000_001).is_err());
+    }
+
+    #[test]
+    fn no_register_value_comes_nearer() {
+        // The speed of a register value, as the doc comment describes it.
+        let speed = |value: u16| {
+            let (prescaler, fine) = (u32::from(value & 3), u32::from(value >> 2 & 1));
+            let divisor = 256 - u32::from(value >> 8);
+            48e6 / f64::from(divisor << (12 - 3 * prescaler - fine))
+        };
+        let mut baud = 46;
+        while baud <= 3_000_000 {
+            let (value, _) = baud_register(baud).unwrap();
+            let miss = (speed(value) - f64::from(baud)).abs();
+            for prescaler in 0..=3u16 {
+                for fine in 0..=1u16 {
+                    for divisor in if fine == 1 { 9..=256u16 } else { 2..=256 } {
+                        let other = (256 - divisor) << 8 | fine << 2 | prescaler;
+                        let other_miss = (speed(other) - f64::from(baud)).abs();
+                        assert!(
+                            miss <= other_miss + 1e-9,
+                            "{baud}: {value:#06x} vs {other:#06x}"
+                        );
+                    }
+                }
+            }
+            baud += baud / 7 + 1;
+        }
     }
 
     #[test]
