@@ -244,6 +244,8 @@ struct Worker<L> {
     /// ([`Link::write_gap`]).
     last_write: Option<Instant>,
     write_gap: Duration,
+    /// A write failed, and may have stopped in the middle of a frame.
+    torn: bool,
     node: NmeaDevice,
     tx_buf: TxBuffer,
     reasm: Reassembler,
@@ -269,6 +271,7 @@ impl<L: Link> Worker<L> {
             writer,
             last_write: None,
             write_gap: L::write_gap(config.bitrate),
+            torn: false,
             node: NmeaDevice::new(config, Box::new(stats)),
             tx_buf: TxBuffer::with_protocol(config.protocol),
             reasm: Reassembler::new(),
@@ -432,7 +435,10 @@ impl<L: Link> Worker<L> {
                     thread::sleep(next - now);
                 }
             }
-            self.writer.write_all(&out)?;
+            if let Err(e) = self.writer.write_all(&out) {
+                self.torn = true;
+                return Err(e);
+            }
             self.last_write = Some(Instant::now());
             for _ in 0..n {
                 let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
@@ -460,12 +466,17 @@ impl<L: Link> Worker<L> {
         self.close().is_ok() && flushed && !tp_unfinished
     }
 
-    /// Write [`Link::CLOSE`].
+    /// Write [`Link::CLOSE`]; twice after a failed write, as at startup:
+    /// the first may only end a frame cut short (`T` without the rest of
+    /// its line becomes `TC\r`), the second is then a whole one.
     fn close(&mut self) -> io::Result<()> {
         if L::CLOSE.is_empty() {
             return Ok(());
         }
         self.writer.write_all(L::CLOSE)?;
+        if self.torn {
+            self.writer.write_all(L::CLOSE)?;
+        }
         self.writer.flush()
     }
 }

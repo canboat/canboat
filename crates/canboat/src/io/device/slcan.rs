@@ -380,6 +380,29 @@ mod tests {
         assert!(!s.open);
     }
 
+    /// A frame write that fails after its `T` still leaves the channel
+    /// closed: the first close only ends the torn line.
+    #[test]
+    fn a_frame_write_cut_short_still_closes_the_channel() {
+        let adapter = Adapter::new(true, &[]);
+        let config = Config {
+            no_claim: true,
+            ..Config::default()
+        };
+        let handle = adapter.run(config, &unclaimed());
+        let lost = handle.lost();
+        adapter.0.lock().unwrap().fails_after = Some(1);
+        handle
+            .send_frame(RawFrame::new(None, 3, 127250, 0x21, 255, [1u8; 8]))
+            .unwrap();
+        handle.join();
+        assert!(lost.get().is_some_and(|why| why.contains("writing")));
+        let s = adapter.0.lock().unwrap();
+        assert!(s.sent.is_empty());
+        assert_eq!(s.commands.last().unwrap(), "C");
+        assert!(!s.open);
+    }
+
     #[test]
     fn a_bit_rate_the_adapters_disagree_on_is_refused() {
         let config = Config {
