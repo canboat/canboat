@@ -112,6 +112,18 @@ pub struct Config {
     /// Where a random unique number is stored when `unique` is 0 and
     /// the machine can't be identified. `None`: it holds for this run.
     pub state_dir: Option<std::path::PathBuf>,
+    /// Told the NAME each time the node owns an address.
+    pub on_name: Option<NameHook>,
+}
+
+/// What to call with the node's NAME, see [`Config::on_name`].
+#[derive(Clone)]
+pub struct NameHook(pub std::sync::Arc<dyn Fn(u64) + Send + Sync>);
+
+impl std::fmt::Debug for NameHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NameHook")
+    }
 }
 
 impl Default for Config {
@@ -131,6 +143,7 @@ impl Default for Config {
             protocol: BusProtocol::Nmea2000,
             bitrate: 250_000,
             state_dir: None,
+            on_name: None,
         }
     }
 }
@@ -272,14 +285,13 @@ fn advertised_pgns(builtin: &[u32], extra: &[u32], which: &str) -> Vec<u32> {
     list
 }
 
-/// Build the 64-bit ISO NAME from a [`Config`].
+/// Build the 64-bit ISO NAME from a [`Config`]. A derived one can still
+/// change when another node has it, see [`AddressClaim::renaming`].
 pub(super) fn build_name(config: &Config) -> u64 {
     let unique = if config.unique != 0 {
         config.unique
     } else {
-        // Per-machine, stable across restarts. Two CANboat gateways
-        // on the same host would collide; pass `--unique N` (or
-        // `Config.unique`) to disambiguate.
+        // Per-machine, stable across restarts.
         crate::engine::os::unique_number(config.state_dir.as_deref())
     };
     // PC Gateway (130) / Inter-Intranetwork Device (25); arbitrary-
@@ -585,6 +597,8 @@ pub(super) struct NmeaDevice {
     /// Frames [`dispatch_cmd`] dropped because we had no address to
     /// send them from, since we last had one. Logged once per spell.
     dropped_unclaimed: u64,
+    /// `Config::on_name`.
+    on_name: Option<NameHook>,
 }
 
 /// Send each frame the address-claim state machine produced onto the
@@ -605,7 +619,14 @@ impl NmeaDevice {
         } else {
             // Our NAME is arbitrary-address-capable (`build_name` sets
             // the bit), so we yield and move on a lost conflict.
-            AddressClaim::new(name, config.address, true)
+            let claim = AddressClaim::new(name, config.address, true);
+            // Every node on this computer derives the same NAME: the one
+            // that comes second takes another. A chosen one stays.
+            if config.unique == 0 {
+                claim.renaming()
+            } else {
+                claim
+            }
         };
         let nmea2000 = config.protocol == BusProtocol::Nmea2000;
         Self {
@@ -627,6 +648,7 @@ impl NmeaDevice {
             stats,
             prev_load_sample: None,
             dropped_unclaimed: 0,
+            on_name: config.on_name.clone(),
         }
     }
 
@@ -825,6 +847,9 @@ impl NmeaDevice {
         // arm the heartbeat / network-status timers.
         if !was_claimed && self.claim.is_claimed() {
             log::info!("Address {} claimed", self.addr());
+            if let Some(NameHook(hook)) = &self.on_name {
+                hook(self.name());
+            }
             if self.protocol == BusProtocol::Nmea2000 {
                 self.send_product_info(bus);
             }
@@ -1465,6 +1490,40 @@ mod tests {
         });
         assert_eq!(explicit & 0x1F_FFFF, 7);
         assert_ne!(derived, explicit);
+    }
+
+    /// A second node on this computer takes another NAME, and reports it;
+    /// one with a chosen unique number keeps it.
+    #[test]
+    fn only_a_derived_name_gives_way() {
+        for unique in [0, 7] {
+            let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let hook = told.clone();
+            let config = Config {
+                unique,
+                on_name: Some(NameHook(std::sync::Arc::new(move |name| {
+                    hook.lock().unwrap().push(name)
+                }))),
+                ..Default::default()
+            };
+            let name = build_name(&config);
+            let mut dev = NmeaDevice::new(&config, Box::new(NoStats));
+            let mut tx_buf = TxBuffer::new();
+            let (frames_tx, _frames_rx) = mpsc::channel();
+            let mut bus = Bus {
+                tx_buf: &mut tx_buf,
+                frames_tx: &frames_tx,
+            };
+            dev.start(&mut bus);
+            dev.on_claim(&mut bus, 40, &name.to_le_bytes());
+            for _ in 0..2 {
+                let deadline = dev.claim.deadline();
+                dev.tick(&mut bus, deadline);
+            }
+            assert_eq!(*told.lock().unwrap(), [dev.name()]);
+            assert_eq!(dev.name() == name, unique != 0);
+            assert_eq!(dev.name() & !0x1f_ffff, name & !0x1f_ffff);
+        }
     }
 
     /// A payload at the fast-packet ceiling chunks into 32 frames:

@@ -338,7 +338,10 @@ pub struct DeviceArgs {
     /// ISO NAME unique number, 0..2097151 [default: derived from the machine id].
     ///
     /// The default is stable across restarts; on a machine that can't be
-    /// identified it is a random one, stored with the state files. The
+    /// identified it is a random one, stored with the state files. Two
+    /// nodes on one computer start with the same number: the one that comes
+    /// second on the bus takes another, so give each its own to fix which
+    /// has which. The
     /// NAME holds 21 bits, so a larger number is refused, not truncated.
     #[arg(
         short = 'u',

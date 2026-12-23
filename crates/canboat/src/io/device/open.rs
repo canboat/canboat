@@ -115,6 +115,8 @@ struct Node {
     model_version: Option<&'static str>,
     state_dir: Option<PathBuf>,
     timeout: Duration,
+    #[cfg(feature = "io")]
+    on_name: Option<super::iso11783_node::NameHook>,
 }
 
 impl Default for Node {
@@ -130,6 +132,8 @@ impl Default for Node {
             model_version: None,
             state_dir: None,
             timeout: Duration::ZERO,
+            #[cfg(feature = "io")]
+            on_name: None,
         }
     }
 }
@@ -316,7 +320,10 @@ impl Device {
     }
 
     /// The ISO NAME unique number. Defaults to one derived from the
-    /// machine id, stable across restarts.
+    /// machine id, stable across restarts. When another node on the bus
+    /// already has the NAME that gives, as a second canboat node on the
+    /// same computer finds, the node takes another number; one given here
+    /// is never changed.
     pub fn unique(mut self, unique: u32) -> Self {
         self.node.unique = unique;
         self.with(Setting::Node)
@@ -691,15 +698,24 @@ impl Device {
             protocol,
             bitrate: self.bitrate.unwrap_or(NMEA_2000_BITRATE),
             state_dir: self.node.state_dir.clone(),
+            on_name: self.node.on_name.clone(),
         }
     }
 
-    /// The ISO NAME canboat's node claims on this gateway; `None` when it
-    /// claims none (`no_claim`). Only meaningful where canboat runs the
-    /// node, see [`capabilities`](Self::capabilities).
+    /// The ISO NAME canboat's node starts out with on this gateway; `None`
+    /// when it claims none (`no_claim`). Only meaningful where canboat runs
+    /// the node, see [`capabilities`](Self::capabilities). What it ends up
+    /// with goes to [`on_node_name`](Self::on_node_name).
     #[cfg(feature = "io")]
     pub(crate) fn node_name(&self, protocol: BusProtocol) -> Option<u64> {
         (!self.node.no_claim).then(|| super::iso11783_node::build_name(&self.node_config(protocol)))
+    }
+
+    /// Call `hook` with the node's NAME each time it owns an address.
+    #[cfg(all(feature = "io", feature = "bridge"))]
+    pub(crate) fn on_node_name(mut self, hook: impl Fn(u64) + Send + Sync + 'static) -> Self {
+        self.node.on_name = Some(super::iso11783_node::NameHook(Arc::new(hook)));
+        self
     }
 
     /// One session of [`open`](Self::open).

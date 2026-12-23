@@ -67,7 +67,7 @@ nav { font-size: .9em; margin-bottom: 1rem; }
 </tr></thead>
 <tbody>
 <tr><td><code>version</code></td><td>the canboat version</td></tr>
-<tr><td><code>name</code></td><td>canboat's own ISO NAME on the bus, 16 hex digits; only where canboat runs a node (<code>--kind socketcan</code>, <code>canalyst</code> or <code>usb-can-a</code>)</td></tr>
+<tr><td><code>name</code></td><td>canboat's own ISO NAME on the bus, 16 hex digits (advertised again if the node has to take another because its NAME is in use); only where canboat runs a node (<code>--kind socketcan</code>, <code>canalyst</code> or <code>usb-can-a</code>)</td></tr>
 <tr><td><code>serial</code></td><td>the Model Serial Code in that node's Product Information (PGN 126996), so a client can match this server with what other devices, such as a TimeZero MFD, report about the bus</td></tr>
 <tr><td><code>snapshot</code>, <code>analyzer</code>, <code>nmea0183</code>, <code>input</code>, <code>ais</code>, <code>raw</code>, <code>nmea0183-filter</code>, <code>overrides</code>, <code>mcu006</code></td><td>one key per port that is open, named after its option without <code>-port</code></td></tr>
 <tr><td><code>quirks</code></td><td>the quirks that are on, comma-separated, by name only: <code>gps-rollover=4</code> is <code>gps-rollover</code></td></tr>

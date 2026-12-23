@@ -196,6 +196,13 @@ or `canboat server --kind canalyst --device usb` — or a Waveshare USB-CAN-A
 /dev/ttyUSB0`. On each, canboat is a full NMEA 2000 node: it claims an
 address and answers ISO Requests.
 
+The ISO NAME of such a node is derived from the computer's machine id, so it
+is the same after every restart. A second canboat node on the same computer
+and bus finds that NAME taken, takes another unique number and logs a warning;
+the node that was there first keeps its NAME. Which one that is depends on
+which starts first, so when other devices select sources by NAME, give each
+node its own `--unique <N>`. A number given that way is never changed.
+
 A CSS Electronics [CANsub](https://www.csselectronics.com/products/can-fd-usb-interface-ethernet-cansub-2)
 works through SocketCAN on Linux in [two ways](https://canlogger.csselectronics.com/cansub-intro/software-tools/socketcan/):
 its SocketCAN daemon adds a channel as `cansub0`
