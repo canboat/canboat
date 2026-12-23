@@ -57,6 +57,16 @@ const READ_TRANSFERS: usize = 30;
 /// Frames the adapter is given at once at most, as Linux does.
 const IN_FLIGHT: u32 = 10;
 
+/// Restarts in a row that did not get a frame sent, after which the adapter
+/// is opened again from the start instead: on the lab's SH-C31x, a session
+/// after one that restarted sometimes sent nothing, however often it
+/// restarted, while opening the adapter again mended it.
+const REOPEN_AFTER: u32 = 3;
+
+/// How long the writer waits for the reader to let go of the adapter, so it
+/// can open it again. The reader looks at least every [`READ_TIMEOUT`].
+const RELEASE_WAIT: Duration = Duration::from_secs(2);
+
 /// Restarts of the channel a frame's number tells apart: number `n` is
 /// frame `n % IN_FLIGHT` since restart `n / IN_FLIGHT`. An adapter answers
 /// with the number it was given, whatever it is.
@@ -206,14 +216,27 @@ fn claim_hint() -> &'static str {
     }
 }
 
-/// Start CAN `channel` of the adapter `selector` names at `bitrate` and
-/// return an independent `(reader, writer)` pair of [`FRAME_LEN`]-byte
-/// records. A plain `usb` takes the one adapter with an id in [`IDS`].
-pub fn open_rw(
-    selector: &Selector,
-    channel: u8,
-    bitrate: u32,
-) -> io::Result<(Box<dyn Read + Send>, Box<dyn Write + Send>)> {
+/// An adapter opened, configured and started.
+struct Opened {
+    /// The adapter found, named so that opening it again finds this one.
+    target: Selector,
+    product: String,
+    serial: String,
+    control: Control,
+    /// With its IN transfers queued, from before the channel started.
+    input: Link,
+    output: Endpoint<Bulk, Out>,
+    /// Send [`FRAME_LEN`] + 1 bytes ([`FEATURE_LPC546XX`]).
+    long: bool,
+}
+
+/// The reader's hold on the adapter: the IN endpoint and the interface it
+/// belongs to.
+type Link = (Endpoint<Bulk, In>, Interface);
+
+/// Find the adapter `selector` names, claim it and start CAN `channel` at
+/// `bitrate`.
+fn connect(selector: &Selector, channel: u8, bitrate: u32) -> io::Result<Opened> {
     let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
     let info = find(selector)?;
     let device = info.open().wait().map_err(|e| match e.kind() {
@@ -253,29 +276,174 @@ pub fn open_rw(
         limits.features & FEATURE_LPC546XX != 0 || info.product_string() == Some("CANtact Pro");
 
     let (in_addr, out_addr) = bulk_endpoints(&interface)?;
-    let room = Arc::new(Room::default());
     // It may still run, for a program that was killed.
     control.stop()?;
     control.set(BITTIMING, channel, &timing)?;
-    let reader = RecordReader::new(&interface, in_addr, channel, room.clone())?;
-    let endpoint = interface
+    let mut input = interface
+        .endpoint::<Bulk, In>(in_addr)
+        .map_err(io::Error::other)?;
+    let len = input.max_packet_size();
+    for _ in 0..READ_TRANSFERS {
+        let buf = input.allocate(len);
+        input.submit(buf);
+    }
+    let output = interface
         .endpoint::<Bulk, Out>(out_addr)
         .map_err(io::Error::other)?;
     control.start()?;
+    Ok(Opened {
+        target: Selector {
+            ids: Some((info.vendor_id(), info.product_id())),
+            serial: info.serial_number().map(String::from),
+        },
+        product: info
+            .product_string()
+            .unwrap_or("gs_usb adapter")
+            .to_string(),
+        serial: info.serial_number().unwrap_or("").to_string(),
+        control,
+        input: (input, interface),
+        output,
+        long,
+    })
+}
+
+/// Start CAN `channel` of the adapter `selector` names at `bitrate` and
+/// return an independent `(reader, writer)` pair of [`FRAME_LEN`]-byte
+/// records. A plain `usb` takes the one adapter with an id in [`IDS`].
+pub fn open_rw(
+    selector: &Selector,
+    channel: u8,
+    bitrate: u32,
+) -> io::Result<(Box<dyn Read + Send>, Box<dyn Write + Send>)> {
+    let opened = connect(selector, channel, bitrate)?;
     log::info!(
         "{selector}: opened {} {} channel {channel} at {bitrate} bit/s",
-        info.product_string().unwrap_or("gs_usb adapter"),
-        info.serial_number().unwrap_or("")
+        opened.product,
+        opened.serial
     );
+    let room = Arc::new(Room::default());
+    let handover = Arc::new(Handover::default());
+    let reader = RecordReader {
+        link: Some(opened.input),
+        handover: handover.clone(),
+        channel,
+        room: room.clone(),
+        pending: [0; FRAME_LEN],
+        pos: FRAME_LEN,
+    };
     let writer = RecordWriter {
-        endpoint,
-        control,
+        conn: Some((opened.control, opened.output)),
+        target: opened.target,
+        channel,
+        bitrate,
+        handover,
+        failed: 0,
+        sent_then: None,
         room,
-        long,
+        long: opened.long,
         pending: Vec::with_capacity(FRAME_LEN),
         state: State::Running,
     };
     Ok((Box::new(reader), Box::new(writer)))
+}
+
+/// Where the hand-over of the adapter between writer and reader is, when
+/// the writer opens it again.
+#[derive(Default)]
+enum Swap<T> {
+    #[default]
+    Idle,
+    /// The writer asks the reader to let go of its link.
+    Release,
+    /// The reader has: the writer may open the adapter again.
+    Released,
+    /// The new link, for the reader.
+    Ready(T),
+    /// Opening it again failed: the reader stops too.
+    Failed,
+}
+
+/// The hand-over of the reader's [`Link`] (`T`) to an adapter opened again.
+struct Handover<T = Link> {
+    swap: Mutex<Swap<T>>,
+    changed: Condvar,
+}
+
+impl<T> Default for Handover<T> {
+    fn default() -> Self {
+        Self {
+            swap: Mutex::new(Swap::Idle),
+            changed: Condvar::new(),
+        }
+    }
+}
+
+impl<T> Handover<T> {
+    fn lock(&self) -> MutexGuard<'_, Swap<T>> {
+        self.swap.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the writer waits for the reader to let go.
+    fn asked(&self) -> bool {
+        matches!(*self.lock(), Swap::Release)
+    }
+
+    /// For the reader: let go of `held` if the writer asks, then wait at
+    /// most `wait` for the new link. `Ok(None)` while there is none yet.
+    fn exchange(&self, held: Option<T>, wait: Duration) -> io::Result<Option<T>> {
+        let mut swap = self.lock();
+        if matches!(*swap, Swap::Release) {
+            drop(held);
+            *swap = Swap::Released;
+            self.changed.notify_all();
+        } else if held.is_some() {
+            return Ok(held);
+        }
+        let (mut swap, _) = self
+            .changed
+            .wait_timeout_while(swap, wait, |s| !matches!(s, Swap::Ready(_) | Swap::Failed))
+            .unwrap_or_else(PoisonError::into_inner);
+        match std::mem::take(&mut *swap) {
+            Swap::Ready(link) => Ok(Some(link)),
+            Swap::Failed => Err(io::Error::other("gs-usb: opening the adapter again failed")),
+            other => {
+                *swap = other;
+                Ok(None)
+            }
+        }
+    }
+
+    /// For the writer: ask the reader to let go, waiting at most `wait`;
+    /// whether it did.
+    fn release(&self, wait: Duration) -> bool {
+        let mut swap = self.lock();
+        *swap = Swap::Release;
+        self.changed.notify_all();
+        let (swap, _) = self
+            .changed
+            .wait_timeout_while(swap, wait, |s| matches!(s, Swap::Release))
+            .unwrap_or_else(PoisonError::into_inner);
+        matches!(*swap, Swap::Released)
+    }
+
+    /// For the writer: give the reader its new link, or `None` to stop it.
+    fn deliver(&self, link: Option<T>) {
+        *self.lock() = link.map_or(Swap::Failed, Swap::Ready);
+        self.changed.notify_all();
+    }
+}
+
+/// The waits in a row in which the adapter sent nothing, with another:
+/// `failed` before it, when [`Room::sent`] was `then`; it is `now`.
+fn failed_in_a_row(failed: u32, then: Option<u32>, now: u32) -> u32 {
+    if then == Some(now) { failed + 1 } else { 1 }
+}
+
+/// After `failed` waits in a row in which the adapter sent nothing: whether
+/// to open it again from the start, rather than restart its channel.
+fn reopen_now(failed: u32) -> bool {
+    failed.is_multiple_of(REOPEN_AFTER)
 }
 
 /// The frames the adapter was given and has not sent yet, a bit for each of
@@ -291,6 +459,8 @@ struct Taken {
     frames: u32,
     /// Restarts, counting round at [`GENERATIONS`].
     generation: u32,
+    /// Frames the adapter said it sent, counting round.
+    sent: u32,
 }
 
 impl Room {
@@ -318,8 +488,14 @@ impl Room {
         let mut taken = self.lock();
         if number / IN_FLIGHT == taken.generation {
             taken.frames &= !(1 << (number % IN_FLIGHT));
+            taken.sent = taken.sent.wrapping_add(1);
             self.freed.notify_all();
         }
+    }
+
+    /// How many frames the adapter said it sent, counting round.
+    fn sent(&self) -> u32 {
+        self.lock().sent
     }
 
     /// Forget the frames given, for a restarted channel.
@@ -373,34 +549,14 @@ fn received(bytes: &[u8], channel_no: u8, room: &Room) -> Option<[u8; FRAME_LEN]
 }
 
 struct RecordReader {
-    endpoint: Endpoint<Bulk, In>,
+    /// `None` while the writer opens the adapter again.
+    link: Option<Link>,
+    handover: Arc<Handover>,
     channel: u8,
     room: Arc<Room>,
     /// The record being handed out, from `pos`.
     pending: [u8; FRAME_LEN],
     pos: usize,
-    _interface: Interface,
-}
-
-impl RecordReader {
-    fn new(interface: &Interface, address: u8, channel: u8, room: Arc<Room>) -> io::Result<Self> {
-        let mut endpoint = interface
-            .endpoint::<Bulk, In>(address)
-            .map_err(io::Error::other)?;
-        let len = endpoint.max_packet_size();
-        for _ in 0..READ_TRANSFERS {
-            let buf = endpoint.allocate(len);
-            endpoint.submit(buf);
-        }
-        Ok(Self {
-            endpoint,
-            channel,
-            room,
-            pending: [0; FRAME_LEN],
-            pos: FRAME_LEN,
-            _interface: interface.clone(),
-        })
-    }
 }
 
 impl Read for RecordReader {
@@ -408,7 +564,15 @@ impl Read for RecordReader {
         let deadline = std::time::Instant::now() + READ_TIMEOUT;
         while self.pos == FRAME_LEN {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
-            let Some(done) = self.endpoint.wait_next_complete(left) else {
+            if self.link.is_none() || self.handover.asked() {
+                self.link = self.handover.exchange(self.link.take(), left)?;
+                if self.link.is_none() {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                continue;
+            }
+            let (endpoint, _) = self.link.as_mut().expect("checked above");
+            let Some(done) = endpoint.wait_next_complete(left) else {
                 return Err(io::ErrorKind::TimedOut.into());
             };
             let mut buf: Buffer = done.buffer;
@@ -420,8 +584,8 @@ impl Read for RecordReader {
                 self.pos = 0;
             }
             buf.clear();
-            buf.set_requested_len(self.endpoint.max_packet_size());
-            self.endpoint.submit(buf);
+            buf.set_requested_len(endpoint.max_packet_size());
+            endpoint.submit(buf);
             status.map_err(transfer_error)?;
         }
         let n = out.len().min(FRAME_LEN - self.pos);
@@ -432,8 +596,17 @@ impl Read for RecordReader {
 }
 
 struct RecordWriter {
-    endpoint: Endpoint<Bulk, Out>,
-    control: Control,
+    /// `None` once opening the adapter again failed.
+    conn: Option<(Control, Endpoint<Bulk, Out>)>,
+    /// What [`connect`] needs to open the adapter again.
+    target: Selector,
+    channel: u8,
+    bitrate: u32,
+    handover: Arc<Handover>,
+    /// Waits in a row in which the adapter sent nothing.
+    failed: u32,
+    /// [`Room::sent`] at the last of them.
+    sent_then: Option<u32>,
     room: Arc<Room>,
     /// Send [`FRAME_LEN`] + 1 bytes ([`FEATURE_LPC546XX`]).
     long: bool,
@@ -476,6 +649,14 @@ fn close_channel(
     Ok(())
 }
 
+/// The adapter is no longer open: opening it again failed.
+fn gone() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotConnected,
+        "gs-usb: the adapter is not open",
+    )
+}
+
 /// For a writer dropped: take the channel off the bus with `stop`, once
 /// the last frames are sent, unless that was done. Best effort: the
 /// adapter may be gone.
@@ -499,35 +680,92 @@ impl RecordWriter {
             None => {
                 // Nobody acknowledges, or the adapter is off the bus.
                 // Starting again drops what it holds, and brings it back;
-                // this frame is then the first it is given.
-                log::warn!(
-                    "gs-usb: the adapter cannot send (is anything else on the bus?); \
-                     restarting it, dropping {IN_FLIGHT} frames"
-                );
-                self.control.stop()?;
-                self.room.clear();
-                self.control.start()?;
+                // this frame is then the first it is given. The frames
+                // taken after a restart do not count as sent: only those the
+                // adapter says it sent do.
+                let sent = self.room.sent();
+                self.failed = failed_in_a_row(self.failed, self.sent_then, sent);
+                self.sent_then = Some(sent);
+                if reopen_now(self.failed) {
+                    log::warn!(
+                        "gs-usb: the adapter still cannot send after {} restarts; \
+                         opening it again",
+                        self.failed - 1
+                    );
+                    self.reopen()?;
+                } else {
+                    log::warn!(
+                        "gs-usb: the adapter cannot send (is anything else on the bus?); \
+                         restarting it, dropping {IN_FLIGHT} frames"
+                    );
+                    let control = self.control()?;
+                    control.stop()?;
+                    self.room.clear();
+                    control.start()?;
+                }
                 self.room.take(Duration::ZERO).ok_or_else(|| {
                     io::Error::other("the restarted channel has no room for a frame")
                 })?
             }
         };
-        address(&mut record, number, self.control.channel);
+        address(&mut record, number, self.channel);
         let mut data = record.to_vec();
         if self.long {
             data.push(0);
         }
-        let done = self
-            .endpoint
-            .transfer_blocking(Buffer::from(data), WRITE_TIMEOUT);
+        let (_, endpoint) = self.conn.as_mut().ok_or_else(gone)?;
+        let done = endpoint.transfer_blocking(Buffer::from(data), WRITE_TIMEOUT);
         done.status.map_err(transfer_error)
+    }
+
+    fn control(&self) -> io::Result<&Control> {
+        self.conn
+            .as_ref()
+            .map(|(control, _)| control)
+            .ok_or_else(gone)
+    }
+
+    /// Let go of the adapter, with the reader, and open it again from the
+    /// start: what mends it when restarting its channel does not.
+    fn reopen(&mut self) -> io::Result<()> {
+        if let Some((control, _)) = self.conn.take() {
+            let _ = control.stop();
+        }
+        self.room.clear();
+        if !self.handover.release(RELEASE_WAIT) {
+            self.handover.deliver(None);
+            return Err(io::Error::other(
+                "gs-usb: the reader did not let go of the adapter, to open it again",
+            ));
+        }
+        match connect(&self.target, self.channel, self.bitrate) {
+            Ok(opened) => {
+                log::info!(
+                    "{}: opened {} {} again",
+                    self.target,
+                    opened.product,
+                    opened.serial
+                );
+                self.long = opened.long;
+                self.conn = Some((opened.control, opened.output));
+                self.handover.deliver(Some(opened.input));
+                Ok(())
+            }
+            Err(e) => {
+                self.handover.deliver(None);
+                Err(e)
+            }
+        }
     }
 
     /// Wait for the adapter to send what it holds, then take the channel
     /// off the bus: `Ok` only if both happened.
     fn close(&mut self) -> io::Result<()> {
-        let control = &self.control;
-        close_channel(&self.room, &mut self.state, || control.stop())
+        let conn = &self.conn;
+        close_channel(&self.room, &mut self.state, || match conn {
+            Some((control, _)) => control.stop(),
+            None => Err(gone()),
+        })
     }
 }
 
@@ -557,7 +795,9 @@ impl Drop for RecordWriter {
     /// Take the channel off the bus, once the last frames are sent, if no
     /// [`close_record`] did. Best effort: the adapter may be gone.
     fn drop(&mut self) {
-        stop_on_drop(&self.room, self.state, READ_TIMEOUT, || self.control.stop());
+        if let Some((control, _)) = &self.conn {
+            stop_on_drop(&self.room, self.state, READ_TIMEOUT, || control.stop());
+        }
     }
 }
 
@@ -747,6 +987,75 @@ mod tests {
         let sender = std::thread::spawn(move || other.take(Duration::from_secs(10)));
         room.free(3);
         assert_eq!(sender.join().unwrap(), Some(3));
+    }
+
+    #[test]
+    fn only_frames_the_adapter_sent_end_a_run_of_failures() {
+        let room = Room::default();
+        while room.take(Duration::ZERO).is_some() {}
+        let first = room.sent();
+        assert_eq!(failed_in_a_row(0, None, first), 1);
+        // Restarted: the free slots fill without anything sent.
+        room.clear();
+        while room.take(Duration::ZERO).is_some() {}
+        assert_eq!(failed_in_a_row(1, Some(first), room.sent()), 2);
+        // A late echo from before the restart is not a frame sent now.
+        room.free(0);
+        assert_eq!(room.sent(), first);
+        room.free(IN_FLIGHT);
+        assert_eq!(failed_in_a_row(2, Some(first), room.sent()), 1);
+    }
+
+    #[test]
+    fn every_third_restart_in_a_row_opens_the_adapter_again() {
+        let reopens: Vec<u32> = (1..=9).filter(|&n| reopen_now(n)).collect();
+        assert_eq!(reopens, [3, 6, 9]);
+    }
+
+    #[test]
+    fn the_reader_keeps_its_link_unless_asked() {
+        let handover = Handover::<u8>::default();
+        assert!(!handover.asked());
+        assert_eq!(handover.exchange(Some(1), Duration::ZERO).unwrap(), Some(1));
+        // Without one, it waits for one.
+        assert_eq!(handover.exchange(None, Duration::ZERO).unwrap(), None);
+    }
+
+    #[test]
+    fn the_reader_lets_go_and_takes_the_new_link() {
+        let handover = Arc::new(Handover::<Arc<()>>::default());
+        let old = Arc::new(());
+        let other = handover.clone();
+        let held = old.clone();
+        let reader = std::thread::spawn(move || {
+            while !other.asked() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            other.exchange(Some(held), Duration::from_secs(10))
+        });
+        assert!(handover.release(Duration::from_secs(10)));
+        // Let go of before the writer opens the adapter again.
+        assert_eq!(Arc::strong_count(&old), 1);
+        let new = Arc::new(());
+        handover.deliver(Some(new.clone()));
+        let got = reader.join().unwrap().unwrap().unwrap();
+        assert!(Arc::ptr_eq(&got, &new));
+        assert!(!handover.asked());
+    }
+
+    #[test]
+    fn a_writer_with_no_reader_gives_up() {
+        let handover = Handover::<u8>::default();
+        assert!(!handover.release(Duration::from_millis(10)));
+    }
+
+    #[test]
+    fn a_failed_reopen_stops_the_reader() {
+        let handover = Handover::<u8>::default();
+        let _ = handover.release(Duration::ZERO);
+        assert_eq!(handover.exchange(Some(1), Duration::ZERO).unwrap(), None);
+        handover.deliver(None);
+        assert!(handover.exchange(None, Duration::ZERO).is_err());
     }
 
     #[test]
