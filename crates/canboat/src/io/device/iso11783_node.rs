@@ -55,7 +55,7 @@ pub struct Config {
     /// Preferred source address to claim. Defaults to 0.
     pub address: u8,
     /// Unique number for the ISO NAME's identity field. 0 = derive
-    /// from the machine id (stable per-host across restarts), or, if
+    /// from the machine id alone (stable per-host across restarts), or, if
     /// the machine can't be identified, a random number stored in
     /// `state_dir`.
     pub unique: u32,
@@ -277,9 +277,8 @@ pub(super) fn build_name(config: &Config) -> u64 {
     let unique = if config.unique != 0 {
         config.unique
     } else {
-        // Per-machine, stable across restarts. Two CANboat gateways
-        // on the same host would collide; pass `--unique N` (or
-        // `Config.unique`) to disambiguate.
+        // Per-machine, stable across restarts. `Device` passes one
+        // that differs per gateway as well.
         crate::engine::os::unique_number(config.state_dir.as_deref())
     };
     // PC Gateway (130) / Inter-Intranetwork Device (25); arbitrary-

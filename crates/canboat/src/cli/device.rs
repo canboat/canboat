@@ -335,11 +335,13 @@ pub struct DeviceArgs {
     #[arg(short = 'n', long, help_heading = help::node_heading())]
     pub no_claim: bool,
 
-    /// ISO NAME unique number, 0..2097151 [default: derived from the machine id].
+    /// ISO NAME unique number, 0..2097151 [default: derived from the machine id and the device].
     ///
-    /// The default is stable across restarts; on a machine that can't be
-    /// identified it is a random one, stored with the state files. The
-    /// NAME holds 21 bits, so a larger number is refused, not truncated.
+    /// The default is stable across restarts and differs per gateway, so
+    /// two on one computer don't claim the same NAME. On a machine that
+    /// can't be identified it is derived from a random number, stored with
+    /// the state files. The NAME holds 21 bits, so a larger number is
+    /// refused, not truncated.
     #[arg(
         short = 'u',
         long,

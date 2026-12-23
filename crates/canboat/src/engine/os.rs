@@ -28,6 +28,14 @@ pub fn unique_number(state_dir: Option<&Path>) -> u32 {
     }
 }
 
+/// The unique number for the node on one gateway (`device`: its kind and
+/// address): [`unique_number`] with the device mixed in. Two gateways on
+/// one computer so get different NAMEs, and each keeps its own across
+/// restarts.
+pub fn device_unique_number(state_dir: Option<&Path>, device: &str) -> u32 {
+    unique_number_for(&format!("{}|{device}", unique_number(state_dir)))
+}
+
 const ALL_ONES: u32 = 0x1f_ffff;
 const UNIQUE_NUMBER_FILE: &str = "unique-number";
 
@@ -216,6 +224,14 @@ mod tests {
             n,
             (fnv1a_64(format!("canboatjs|{machine}").as_bytes()) & 0x1f_ffff) as u32
         );
+    }
+
+    #[test]
+    fn device_unique_number_differs_per_device() {
+        let _guard = STORED.lock().unwrap_or_else(|e| e.into_inner());
+        let n = |device| device_unique_number(None, device);
+        assert_eq!(n("socketcan n2k0"), n("socketcan n2k0"));
+        assert_ne!(n("socketcan n2k0"), n("socketcan n2k1"));
     }
 
     #[test]

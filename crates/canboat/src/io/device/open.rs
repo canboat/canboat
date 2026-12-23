@@ -316,7 +316,8 @@ impl Device {
     }
 
     /// The ISO NAME unique number. Defaults to one derived from the
-    /// machine id, stable across restarts.
+    /// machine id and the gateway (its kind and address), stable across
+    /// restarts.
     pub fn unique(mut self, unique: u32) -> Self {
         self.node.unique = unique;
         self.with(Setting::Node)
@@ -676,9 +677,18 @@ impl Device {
             Kind::Candump => Some("canboat-candump"),
             _ => None,
         });
+        let unique = match self.node.unique {
+            // Mixes in the gateway, so that two nodes on one computer
+            // don't claim the same NAME.
+            0 => crate::engine::os::device_unique_number(
+                self.node.state_dir.as_deref(),
+                &format!("{} {}", self.kind.name(), self.address),
+            ),
+            unique => unique,
+        };
         super::socketcan::Config {
             address: self.node.address,
-            unique: self.node.unique,
+            unique,
             manufacturer: self.node.manufacturer,
             system_instance: self.node.system_instance,
             heartbeat_ms: self.node.heartbeat_ms,
@@ -1195,6 +1205,21 @@ mod tests {
         assert!(!caps(Kind::Actisense(ActisenseFormat::RawActisense), "udp://1").raw_sends);
     }
 
+    /// Two gateways on one computer claim different NAMEs, each the same
+    /// one every time; an explicit unique number is kept as it is.
+    #[cfg(feature = "io")]
+    #[test]
+    fn each_gateway_has_its_own_name() {
+        let name = |dev: Device| dev.node_name(BusProtocol::Nmea2000).unwrap();
+        let can0 = || Device::new(Kind::SocketCan, "can0");
+        assert_eq!(name(can0()), name(can0()));
+        assert_ne!(name(can0()), name(Device::new(Kind::SocketCan, "can1")));
+        assert_ne!(name(can0()), name(Device::new(Kind::Candump, "can0")));
+        assert_eq!(name(can0().unique(7)) & 0x1f_ffff, 7);
+    }
+
+    /// All but the unique number, which `node_config` derives from the
+    /// gateway.
     #[cfg(feature = "io")]
     #[test]
     fn the_node_defaults_are_the_node_s() {
@@ -1203,7 +1228,6 @@ mod tests {
         assert_eq!(
             (
                 ours.address,
-                ours.unique,
                 ours.manufacturer,
                 ours.system_instance,
                 ours.heartbeat_ms,
@@ -1214,7 +1238,6 @@ mod tests {
             ),
             (
                 theirs.address,
-                theirs.unique,
                 theirs.manufacturer,
                 theirs.system_instance,
                 theirs.heartbeat_ms,
