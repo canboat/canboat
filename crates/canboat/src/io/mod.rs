@@ -107,26 +107,67 @@ const SERIAL_TIMEOUT: Duration = Duration::from_millis(250);
 ///
 /// `baud` is in bits per second. The Actisense NGT-1 uses 115200;
 /// iKonvert uses 230400.
+///
+/// The port is this program's alone: a second open fails, so two programs
+/// do not each get half of the bytes.
 #[cfg(feature = "raw")]
 pub fn open_serial(path: &str, baud: u32) -> io::Result<serial2::SerialPort> {
-    let mut port = serial2::SerialPort::open(path, |mut settings: serial2::Settings| {
-        settings.set_raw();
-        settings.set_baud_rate(baud)?;
-        settings.set_char_size(serial2::CharSize::Bits8);
-        settings.set_parity(serial2::Parity::None);
-        settings.set_stop_bits(serial2::StopBits::One);
-        settings.set_flow_control(serial2::FlowControl::None);
-        // Raw mode leaves these as another program set them: receive, and
-        // ignore the modem lines, which most gateways do not drive.
-        #[cfg(unix)]
-        {
-            settings.as_termios_mut().c_cflag |= libc::CREAD | libc::CLOCAL;
-        }
-        Ok(settings)
-    })?;
+    // `serial2` adds this prefix itself.
+    #[cfg(windows)]
+    let path = path.strip_prefix(r"\\.\").unwrap_or(path);
+    let mut port = serial2::SerialPort::open(path, serial2::KeepSettings)?;
+    // Before the settings: the port may be in use with others.
+    #[cfg(unix)]
+    claim_serial(&port)?;
+    let mut settings = port.get_configuration()?;
+    settings.set_raw();
+    settings.set_baud_rate(baud)?;
+    settings.set_char_size(serial2::CharSize::Bits8);
+    settings.set_parity(serial2::Parity::None);
+    settings.set_stop_bits(serial2::StopBits::One);
+    settings.set_flow_control(serial2::FlowControl::None);
+    // Raw mode leaves these as another program set them: receive, and
+    // ignore the modem lines, which most gateways do not drive.
+    #[cfg(unix)]
+    {
+        settings.as_termios_mut().c_cflag |= libc::CREAD | libc::CLOCAL;
+    }
+    // And this one: with fAbortOnError a single damaged byte stops all
+    // reads and writes.
+    #[cfg(windows)]
+    {
+        const F_ABORT_ON_ERROR: u32 = 1 << 14;
+        settings.as_raw_dbc_mut()._bitfield &= !F_ABORT_ON_ERROR;
+    }
+    port.set_configuration(&settings)?;
     port.set_read_timeout(SERIAL_TIMEOUT)?;
     port.set_write_timeout(SERIAL_TIMEOUT)?;
     Ok(port)
+}
+
+/// Keep others from opening the port. `flock` also stops root, and a
+/// program that opened the port at the same moment, if that locks it too.
+#[cfg(all(unix, feature = "raw"))]
+fn claim_serial(port: &serial2::SerialPort) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let fd = port.as_raw_fd();
+    // SAFETY: `fd` is open for as long as `port` is borrowed.
+    if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = io::Error::last_os_error();
+        return Err(if e.kind() == io::ErrorKind::WouldBlock {
+            io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                "another program has the serial port open",
+            )
+        } else {
+            e
+        });
+    }
+    // SAFETY: as above; TIOCEXCL takes no argument.
+    if unsafe { libc::ioctl(fd, libc::TIOCEXCL as _) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Have the OS probe an idle TCP connection to a gateway, so one that
@@ -179,6 +220,18 @@ pub fn open_serial_rw(
 #[cfg(feature = "raw")]
 struct SerialIo(std::sync::Arc<serial2::SerialPort>);
 
+/// The kernel keeps a port exclusive until every program has closed it.
+#[cfg(all(unix, feature = "raw"))]
+impl Drop for SerialIo {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        if let Some(port) = std::sync::Arc::get_mut(&mut self.0) {
+            // SAFETY: `port` is open until after this; TIOCNXCL takes no argument.
+            unsafe { libc::ioctl(port.as_raw_fd(), libc::TIOCNXCL as _) };
+        }
+    }
+}
+
 #[cfg(feature = "raw")]
 impl Read for SerialIo {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -211,15 +264,12 @@ mod tests {
         assert_eq!(lr.next_line().unwrap(), None);
     }
 
-    /// The reader waits for bytes while the writer sends: the write must go
-    /// out without waiting for the read (on Windows it did not, canboat#1282).
+    /// A pseudo-terminal: its controlling end, its device end and that one's path.
     #[cfg(all(unix, feature = "raw"))]
-    #[test]
-    fn a_serial_write_goes_out_while_a_read_waits() {
+    fn pty() -> (std::fs::File, std::fs::File, String) {
         use std::os::fd::FromRawFd;
-        use std::time::Instant;
 
-        let (mut controller, device) = {
+        let (controller, device) = {
             let (mut c, mut d) = (0, 0);
             // SAFETY: openpty fills in two fds; null name/termios/winsize are allowed.
             let rc = unsafe {
@@ -250,8 +300,32 @@ mod tests {
             Ok::<_, io::Error>(std::path::PathBuf::from(name.to_str().unwrap()))
         })
         .unwrap();
+        let path = path.to_str().unwrap().to_owned();
+        (controller, device, path)
+    }
 
-        let (mut reader, mut writer) = open_serial_rw(path.to_str().unwrap(), 115_200).unwrap();
+    /// Two readers would each get part of the bytes.
+    #[cfg(all(unix, feature = "raw"))]
+    #[test]
+    fn a_serial_port_opens_once_at_a_time() {
+        let (_controller, _device, path) = pty();
+        let (reader, writer) = open_serial_rw(&path, 115_200).unwrap();
+        assert!(open_serial_rw(&path, 115_200).is_err());
+        drop(reader);
+        assert!(open_serial_rw(&path, 115_200).is_err());
+        drop(writer);
+        open_serial_rw(&path, 115_200).unwrap();
+    }
+
+    /// The reader waits for bytes while the writer sends: the write must go
+    /// out without waiting for the read (on Windows it did not, canboat#1282).
+    #[cfg(all(unix, feature = "raw"))]
+    #[test]
+    fn a_serial_write_goes_out_while_a_read_waits() {
+        use std::time::Instant;
+
+        let (mut controller, device, path) = pty();
+        let (mut reader, mut writer) = open_serial_rw(&path, 115_200).unwrap();
         let (timed_out_tx, timed_out) = std::sync::mpsc::channel();
         let reading = std::thread::spawn(move || {
             let mut buf = [0u8; 16];
