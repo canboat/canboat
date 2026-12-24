@@ -364,7 +364,9 @@ fn next_or_sleep(
     input.try_recv().map_err(|e| match e {
         mpsc::TryRecvError::Disconnected => mpsc::RecvTimeoutError::Disconnected,
         mpsc::TryRecvError::Empty => {
-            thread::sleep(due.min(Duration::from_millis(2)));
+            if !due.is_zero() {
+                thread::sleep(due.min(Duration::from_millis(2)));
+            }
             mpsc::RecvTimeoutError::Timeout
         }
     })
@@ -467,6 +469,12 @@ impl<L: Link> Worker<L> {
                     }
                     Ok(Input::Cmd(WriterCmd::Shutdown(done))) => {
                         let flushed = self.shutdown(input);
+                        // Those that came with the last write, too.
+                        while let Ok(next) = input.try_recv() {
+                            if let Input::Cmd(WriterCmd::Shutdown(done)) = next {
+                                self.closers.extend(done);
+                            }
+                        }
                         for done in done.into_iter().chain(self.closers.drain(..)) {
                             let _ = done.send(flushed);
                         }
@@ -556,54 +564,49 @@ impl<L: Link> Worker<L> {
         Stop::Lost(format!("{}: writing to the adapter: {e}", L::NAME))
     }
 
-    /// Write what is queued, [`Link::FRAMES_PER_WRITE`] frames at a time.
-    /// With [`Link::AHEAD`] at most once, and not before that allows it: then
-    /// returns how long to wait before calling this again.
+    /// Write the next [`Link::FRAMES_PER_WRITE`] of the frames queued, unless
+    /// it is too early for them by [`Link::AHEAD`]. How long to wait before
+    /// the next call, `None` when nothing is queued.
     fn write_due(&mut self) -> io::Result<Option<Duration>> {
-        let mut out = Vec::new();
-        loop {
-            while self.tx_buf.is_empty() {
-                let Some(cmd) = self.pending.pop_front() else {
-                    return Ok(None);
-                };
-                let (mut bus, node) = self.bus();
-                dispatch_cmd(&mut bus, node, cmd);
-            }
-            let n = self.tx_buf.queue.len().min(L::FRAMES_PER_WRITE);
-            let batch: Vec<CanFrame> = self
-                .tx_buf
-                .queue
-                .iter()
-                .take(n)
-                .map(|f| CanFrame {
-                    id: f.id,
-                    extended: !f.standard,
-                    data: f.data.iter().copied().collect(),
-                })
-                .collect();
-            if L::AHEAD.is_some() {
-                let wait = self.pace.wait(Instant::now());
-                if !wait.is_zero() {
-                    return Ok(Some(wait));
-                }
-            }
-            out.clear();
-            L::encode(&batch, &mut out);
-            self.writer.write(&out)?;
-            if L::AHEAD.is_some() {
-                // From now: a pause before the write gave the adapter no time.
-                self.pace.wrote(&batch, Instant::now());
-            }
-            for _ in 0..n {
-                let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
-                Counters::count(&self.counters.tx_bytes, &self.counters.tx_packets, len);
-                self.tx_buf.pop_sent();
-            }
-            self.progress.fetch_add(n as u64, Ordering::Relaxed);
-            if L::AHEAD.is_some() {
-                return Ok(Some(Duration::ZERO));
+        while self.tx_buf.is_empty() {
+            let Some(cmd) = self.pending.pop_front() else {
+                return Ok(None);
+            };
+            let (mut bus, node) = self.bus();
+            dispatch_cmd(&mut bus, node, cmd);
+        }
+        let n = self.tx_buf.queue.len().min(L::FRAMES_PER_WRITE);
+        let batch: Vec<CanFrame> = self
+            .tx_buf
+            .queue
+            .iter()
+            .take(n)
+            .map(|f| CanFrame {
+                id: f.id,
+                extended: !f.standard,
+                data: f.data.iter().copied().collect(),
+            })
+            .collect();
+        if L::AHEAD.is_some() {
+            let wait = self.pace.wait(Instant::now());
+            if !wait.is_zero() {
+                return Ok(Some(wait));
             }
         }
+        let mut out = Vec::new();
+        L::encode(&batch, &mut out);
+        self.writer.write(&out)?;
+        if L::AHEAD.is_some() {
+            // From now: a pause before the write gave the adapter no time.
+            self.pace.wrote(&batch, Instant::now());
+        }
+        for _ in 0..n {
+            let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
+            Counters::count(&self.counters.tx_bytes, &self.counters.tx_packets, len);
+            self.tx_buf.pop_sent();
+        }
+        self.progress.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(Some(Duration::ZERO))
     }
 
     /// Write everything queued. What comes in meanwhile only counts for
