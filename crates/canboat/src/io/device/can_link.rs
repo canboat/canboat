@@ -22,7 +22,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::codec::raw_can::CanFrame;
+use crate::engine::format::iso11783_decompose;
 use crate::engine::frame::RawFrame;
+use crate::engine::iso_tp::{PGN_TP_CM, PGN_TP_DT};
 use crate::engine::{ADDR_GLOBAL, BusProtocol, Reassembler};
 use crate::io::address_claim::ClaimState;
 
@@ -389,6 +391,9 @@ struct Worker<L: Link> {
     pending: VecDeque<WriterCmd>,
     /// How many did not fit there either since it was last half empty.
     refused: u64,
+    /// The source of the ISO TP broadcast that the last frame written is of,
+    /// while the adapter may still hold that frame.
+    broadcast: Option<u8>,
     /// Who else asked to close while the last frames were written.
     closers: Vec<mpsc::Sender<bool>>,
     reasm: Reassembler,
@@ -417,6 +422,7 @@ impl<L: Link> Worker<L> {
             tx_buf: TxBuffer::with_protocol(config.protocol),
             pending: VecDeque::new(),
             refused: 0,
+            broadcast: None,
             closers: Vec::new(),
             reasm: Reassembler::new(),
             frames_tx,
@@ -453,6 +459,7 @@ impl<L: Link> Worker<L> {
         }
         loop {
             let now = now_ms();
+            self.follow_broadcast(now);
             self.tx_buf.poll_tp(now);
             let due = self.write_due().map_err(Self::write_failed)?;
             let claim = &self.node.claim;
@@ -642,8 +649,25 @@ impl<L: Link> Worker<L> {
             Counters::count(&self.counters.tx_bytes, &self.counters.tx_packets, len);
             self.tx_buf.pop_sent(sent);
         }
+        self.broadcast = batch.last().and_then(|f| match iso11783_decompose(f.id) {
+            (_, PGN_TP_CM | PGN_TP_DT, src, ADDR_GLOBAL) if f.extended => Some(src),
+            _ => None,
+        });
         self.progress.fetch_add(n as u64, Ordering::Relaxed);
         Ok(Some(Duration::ZERO))
+    }
+
+    /// Frames of others may hold up the last packet of an ISO TP broadcast
+    /// in the adapter: the gap to the next one runs from when it is out.
+    fn follow_broadcast(&mut self, now: u64) {
+        let Some(src) = self.broadcast else { return };
+        let left = self.pace.left(Instant::now());
+        if left.is_zero() {
+            self.broadcast = None;
+        } else {
+            let out = now + left.as_micros().div_ceil(1000) as u64;
+            self.tx_buf.tp.sent(out, src, ADDR_GLOBAL);
+        }
     }
 
     /// Write everything queued.
@@ -788,6 +812,42 @@ mod tests {
         fn encode(frames: &[CanFrame], out: &mut Vec<u8>) {
             out.extend(frames.iter().map(|f| f.data[0]));
         }
+    }
+
+    /// The gap to the next packet of a broadcast runs from when the adapter
+    /// has sent the one before, also when others hold that up.
+    #[test]
+    fn a_broadcast_waits_for_a_packet_that_is_held_up() {
+        let config = Config {
+            bitrate: 10_000,
+            protocol: BusProtocol::J1939,
+            ..Config::default()
+        };
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let long = RawFrame::new(None, 6, 65280, 7, ADDR_GLOBAL, [1; 20]);
+        worker.hold(WriterCmd::Frame(long));
+        worker.write_due().unwrap();
+        let before = worker.tx_buf.next_tp_deadline().unwrap();
+        let other = CanFrame {
+            id: 1,
+            extended: true,
+            data: SmallVec::from_slice(&[0x55; 8]),
+        };
+        // Some 14 ms each, but no longer than since the write.
+        thread::sleep(Duration::from_millis(12));
+        worker.pace.others(&[other.clone(), other], Instant::now());
+        worker.follow_broadcast(now_ms());
+        let after = worker.tx_buf.next_tp_deadline().unwrap();
+        assert!(after >= before + 8, "{before} {after}");
+        // Not for ever: another frame has gone out since.
+        let single = RawFrame::new(None, 6, 65280, 7, ADDR_GLOBAL, [1; 8]);
+        worker.tx_buf.push_frame(&single);
+        while worker.write_due().unwrap().is_some_and(|d| !d.is_zero()) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(worker.broadcast, None);
     }
 
     /// More than the bus takes does not pile up for ever, and sending starts

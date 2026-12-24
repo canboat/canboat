@@ -206,7 +206,7 @@ mod imp {
         };
         let Some(frame) = can_frame(frame) else {
             log::error!("could not build CAN frame for id {:#x}", frame.id);
-            tx_buf.pop_sent(now_ms());
+            tx_buf.pop_dropped();
             return false;
         };
         match sock.write_frame(&frame) {
@@ -222,7 +222,7 @@ mod imp {
             }
             Err(e) => {
                 log::error!("write to CAN: {e} (dropping frame)");
-                tx_buf.pop_sent(now_ms());
+                tx_buf.pop_dropped();
                 false
             }
         }

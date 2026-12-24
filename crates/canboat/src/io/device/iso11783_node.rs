@@ -256,6 +256,9 @@ const TX_INTERVAL_RESTORE_DEFAULT: u32 = 0xffff_fffe;
 /// bus time at 250 kbit/s with the default txqueuelen.
 pub(super) const TX_BUFFER_CAPACITY: usize = 1024;
 
+/// How many address claims fit in the buffer on top of that.
+const CLAIM_ROOM: usize = 16;
+
 /// Worst-case latency for a user-side `send_frame` to reach the bus.
 /// The worker drains `cmd_rx` after each `poll()` wakeup; a 100 ms
 /// cap keeps stdin / quirk-synthesiser sends prompt without burning
@@ -495,7 +498,12 @@ impl TxBuffer {
     }
 
     fn enqueue(&mut self, frame: TxFrame) {
-        if self.queue.len() >= TX_BUFFER_CAPACITY {
+        // The node counts on its address claim going out.
+        let room = match claim_in(&frame) {
+            Some(_) => TX_BUFFER_CAPACITY + CLAIM_ROOM,
+            None => TX_BUFFER_CAPACITY,
+        };
+        if self.queue.len() >= room {
             if self.overflowed == 0 {
                 log::error!(
                     "CAN TX buffer full ({TX_BUFFER_CAPACITY} frames), dropping outbound frame"
@@ -507,9 +515,8 @@ impl TxBuffer {
         self.queue.push_back(frame);
     }
 
-    /// Take the oldest frame off the queue: it went out at `now`, or it
-    /// never will. What waits for others to answer it waits from then.
-    /// Clears the overflow once the queue has drained to half.
+    /// Take the oldest frame off the queue: it went out at `now`. What waits
+    /// for others to answer it waits from then.
     pub(super) fn pop_sent(&mut self, now: u64) {
         if let Some(f) = self.queue.pop_front()
             && !f.standard
@@ -525,6 +532,18 @@ impl TxBuffer {
                 }
             }
         }
+        self.recovered();
+    }
+
+    /// Take the oldest frame off the queue: it cannot be sent.
+    #[cfg(target_os = "linux")]
+    pub(super) fn pop_dropped(&mut self) {
+        self.queue.pop_front();
+        self.recovered();
+    }
+
+    /// Clear the overflow once the queue has drained to half.
+    fn recovered(&mut self) {
         if self.overflowed > 0 && self.queue.len() < TX_BUFFER_CAPACITY / 2 {
             log::info!(
                 "CAN TX buffer recovered ({} frames had been dropped)",
@@ -2087,6 +2106,22 @@ mod tests {
         assert_eq!(dev.claim.state(), ClaimState::Pending);
         dev.tick(&mut bus, sent + 120_000);
         assert!(dev.claim.is_claimed());
+    }
+
+    /// A queue full of other frames does not keep our claim from going out.
+    #[test]
+    fn a_full_queue_has_room_for_a_claim() {
+        let mut tx_buf = TxBuffer::new();
+        for _ in 0..TX_BUFFER_CAPACITY + 1 {
+            tx_buf.push_frame(&RawFrame::new(None, 6, 61184, 7, 40, [1; 8]));
+        }
+        assert_eq!(tx_buf.queue.len(), TX_BUFFER_CAPACITY);
+        let claim = RawFrame::new(None, 6, PGN_ISO_ADDRESS_CLAIM, 7, 255, [1; 8]);
+        for _ in 0..CLAIM_ROOM + 1 {
+            tx_buf.push_frame(&claim);
+        }
+        assert_eq!(tx_buf.queue.len(), TX_BUFFER_CAPACITY + CLAIM_ROOM);
+        assert!(tx_buf.claim_waits((7, u64::from_le_bytes([1; 8]))));
     }
 
     /// What is queued from an address does not go out once that is another
