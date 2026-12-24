@@ -57,7 +57,7 @@ is off. The TXT record:
 | Key | Value |
 | --- | --- |
 | `version` | the canboat version |
-| `name` | canboat's own ISO NAME on the bus, 16 hex digits; only where canboat runs a node (`--kind socketcan`, `canalyst` or `usb-can-a`) |
+| `name` | canboat's own ISO NAME on the bus, 16 hex digits (advertised again if the node has to take another because its NAME is in use); only where canboat runs a node (`--kind socketcan`, `canalyst` or `usb-can-a`) |
 | `serial` | the Model Serial Code in that node's Product Information (PGN 126996), so a client can match this server with what other devices, such as a TimeZero MFD, report about the bus |
 | `snapshot`, `analyzer`, `nmea0183`, `input`, `ais`, `raw`, `nmea0183-filter`, `overrides`, `mcu006` | one key per port that is open, named after its option without `-port` |
 | `quirks` | the quirks that are on, comma-separated, by name only: `gps-rollover=4` is `gps-rollover` |

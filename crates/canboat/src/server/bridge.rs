@@ -81,7 +81,7 @@ pub struct Bridge {
     /// The NAME canboat's own node claims, when it runs one.
     #[cfg_attr(not(feature = "mdns"), allow(dead_code))]
     node_name: Option<u64>,
-    /// The mDNS advert's TXT keys the quirks set, and the advert itself
+    /// The mDNS advert's TXT keys the quirks and the node set, and the advert itself
     /// once [`Bridge::serve`] starts it.
     txt: mdns::Txt,
 
@@ -204,6 +204,7 @@ impl Bridge {
         // Pick the frame source and (if a device) its writer handle. In
         // device mode the source is a Supervisor that survives serial /
         // TCP disconnects with exponential backoff.
+        let txt = mdns::Txt::default();
         let OpenedSource {
             frames_rx,
             supervisor,
@@ -211,7 +212,7 @@ impl Bridge {
             claim_addr,
             pgn_list_status,
             node_name,
-        } = super::open_source(&config)?;
+        } = super::open_source(&config, &txt)?;
         let device_sender = supervisor.as_ref().map(|s| s.frame_sender());
 
         // gps-relay re-sends a listed device's broadcasts, so it needs both
@@ -337,7 +338,7 @@ impl Bridge {
             overrides,
             mcu006_link,
             node_name,
-            txt: mdns::Txt::default(),
+            txt,
             decoded_tx: None,
             serve_stop: Arc::new(AtomicBool::new(false)),
             tcp_joins: Vec::new(),
