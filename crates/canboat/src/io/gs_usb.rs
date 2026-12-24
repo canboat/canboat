@@ -205,9 +205,14 @@ fn not_found(slcan: bool) -> &'static str {
     }
 }
 
-/// What to do about an adapter that cannot be claimed.
-fn claim_hint() -> &'static str {
-    if cfg!(target_os = "linux") {
+/// What to do about an adapter that cannot be claimed, given the system's
+/// error code. Windows refuses a WinUSB device that is open already with
+/// ERROR_ACCESS_DENIED; one without WinUSB fails otherwise.
+fn claim_hint(os_error: Option<u32>) -> &'static str {
+    const ERROR_ACCESS_DENIED: u32 = 5;
+    if cfg!(target_os = "windows") && os_error == Some(ERROR_ACCESS_DENIED) {
+        "another program is using it, or has only just stopped"
+    } else if cfg!(target_os = "linux") {
         "if Linux's gs_usb driver has it, use --kind socketcan with its interface, can0"
     } else if cfg!(target_os = "windows") {
         "it needs the WinUSB driver, which Zadig, https://zadig.akeo.ie, can install"
@@ -244,12 +249,12 @@ fn connect(selector: &Selector, channel: u8, bitrate: u32) -> io::Result<Opened>
             io::ErrorKind::PermissionDenied,
             format!("{e} (this user needs write access to the USB device: see doc/gateways.md)"),
         ),
-        _ => io::Error::other(format!("{e} ({})", claim_hint())),
+        _ => io::Error::other(format!("{e} ({})", claim_hint(e.os_error()))),
     })?;
     let interface = device.claim_interface(0).wait().map_err(|e| {
         io::Error::other(format!(
             "claiming the USB interface: {e} ({})",
-            claim_hint()
+            claim_hint(e.os_error())
         ))
     })?;
     let control = Control {
