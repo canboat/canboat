@@ -15,6 +15,10 @@ pub(crate) type Pair = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 /// deadlines (frames held after Set Operating Mode) advance.
 const READ_TIMEOUT: Duration = Duration::from_millis(250);
 
+/// Far longer than the pauses seen on Wi-Fi, 150 ms.
+#[cfg(feature = "io")]
+const WRITE_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `host:port` from `device` without its `scheme`, `default_port` when it
@@ -31,6 +35,25 @@ fn endpoint(device: &str, scheme: &str, default_port: u16) -> String {
 /// Connect to `tcp://host[:port]` (or `host[:port]`), trying each address
 /// `host` resolves to.
 pub(crate) fn open_tcp(device: &str, default_port: u16) -> io::Result<Pair> {
+    pair(connect(device, default_port)?)
+}
+
+/// [`open_tcp`] for a gateway whose frames are read and written by one
+/// thread: a write fails when the gateway takes nothing for
+/// [`WRITE_TIMEOUT`], instead of holding up what it sends.
+#[cfg(feature = "io")]
+pub(crate) fn open_tcp_node(device: &str, default_port: u16) -> io::Result<Pair> {
+    let stream = connect(device, default_port)?;
+    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+    pair(stream)
+}
+
+fn pair(stream: TcpStream) -> io::Result<Pair> {
+    let reader: Box<dyn Read + Send> = Box::new(stream.try_clone()?);
+    Ok((reader, Box::new(stream)))
+}
+
+fn connect(device: &str, default_port: u16) -> io::Result<TcpStream> {
     let endpoint = endpoint(device, "tcp://", default_port);
     let context = |e: io::Error| io::Error::new(e.kind(), format!("connecting to {endpoint}: {e}"));
     let mut last = io::Error::new(io::ErrorKind::NotFound, "no addresses");
@@ -47,8 +70,7 @@ pub(crate) fn open_tcp(device: &str, default_port: u16) -> io::Result<Pair> {
     let stream = connected.ok_or_else(|| context(last))?;
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     super::set_tcp_keepalive(&stream)?;
-    let reader: Box<dyn Read + Send> = Box::new(stream.try_clone()?);
-    Ok((reader, Box::new(stream)))
+    Ok(stream)
 }
 
 /// Open a line gateway's endpoint: `tcp://host[:port]`, or `udp://…`.
@@ -178,6 +200,22 @@ impl Write for UdpLines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A gateway that takes nothing more is lost, not waited for.
+    #[cfg(feature = "io")]
+    #[test]
+    fn a_node_does_not_wait_for_a_stuck_gateway() {
+        let gateway = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("tcp://{}", gateway.local_addr().unwrap());
+        let (_reader, mut writer) = open_tcp_node(&address, 1).unwrap();
+        let _accepted = gateway.accept().unwrap();
+        // Far more than the socket buffers hold.
+        let e = writer.write_all(&vec![0; 64 << 20]).unwrap_err();
+        assert!(matches!(
+            e.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ));
+    }
 
     #[test]
     fn udp_lines_go_out_a_datagram_each() {

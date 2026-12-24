@@ -65,7 +65,7 @@ nav { font-size: .9em; margin-bottom: 1rem; }
 <tr><td><code>aos</code></td><td></td><td>AOS NMEA 2000/0183 Simulator</td><td>serial (115200), <code>usb</code>, <code>tcp://</code> (6001)</td><td>rw</td><td>–</td><td>–</td></tr>
 <tr><td><code>socketcan</code></td><td></td><td>Linux SocketCAN interface</td><td><code>can0</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
 <tr><td><code>canalyst</code></td><td></td><td>CANalyst-II, Waveshare USB-CAN-B</td><td><code>usb</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
-<tr><td><code>usb-can-a</code></td><td></td><td>Waveshare USB-CAN-A</td><td>serial (2000000)</td><td>rw</td><td>yes</td><td>yes</td></tr>
+<tr><td><code>usb-can-a</code></td><td></td><td>Waveshare USB-CAN-A</td><td>serial (2000000), <code>usb</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
 <tr><td><code>slcan</code></td><td></td><td>SLCAN adapters: CANable, CANtact, USBtin, Lawicel</td><td>serial (115200), <code>usb</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
 <tr><td><code>gs-usb</code></td><td></td><td>candleLight (gs_usb) adapters: CANable, CANtact</td><td><code>usb</code></td><td>rw</td><td>yes</td><td>yes</td></tr>
 <tr><td><code>ebyte</code></td><td></td><td>EByte ECAN-E01/ECAN-W01 (CAN over TCP; W01 over Wi-Fi only)</td><td><code>tcp://</code> (8881)</td><td>rw</td><td>yes</td><td>yes</td></tr>
@@ -157,13 +157,22 @@ SUBSYSTEM==&quot;tty&quot;, ACTION==&quot;add&quot;, ENV{ID_SERIAL}==&quot;Actis
 <li><strong>A W01 passes CAN data over Wi-Fi only.</strong> Its Ethernet port is for configuration and firmware updates, and no setting changes that: for a wired connection, use an E01.</li>
 <li>When its TCP client slots are all taken the gateway answers <code>Sorry,Limited</code>, which canboat reports; disconnect another client.</li>
 </ul>
-<h3 id="the-canalyst-ii-on-windows">The CANalyst-II on Windows</h3>
-<p>canboat opens a CANalyst-II (Waveshare USB-CAN-B) directly over USB, and on Windows that only works when the adapter is bound to Microsoft's <strong>WinUSB</strong> driver. It does not get WinUSB by itself, and the vendor's software installs its own driver. So:</p>
+<h3 id="the-usb-can-a-without-a-serial-driver">The USB-CAN-A without a serial driver</h3>
+<p><code>--kind usb-can-a usb</code> opens the adapter's CH340 serial chip directly over USB, so it needs no serial driver.</p>
+<ul>
+<li>On <strong>macOS</strong> nothing may have the adapter's serial port open meanwhile. If you do use the port: with WCH's driver installed the adapter has two, and only WCH's own, <code>/dev/cu.wchusbserial…</code>, may work.</li>
+<li>On <strong>Windows</strong> give the adapter (<code>1A86 7523</code>) the <a href="#the-winusb-driver-on-windows">WinUSB driver</a> first. Or use its COM port, with WCH's driver.</li>
+<li>On <strong>Linux</strong> the kernel's <code>ch341</code> driver has the adapter; use its serial port, <code>/dev/ttyUSB0</code>.</li>
+<li><code>usb</code> takes any CH340, and most have no serial number, so with another one attached use the serial port.</li>
+</ul>
+<h3 id="the-winusb-driver-on-windows">The WinUSB driver on Windows</h3>
+<p>On Windows canboat can only open a USB adapter directly when it uses Microsoft's <strong>WinUSB</strong> driver. A CANalyst-II (Waveshare USB-CAN-B, <code>04D8 0053</code>) and a USB-CAN-A (<code>1A86 7523</code>) do not get that by themselves. WinUSB is part of Windows, so there is nothing to download:</p>
 <ol>
-<li>Run <a href="https://zadig.akeo.ie/">Zadig</a>, select the USB-CAN-B (<code>04D8 0053</code>; use <em>Options → List All Devices</em> if it is not shown), choose <strong>WinUSB</strong> and click <em>Replace Driver</em>.</li>
-<li><code>canboat interface --kind canalyst usb</code> and <code>canboat server --kind canalyst --device usb</code> then work as on Linux and macOS.</li>
+<li>In <em>Device Manager</em>, right-click the adapter and choose <em>Update driver → Browse my computer for drivers → Let me pick from a list</em>.</li>
+<li>Choose <em>Universal Serial Bus devices</em>, then <em>WinUsb Device</em> as manufacturer and as model, and accept the warning that Windows cannot confirm it fits.</li>
 </ol>
-<p>With WinUSB bound, the vendor's own tools (USB-CAN Tool, ControlCAN.dll) no longer see the adapter until its original driver is restored (Device Manager → <em>Roll back driver</em> or <em>Update driver</em>). canboat checks the driver, and says so when it is not WinUSB. This has not yet been tried on real Windows hardware.</p>
+<p><a href="https://zadig.akeo.ie/">Zadig</a> does the same in fewer clicks: select the adapter, choose <strong>WinUSB</strong> and click <em>Install Driver</em> or <em>Replace Driver</em>. Zadig hides devices that already have a driver, and Windows often installs a CH340 driver for the USB-CAN-A by itself: if the adapter is not listed, choose <em>Options → List All Devices</em> first.</p>
+<p>With WinUSB the vendor's own tools and the adapter's COM port no longer work until its original driver is restored (Device Manager → <em>Roll back driver</em> or <em>Update driver</em>). canboat checks the driver, and says so when it is not WinUSB. The USB-CAN-A has been tested this way on Windows 11; the CANalyst-II has not yet.</p>
 <h2 id="the-aos-simulator">The AOS simulator</h2>
 <p>The Across Ocean Systems NMEA 2000 / NMEA 0183 Simulator also works as a gateway: <code>--kind aos</code>. It speaks the NGT-1's framing but claims no address of its own, so canboat is the node, as on a CANalyst-II: <code>--address</code> and the other node options apply, and <code>--no-claim</code> leaves it sending from its fixed, unclaimed address 75. Each kind refuses the other: <code>--kind aos</code> gives up on a gateway that turns out to be a real NGT-1 (it answers Actisense BEM commands), and <code>--kind actisense</code> on one that says it is the simulator.</p>
 <h2 id="transmit-and-receive-pgn-lists---tx-pgn---rx-pgn">Transmit and receive PGN lists (<code>--tx-pgn</code>, <code>--rx-pgn</code>)</h2>

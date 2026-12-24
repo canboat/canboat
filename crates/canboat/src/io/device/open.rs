@@ -946,8 +946,8 @@ impl Device {
                 super::slcan::run(reader, writer, self.node_config(protocol), claim())?
             }
             Kind::Ebyte => {
-                let (reader, writer) = crate::io::net::open_tcp(&self.address, self.tcp_port())
-                    .map_err(|e| {
+                let (reader, writer) =
+                    crate::io::net::open_tcp_node(&self.address, self.tcp_port()).map_err(|e| {
                         io::Error::new(
                             e.kind(),
                             format!("opening EByte gateway {}: {e}", self.address),
