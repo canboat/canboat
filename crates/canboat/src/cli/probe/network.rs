@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 
 use super::Found;
 use super::stream::{Stream, classify};
-use crate::io::device::kind::{ActisenseFormat, Kind};
+use crate::io::device::kind::{ActisenseFormat, Kind, Transport};
 
 /// The data ports of a Yacht Devices gateway, as it comes.
 const YACHT_DEVICES_PORTS: &[u16] = &[1456, 1457, 1458];
@@ -29,6 +29,10 @@ const EBYTE_PORTS: &[u16] = &[8881, 8882];
 const OTHER_PORTS: &[u16] = &[2000, 2599, 6001, MARETRON_PORT, 10001, 10110];
 /// A Maretron IPG sends nothing before the client does.
 const MARETRON_PORT: u16 = 6543;
+
+/// How many hosts are looked at, and how many ports of each: all at once.
+const MAX_HOSTS: usize = 32;
+const MAX_PORTS: usize = 24;
 
 /// The ports gateways send UDP to, broadcast or to this computer.
 const UDP_PORTS: &[u16] = &[1456, 1457, 1458, 2000, 2002, 10110, 60002];
@@ -58,18 +62,28 @@ struct Host {
     ports: BTreeSet<u16>,
     /// It is known to be a gateway, also when no port tells.
     certain: bool,
+    /// Only these ports are to be looked at.
+    only: bool,
 }
 
 type Hosts = BTreeMap<Ipv4Addr, Host>;
 
-/// Add what was found out about the host at `address`.
+/// Add what was found out about the host at `address`, if there is room.
 fn add(hosts: &mut Hosts, address: Ipv4Addr, host: Host) {
+    if hosts.len() >= MAX_HOSTS && !hosts.contains_key(&address) {
+        log::warn!("more than {MAX_HOSTS} gateways: not looking at {address}");
+        return;
+    }
     let known = hosts.entry(address).or_default();
     if known.name.is_empty() || (host.certain && !known.certain) {
         known.name = host.name;
     }
     known.certain |= host.certain;
-    known.ports.extend(host.ports);
+    for port in host.ports {
+        if known.ports.len() < MAX_PORTS {
+            known.ports.insert(port);
+        }
+    }
 }
 
 /// A service announced over mDNS.
@@ -116,16 +130,19 @@ fn host_of(service: &Service) -> Option<Host> {
                 .chain(announced_ports(&service.txt))
                 .collect(),
             certain: true,
+            ..Host::default()
         }),
         WEB if ["yden", "ydwg", "ydnr"].iter().any(|n| host.starts_with(n)) => Some(Host {
             name: format!("Yacht Devices gateway {}", service.host),
             ports: ports(YACHT_DEVICES_PORTS),
             certain: true,
+            ..Host::default()
         }),
         WEB if ["w2k", "pro-ndc"].iter().any(|n| host.starts_with(n)) => Some(Host {
             name: format!("Actisense gateway {}", service.host),
             ports: ports(ACTISENSE_PORTS),
             certain: true,
+            ..Host::default()
         }),
         WEB if [
             "navlink", "ikonvert", "miniplex", "seasmart", "ipg", "ecan", "n2k",
@@ -140,12 +157,14 @@ fn host_of(service: &Service) -> Option<Host> {
                     .chain(ports(EBYTE_PORTS))
                     .collect(),
                 certain: false,
+                ..Host::default()
             })
         }
         NMEA0183 => Some(Host {
             name: service.name.clone(),
             ports: ports(&[service.port]),
             certain: false,
+            ..Host::default()
         }),
         _ => None,
     }
@@ -166,6 +185,7 @@ fn server(service: &Service) -> Option<Found> {
     let raw = key("raw").and_then(|port| port.parse::<u16>().ok());
     Some(match raw {
         Some(port) => Found::new(what, Kind::Plain, format!("tcp://{address}:{port}"))
+            .read_only()
             .note("Its raw port, to read from."),
         None => Found::unusable(
             what,
@@ -306,6 +326,7 @@ fn ebyte_discover(addresses: &[Ipv4Addr], timeout: Duration) -> io::Result<Hosts
                 name: format!("{EBYTE_NAME} {mac}"),
                 ports: EBYTE_PORTS.iter().copied().collect(),
                 certain: true,
+                ..Host::default()
             };
             add(&mut hosts, from, host);
         }
@@ -336,6 +357,9 @@ fn listen_udp(timeout: Duration) -> Vec<(u16, IpAddr, Stream)> {
                     let Ok((n, from)) = socket.recv_from(&mut buf) else {
                         break;
                     };
+                    if got.len() >= MAX_HOSTS && !got.contains_key(&from.ip()) {
+                        continue;
+                    }
                     let bytes = got.entry(from.ip()).or_default();
                     if bytes.len() < ENOUGH {
                         bytes.extend_from_slice(&buf[..n]);
@@ -356,12 +380,13 @@ fn listen_udp(timeout: Duration) -> Vec<(u16, IpAddr, Stream)> {
 /// The model a Yacht Devices gateway's web server gives, such as `YDEN03`.
 fn yacht_devices_model(address: Ipv4Addr) -> Option<String> {
     let mut stream = TcpStream::connect_timeout(&(address, 80).into(), CONNECT_TIMEOUT).ok()?;
-    stream.set_read_timeout(Some(LISTEN)).ok()?;
+    stream.set_write_timeout(Some(LISTEN)).ok()?;
     stream
         .write_all(format!("GET / HTTP/1.0\r\nHost: {address}\r\n\r\n").as_bytes())
         .ok()?;
-    let mut head = Vec::new();
-    let _ = stream.take(1024).read_to_end(&mut head);
+    let head = read_until(&mut stream, |got| {
+        got.len() >= 1024 || got.windows(4).any(|w| w == b"\r\n\r\n")
+    });
     model_in(&head)
 }
 
@@ -384,19 +409,12 @@ enum Port {
     Sends(Stream),
 }
 
-/// Listen to a TCP port for a moment. Nothing is sent to it.
-fn look(address: SocketAddr) -> Port {
-    let mut stream = match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
-        Ok(stream) => stream,
-        Err(e) => {
-            log::debug!("{address}: {e}");
-            return Port::Closed;
-        }
-    };
+/// What comes from `stream` until it is `enough`, for [`LISTEN`] at most.
+fn read_until(stream: &mut TcpStream, enough: impl Fn(&[u8]) -> bool) -> Vec<u8> {
     let until = Instant::now() + LISTEN;
     let mut got = Vec::new();
     let mut buf = [0; 2048];
-    loop {
+    while !enough(&got) {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
             break;
@@ -407,11 +425,22 @@ fn look(address: SocketAddr) -> Port {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => break,
         }
-        let known = matches!(classify(&got), Stream::Kind(_) | Stream::EbyteFull);
-        if known || got.len() >= ENOUGH {
-            break;
-        }
     }
+    got
+}
+
+/// Listen to a TCP port for a moment. Nothing is sent to it.
+fn look(address: SocketAddr) -> Port {
+    let mut stream = match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+        Ok(stream) => stream,
+        Err(e) => {
+            log::debug!("{address}: {e}");
+            return Port::Closed;
+        }
+    };
+    let got = read_until(&mut stream, |got| {
+        got.len() >= ENOUGH || matches!(classify(got), Stream::Kind(_) | Stream::EbyteFull)
+    });
     let port = if got.is_empty() {
         Port::Silent
     } else {
@@ -548,7 +577,8 @@ fn look_at(hosts: Hosts, asked: bool) -> Vec<Found> {
     for (address, mut host) in hosts {
         let tx = tx.clone();
         thread::spawn(move || {
-            if host.ports.contains(&YACHT_DEVICES_PORTS[0])
+            if !host.only
+                && host.ports.contains(&YACHT_DEVICES_PORTS[0])
                 && let Some(model) = yacht_devices_model(address)
             {
                 host.name = format!("Yacht Devices {model}");
@@ -629,7 +659,15 @@ fn describe_udp(&(port, from, stream): &(u16, IpAddr, Stream), hosts: &Hosts) ->
         kind
     };
     let what = format!("UDP from {from}: {}", kind.describe());
-    Some(Found::new(what, kind, format!("udp://{port}")).note("To read from only."))
+    let udp = |t: &Transport| matches!(t, Transport::Udp { .. });
+    if !kind.transports().iter().any(udp) {
+        return Some(Found::unusable(
+            what,
+            format!("canboat does not read this over UDP; it comes to port {port}."),
+        ));
+    }
+    let found = Found::new(what, kind, format!("udp://{port}")).read_only();
+    Some(found.note("This reads what all send to that port."))
 }
 
 /// The address and the port, if any, that `host` names.
@@ -682,6 +720,9 @@ pub(super) fn find_at(names: &[String], timeout: Duration) -> Result<Vec<Found>>
             ..Host::default()
         };
         add(&mut hosts, address, host);
+    }
+    for (address, host) in &mut hosts {
+        host.only = !whole.contains(address);
     }
     if !whole.is_empty() {
         match ebyte_discover(&whole, timeout.min(Duration::from_secs(1))) {
@@ -821,6 +862,25 @@ mod tests {
         let w2k = host_of(&service(ACTISENSE, "w2k-344234")).unwrap();
         add(&mut hosts, AT, w2k);
         assert_eq!(kind(10110, &hosts), ("actisense", Some("mxpgn")));
+        // Not all that comes over UDP can be read there.
+        let plain = (1457, IpAddr::V4(AT), Stream::Kind(Kind::Plain));
+        assert!(describe_udp(&plain, &hosts).unwrap().open.is_none());
+    }
+
+    /// Whatever is announced, there is an end to what is looked at.
+    #[test]
+    fn not_more_is_looked_at_than_there_is_room_for() {
+        let mut hosts = Hosts::new();
+        for n in 0..1000u16 {
+            let host = Host {
+                ports: [n].into(),
+                ..Host::default()
+            };
+            add(&mut hosts, AT, host.clone());
+            add(&mut hosts, Ipv4Addr::from(u32::from(n)), host);
+        }
+        assert_eq!(hosts.len(), MAX_HOSTS);
+        assert_eq!(hosts[&AT].ports.len(), MAX_PORTS);
     }
 
     /// An ECAN-W01 answers on the cable, which carries no CAN data.

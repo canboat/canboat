@@ -85,7 +85,7 @@ Yacht Devices YDEN03 at 192.168.4.1
     canboat interface --kind yachtd tcp://192.168.4.1:1456
 Actisense gateway w2k-344234 at 192.168.99.30
     canboat interface --kind actisense --data-format n2k-ascii tcp://192.168.99.30:60002</code></pre>
-<p><code>--json</code> writes one object per line, with <code>description</code>, <code>kind</code>, <code>dataFormat</code>, <code>address</code> and <code>note</code>. <code>--no-network</code> looks at this computer only.</p>
+<p><code>--json</code> writes one object per line, with <code>description</code>, <code>kind</code>, <code>dataFormat</code>, <code>address</code>, <code>readOnly</code> and <code>note</code>. <code>--no-network</code> looks at this computer only.</p>
 <p>What it finds:</p>
 <ul>
 <li>USB adapters by their USB ids and names, and SocketCAN interfaces (Linux). The USB-CAN-A has the CH340 serial chip that many other devices have, so that one is a guess.</li>

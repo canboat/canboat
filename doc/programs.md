@@ -89,7 +89,7 @@ Actisense gateway w2k-344234 at 192.168.99.30
 ```
 
 `--json` writes one object per line, with `description`, `kind`, `dataFormat`,
-`address` and `note`. `--no-network` looks at this computer only.
+`address`, `readOnly` and `note`. `--no-network` looks at this computer only.
 
 What it finds:
 

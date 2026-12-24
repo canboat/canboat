@@ -110,14 +110,16 @@ fn record(r: &[u8; FRAME_LEN]) -> Option<Record> {
 }
 
 /// Whether `bytes`, the first of a connection, start with two records of
-/// extended frames.
+/// extended frames; `None` when that is only so of the first, and the second
+/// is not whole.
 #[cfg(feature = "cli")]
-pub(crate) fn is_stream(bytes: &[u8]) -> bool {
-    let (records, _) = bytes.as_chunks::<FRAME_LEN>();
-    records.len() >= 2
-        && records[..2]
-            .iter()
-            .all(|r| !standard(r) && matches!(record(r), Some(Record::Data(_))))
+pub(crate) fn is_stream(bytes: &[u8]) -> Option<bool> {
+    let extended = |r: &[u8; FRAME_LEN]| !standard(r) && matches!(record(r), Some(Record::Data(_)));
+    match bytes.as_chunks::<FRAME_LEN>().0 {
+        [first, second, ..] => Some(extended(first) && extended(second)),
+        [first] if extended(first) => None,
+        _ => Some(false),
+    }
 }
 
 /// Bytes of the next record that [`plausible`] looks at.

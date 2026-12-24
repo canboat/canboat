@@ -58,7 +58,10 @@ fn bst(bytes: &[u8]) -> Option<Kind> {
 /// The kind for a stream of lines of `format`.
 fn line_kind(format: InputFormat, line: &str) -> Option<Kind> {
     Some(match format {
-        InputFormat::ActisenseAscii => Kind::Actisense(ActisenseFormat::N2kAscii),
+        // Any line that starts with an A may be one, until it is read.
+        InputFormat::ActisenseAscii if matches!(parse_with(format, line), Ok(Some(_))) => {
+            Kind::Actisense(ActisenseFormat::N2kAscii)
+        }
         InputFormat::Ydwg02 => Kind::YachtDevices,
         InputFormat::Ikonvert => Kind::Ikonvert,
         InputFormat::SeaSmart => Kind::SeaSmart,
@@ -78,8 +81,10 @@ pub(super) fn classify(bytes: &[u8]) -> Stream {
         return Stream::EbyteFull;
     }
     // Its data may look like a BST message.
-    if ebyte::is_stream(bytes) {
-        return Stream::Kind(Kind::Ebyte);
+    match ebyte::is_stream(bytes) {
+        Some(true) => return Stream::Kind(Kind::Ebyte),
+        Some(false) => {}
+        None => return Stream::Unknown,
     }
     if let Some(kind) = bst(bytes) {
         return Stream::Kind(kind);
@@ -176,6 +181,11 @@ mod tests {
             &b""[..],
             b"HTTP/1.1 400 Bad Request\r\nDate: Mon, 01 Jan 2024\r\n\r\n",
             b"SSH-2.0-OpenSSH_9.9\r\n",
+            b"A1 ready\r\n",
+            // The first of two EByte records, with a BST message inside.
+            &[
+                0x88, 0x09, 0xF1, 0x12, 0x01, 0x10, 0x02, 0x93, 0, 0, 0x10, 0x03, 0,
+            ],
             b"220 mail, ready\r\n",
             b"{\"version\":\"10.1.0\",\"units\":\"si\"}\n",
             // An unfinished line, and a BST message that is not.

@@ -11,7 +11,7 @@ use crate::io::canalyst::CANALYST_IDS;
 use crate::io::ch34x::CH340_IDS;
 use crate::io::device::kind::Kind;
 use crate::io::gs_usb;
-use crate::io::usb::FTDI_VID;
+use crate::io::usb::{ACTISENSE_PIDS, FTDI_VID};
 
 /// An attached USB device.
 #[derive(Debug, Clone, Default)]
@@ -99,15 +99,42 @@ fn ports_of<'a>(d: &Device, ports: &'a [Port]) -> (Vec<&'a str>, bool) {
         return (its.map(name).collect(), true);
     }
     // macOS names a port after the serial number, if there is one.
-    let by_serial = d
-        .serial
-        .as_deref()
-        .filter(|s| s.len() > 2)
-        .and_then(|s| ports.iter().map(name).find(|p| p.contains(s)));
-    match by_serial {
-        Some(port) => (vec![port], true),
-        None => (ports.iter().map(name).collect(), false),
+    let serial = d.serial.as_deref().filter(|s| s.len() > 2);
+    let by_serial: Vec<_> = ports
+        .iter()
+        .map(name)
+        .filter(|p| serial.is_some_and(|s| p.contains(s)))
+        .collect();
+    match by_serial.len() {
+        0 => (ports.iter().map(name).collect(), false),
+        n => (by_serial, n == 1),
     }
+}
+
+/// How to name `d` over USB among all that is attached; `None` when nothing
+/// tells it from another.
+fn usb_address(d: &Device, kind: Kind, devices: &[Device]) -> Option<String> {
+    let ids = |o: &&Device| o.ids == d.ids;
+    // Those that a plain `usb` may mean.
+    let candidate = |o: &&Device| match kind {
+        Kind::NGT1 => {
+            o.ids.0 == FTDI_VID
+                && (ACTISENSE_PIDS.contains(&o.ids.1)
+                    || o.manufacturer.to_ascii_lowercase().contains("actisense"))
+        }
+        _ => identify(o).is_some_and(|(k, _, way)| k == kind && way != Way::Port),
+    };
+    let same_ids: Vec<_> = devices.iter().filter(ids).collect();
+    let named = |d: &Device| format!("usb:{:04x}:{:04x}", d.ids.0, d.ids.1);
+    if devices.iter().filter(candidate).count() == 1 && candidate(&d) {
+        return Some("usb".into());
+    }
+    if same_ids.len() == 1 {
+        return Some(named(d));
+    }
+    let serial = d.serial.as_ref()?;
+    let alike = same_ids.iter().filter(|o| o.serial == d.serial).count();
+    (alike == 1).then(|| format!("{}:{serial}", named(d)))
 }
 
 /// What there is to say about the attached `devices`. With `usb_first` one
@@ -128,12 +155,12 @@ fn describe(devices: &[Device], ports: &[Port], usb_first: bool) -> Vec<Found> {
                 Way::Usb => (Vec::new(), true),
                 Way::Port | Way::PortOrUsb => ports_of(d, ports),
             };
-            // Which of several `usb` it is.
-            let alone = known.iter().filter(|(_, (k, ..))| *k == kind).count() == 1;
-            let usb = match &d.serial {
-                _ if alone => "usb".to_string(),
-                Some(serial) => format!("usb:{serial}"),
-                None => "usb".to_string(),
+            let Some(usb) = usb_address(d, kind, devices) else {
+                return Found::unusable(
+                    what,
+                    "There is another like it, and no serial number to tell them apart: \
+                     unplug one.",
+                );
             };
             let (address, unsure) = match (&ports[..], way) {
                 ([port, ..], _) if sure => (port.to_string(), None),
@@ -346,6 +373,15 @@ mod tests {
             addresses(&describe(&devices[..1], &ports[..1], true)),
             [("actisense", "usb")]
         );
+        // Nor does a name with its serial number in it, when two have that.
+        let two = [
+            port("/dev/cu.usbmodem1B0AB91"),
+            port("/dev/cu.usbserial-1B0AB"),
+        ];
+        assert_eq!(
+            addresses(&describe(&devices[..1], &two, true)),
+            [("actisense", "usb")]
+        );
         let found = describe(&devices[..1], &[port("COM3")], false);
         assert_eq!(addresses(&found), [("actisense", "COM3")]);
         assert!(found[0].note.as_deref().unwrap().contains("probably"));
@@ -363,7 +399,18 @@ mod tests {
         let devices = ["A", "B"].map(|s| device((0x1D50, 0x606F), "candleLight", Some(s)));
         assert_eq!(
             addresses(&describe(&devices, &[], true)),
-            [("gs-usb", "usb:A"), ("gs-usb", "usb:B")]
+            [("gs-usb", "usb:1d50:606f:A"), ("gs-usb", "usb:1d50:606f:B")]
+        );
+        let devices = [None, None].map(|s| device((0x1D50, 0x606F), "candleLight", s));
+        assert!(addresses(&describe(&devices, &[], true)).is_empty());
+        // `usb` would mean either of these, though only one is for canboat.
+        let devices = [
+            device((0x0403, 0xD9AA), "NGT-1", Some("1")),
+            device((0x0403, 0xD9A9), "NDC-4", Some("2")),
+        ];
+        assert_eq!(
+            addresses(&describe(&devices, &[], true)),
+            [("actisense", "usb:0403:d9aa")]
         );
     }
 

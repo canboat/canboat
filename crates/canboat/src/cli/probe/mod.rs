@@ -68,6 +68,8 @@ struct Found {
     what: String,
     /// How canboat opens it, when it can: the options and the address.
     open: Option<(KindName, String)>,
+    /// It is only to be read from.
+    read_only: bool,
     /// What to know before that.
     note: Option<String>,
 }
@@ -97,6 +99,7 @@ impl Found {
         Self {
             what: what.into(),
             open: Some((kind.into(), address.into())),
+            read_only: false,
             note: None,
         }
     }
@@ -106,7 +109,15 @@ impl Found {
         Self {
             what: what.into(),
             open: None,
+            read_only: false,
             note: Some(note.into()),
+        }
+    }
+
+    fn read_only(self) -> Self {
+        Self {
+            read_only: true,
+            ..self
         }
     }
 
@@ -123,6 +134,9 @@ impl Found {
             write!(out, "    canboat interface --kind {}", name.kind)?;
             if let Some(format) = name.data_format {
                 write!(out, " --data-format {format}")?;
+            }
+            if self.read_only {
+                write!(out, " --read-only")?;
             }
             match argument(address) {
                 Some(address) => writeln!(out, " {address}")?,
@@ -144,6 +158,9 @@ impl Found {
                 o.insert("dataFormat".into(), format.into());
             }
             o.insert("address".into(), address.as_str().into());
+            if self.read_only {
+                o.insert("readOnly".into(), true.into());
+            }
         }
         if let Some(note) = &self.note {
             o.insert("note".into(), note.as_str().into());
@@ -236,6 +253,10 @@ mod tests {
             text(&w2k),
             "Actisense W2K\n    canboat interface --kind actisense --data-format n2k-ascii \
              tcp://192.0.2.1:60002\n    Careful.\n"
+        );
+        assert_eq!(
+            text(&Found::new("Server", Kind::Plain, "tcp://192.0.2.1").read_only()),
+            "Server\n    canboat interface --kind plain --read-only tcp://192.0.2.1\n"
         );
         // A name that is a command stays out of ours.
         assert_eq!(
