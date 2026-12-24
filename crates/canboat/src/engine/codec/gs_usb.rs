@@ -41,7 +41,8 @@ const FD: u8 = 1 << 1;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Record {
     Frame(CanFrame),
-    /// The frame sent with this number is on the bus.
+    /// The adapter has given the frame sent with this number to its CAN
+    /// controller; it may still have to go out.
     Sent(u32),
     /// The adapter went off the bus because of errors.
     BusOff,
@@ -107,9 +108,9 @@ pub(crate) fn encode_frame(frame: &CanFrame) -> [u8; FRAME_LEN] {
 }
 
 /// The record that closes the channel when written to the writer
-/// `io::gs_usb::open_rw` returns: that waits for the adapter to send the
-/// frames it holds, then stops the channel, and fails if either did not
-/// happen. An adapter is never given a record numbered [`RECEIVED`].
+/// `io::gs_usb::open_rw` returns: that waits for the adapter to report the
+/// frames it holds as sent, then stops the channel, and fails if either did
+/// not happen. An adapter is never given a record numbered [`RECEIVED`].
 #[cfg_attr(not(feature = "io"), allow(dead_code))]
 pub(crate) fn close_record() -> [u8; FRAME_LEN] {
     let mut record = [0; FRAME_LEN];

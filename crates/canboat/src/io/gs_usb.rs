@@ -184,8 +184,14 @@ fn find(selector: &Selector) -> io::Result<nusb::DeviceInfo> {
             let serials: Vec<String> = matched
                 .iter()
                 .map(|d| {
+                    // The ids stay, if it took them to find it.
+                    let ids = selector
+                        .ids
+                        .map_or(String::new(), |(v, p)| format!("{v:04x}:{p:04x}:"));
                     d.serial_number()
-                        .map_or("one without a serial number".into(), |s| format!("usb:{s}"))
+                        .map_or("one without a serial number".into(), |s| {
+                            format!("usb:{ids}{s}")
+                        })
                 })
                 .collect();
             Err(io::Error::new(
@@ -670,6 +676,13 @@ struct RecordWriter {
     state: State,
 }
 
+/// How long the channel stays on the bus after the adapter said it sent the
+/// last frame. candleLight says so once the frame is in the CAN controller,
+/// which drops what it still holds when the channel stops: a CANable 2 lost
+/// frames when stopped within 2 ms, and none after 5. This leaves time for
+/// all of [`IN_FLIGHT`] on a busy bus.
+const SETTLE: Duration = Duration::from_millis(100);
+
 /// Where a [`RecordWriter`] is in closing its channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -681,9 +694,11 @@ enum State {
     Stopped,
 }
 
-/// Wait for the adapter to send what it holds, then take the channel off
-/// the bus with `stop`: `Ok` only if both happened. The channel counts as
-/// stopped only once `stop` succeeds.
+/// Wait for the adapter to take what it was given, and [`SETTLE`] for that to
+/// go out, then take the channel off the bus with `stop`: `Ok` only if the
+/// adapter took all and `stop` succeeded, which is also when the channel
+/// counts as stopped. That the last frames were acknowledged on the bus is
+/// more than the adapter tells.
 fn close_channel(
     room: &Room,
     state: &mut State,
@@ -693,6 +708,7 @@ fn close_channel(
         *state = State::Closing;
     }
     let unsent = room.drain(SEND_WAIT);
+    std::thread::sleep(SETTLE);
     stop()?;
     *state = State::Stopped;
     if unsent > 0 {
@@ -718,6 +734,7 @@ fn gone() -> io::Error {
 fn stop_on_drop(room: &Room, state: State, wait: Duration, stop: impl FnOnce() -> io::Result<()>) {
     if state != State::Stopped {
         room.drain(wait);
+        std::thread::sleep(SETTLE);
         let _ = stop();
     }
 }
