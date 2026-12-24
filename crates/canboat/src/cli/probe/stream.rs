@@ -182,7 +182,11 @@ mod tests {
             b"HTTP/1.1 400 Bad Request\r\nDate: Mon, 01 Jan 2024\r\n\r\n",
             b"SSH-2.0-OpenSSH_9.9\r\n",
             b"A1 ready\r\n",
-            // The first of two EByte records, with a BST message inside.
+            // The first of two EByte records, with a BST message inside, and
+            // that without its last byte.
+            &[
+                0x88, 0x09, 0xF1, 0x12, 0x01, 0x10, 0x02, 0x93, 0, 0, 0x10, 0x03,
+            ],
             &[
                 0x88, 0x09, 0xF1, 0x12, 0x01, 0x10, 0x02, 0x93, 0, 0, 0x10, 0x03, 0,
             ],

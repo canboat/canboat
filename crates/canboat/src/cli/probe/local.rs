@@ -137,9 +137,10 @@ fn usb_address(d: &Device, kind: Kind, devices: &[Device]) -> Option<String> {
     (alike == 1).then(|| format!("{}:{serial}", named(d)))
 }
 
-/// What there is to say about the attached `devices`. With `usb_first` one
+/// What there is to say about `devices`, of `all` that are attached: those
+/// that are not a network interface. With `usb_first` one
 /// that canboat can open without its port is, when it is unclear which it has.
-fn describe(devices: &[Device], ports: &[Port], usb_first: bool) -> Vec<Found> {
+fn describe(devices: &[Device], all: &[Device], ports: &[Port], usb_first: bool) -> Vec<Found> {
     let known: Vec<_> = devices
         .iter()
         .filter_map(|d| identify(d).map(|k| (d, k)))
@@ -155,19 +156,22 @@ fn describe(devices: &[Device], ports: &[Port], usb_first: bool) -> Vec<Found> {
                 Way::Usb => (Vec::new(), true),
                 Way::Port | Way::PortOrUsb => ports_of(d, ports),
             };
-            let Some(usb) = usb_address(d, kind, devices) else {
-                return Found::unusable(
-                    what,
-                    "There is another like it, and no serial number to tell them apart: \
-                     unplug one.",
-                );
-            };
             let (address, unsure) = match (&ports[..], way) {
                 ([port, ..], _) if sure => (port.to_string(), None),
-                ([], Way::Usb | Way::PortOrUsb) => (usb, None),
-                (_, Way::Usb) => (usb, None),
-                (_, Way::PortOrUsb) if usb_first => (usb, None),
-                ([], Way::Port) => {
+                (ports, _)
+                    if way == Way::Usb
+                        || (way == Way::PortOrUsb && (ports.is_empty() || usb_first)) =>
+                {
+                    let Some(usb) = usb_address(d, kind, all) else {
+                        return Found::unusable(
+                            what,
+                            "There is another like it, and no serial number to tell them \
+                             apart: unplug one.",
+                        );
+                    };
+                    (usb, None)
+                }
+                ([], _) => {
                     return Found::unusable(what, "It has no serial port: is its driver missing?");
                 }
                 ([only], _) => (
@@ -314,10 +318,11 @@ fn describe_interfaces(interfaces: &[Port], devices: &mut Vec<Device>) -> Vec<Fo
 }
 
 pub(super) fn find() -> Vec<Found> {
-    let mut devices = devices();
+    let all = devices();
+    let mut devices = all.clone();
     let mut found = describe_interfaces(&can_interfaces(), &mut devices);
     // On Windows it can only do without a port that has the WinUSB driver.
-    found.extend(describe(&devices, &serial_ports(), !cfg!(windows)));
+    found.extend(describe(&devices, &all, &serial_ports(), !cfg!(windows)));
     found.sort();
     found
 }
@@ -365,12 +370,12 @@ mod tests {
             port("/dev/cu.usbserial-9"),
         ];
         assert_eq!(
-            addresses(&describe(&devices, &ports, true)),
+            addresses(&describe(&devices, &devices, &ports, true)),
             [("actisense", "usb"), ("slcan", "/dev/cu.usbmodem2061358F1")]
         );
         // The only port need not be its own.
         assert_eq!(
-            addresses(&describe(&devices[..1], &ports[..1], true)),
+            addresses(&describe(&devices[..1], &devices, &ports[..1], true)),
             [("actisense", "usb")]
         );
         // Nor does a name with its serial number in it, when two have that.
@@ -379,17 +384,22 @@ mod tests {
             port("/dev/cu.usbserial-1B0AB"),
         ];
         assert_eq!(
-            addresses(&describe(&devices[..1], &two, true)),
+            addresses(&describe(&devices[..1], &devices, &two, true)),
             [("actisense", "usb")]
         );
-        let found = describe(&devices[..1], &[port("COM3")], false);
+        let found = describe(&devices[..1], &devices, &[port("COM3")], false);
         assert_eq!(addresses(&found), [("actisense", "COM3")]);
         assert!(found[0].note.as_deref().unwrap().contains("probably"));
-        let found = describe(&devices[1..], &[port("COM3"), port("COM4")], false);
+        let found = describe(
+            &devices[1..],
+            &devices,
+            &[port("COM3"), port("COM4")],
+            false,
+        );
         assert_eq!(addresses(&found), [("slcan", "COM3")]);
         let note = found[0].note.as_deref().unwrap();
         assert!(note.contains("one of COM3, COM4"), "{note}");
-        let none = describe(&devices[1..], &[], true);
+        let none = describe(&devices[1..], &devices, &[], true);
         assert!(none[0].open.is_none(), "{none:?}");
     }
 
@@ -398,18 +408,36 @@ mod tests {
     fn two_adapters_of_a_kind_are_told_apart() {
         let devices = ["A", "B"].map(|s| device((0x1D50, 0x606F), "candleLight", Some(s)));
         assert_eq!(
-            addresses(&describe(&devices, &[], true)),
+            addresses(&describe(&devices, &devices, &[], true)),
             [("gs-usb", "usb:1d50:606f:A"), ("gs-usb", "usb:1d50:606f:B")]
         );
+        // The driver sees one that is a network interface, too.
+        assert_eq!(
+            addresses(&describe(&devices[..1], &devices, &[], true)),
+            [("gs-usb", "usb:1d50:606f:A")]
+        );
         let devices = [None, None].map(|s| device((0x1D50, 0x606F), "candleLight", s));
-        assert!(addresses(&describe(&devices, &[], true)).is_empty());
+        assert!(addresses(&describe(&devices, &devices, &[], true)).is_empty());
+        // Two alike are still told apart by their ports.
+        let devices = ["1-1", "1-2"].map(|at| Device {
+            sysfs: Some(at.into()),
+            ..device((0x1A86, 0x7523), "USB Serial", None)
+        });
+        let ports = ["1-1", "1-2"].map(|at| Port {
+            name: format!("/dev/ttyUSB{}", &at[2..]),
+            sysfs: Some(at.into()),
+        });
+        assert_eq!(
+            addresses(&describe(&devices, &devices, &ports, true)),
+            [("usb-can-a", "/dev/ttyUSB1"), ("usb-can-a", "/dev/ttyUSB2")]
+        );
         // `usb` would mean either of these, though only one is for canboat.
         let devices = [
             device((0x0403, 0xD9AA), "NGT-1", Some("1")),
             device((0x0403, 0xD9A9), "NDC-4", Some("2")),
         ];
         assert_eq!(
-            addresses(&describe(&devices, &[], true)),
+            addresses(&describe(&devices, &devices, &[], true)),
             [("actisense", "usb:0403:d9aa")]
         );
     }
