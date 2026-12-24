@@ -29,6 +29,7 @@ use super::iso11783_node::{
     Bus, Config, LinkStats, LoadSample, MAX_POLL_MS, NmeaDevice, TxBuffer, dispatch_cmd,
     format_iso, handle_frame, now_ms,
 };
+use super::pace::{Others, Pace};
 use super::socketcan::CLAIM_UNCLAIMED;
 use super::{DeviceFailure, DeviceHandle, WriterCmd, from_parts};
 
@@ -38,11 +39,12 @@ pub(crate) trait Link: Send + 'static {
     const NAME: &'static str;
     /// Frames written at once at most.
     const FRAMES_PER_WRITE: usize;
-    /// The least time from one write to the next on a bus at `bitrate`, for
-    /// an adapter that loses frames written faster than it sends them.
-    fn write_gap(_bitrate: u32) -> Duration {
-        Duration::ZERO
-    }
+    /// For an adapter that loses frames written faster than it sends them,
+    /// how much time on the bus it may hold: see [`Pace`].
+    const AHEAD: Option<Duration> = None;
+    /// The least time such an adapter needs for a frame, however short its
+    /// time on the bus.
+    const LEAST: Duration = Duration::ZERO;
     /// Bytes read at once.
     const READ_LEN: usize;
 
@@ -179,6 +181,7 @@ pub(crate) fn run<L: Link>(
     let (input_tx, input_rx) = mpsc::channel::<Input>();
     let stop = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(AtomicU64::new(0));
+    let others = Others::default();
     let lost = DeviceFailure::default();
     let failure = DeviceFailure::default();
     let protocol = config.protocol;
@@ -187,10 +190,11 @@ pub(crate) fn run<L: Link>(
     let writer = Output::<L>::new(writer, stop.clone());
 
     let reader_join = {
-        let (input_tx, stop) = (input_tx.clone(), stop.clone());
+        let (input_tx, stop, others) = (input_tx.clone(), stop.clone(), others.clone());
+        let bitrate = config.bitrate;
         thread::Builder::new()
             .name(format!("{}-reader", L::NAME))
-            .spawn(move || read_frames::<L>(reader, protocol, &input_tx, &stop))?
+            .spawn(move || read_frames::<L>(reader, protocol, &input_tx, &stop, &others, bitrate))?
     };
     // Not joined: it ends when the last command sender goes, or with the
     // worker at the next command.
@@ -209,7 +213,7 @@ pub(crate) fn run<L: Link>(
         thread::Builder::new()
             .name(format!("{}-worker", L::NAME))
             .spawn(move || {
-                let mut worker = Worker::<L>::new(writer, &config, frames_tx, progress);
+                let mut worker = Worker::<L>::new(writer, &config, frames_tx, progress, others);
                 match worker.run(&config, &input_rx, &claim_addr) {
                     Ok(()) => {}
                     Err(Stop::Lost(why)) => {
@@ -241,6 +245,8 @@ fn read_frames<L: Link>(
     protocol: BusProtocol,
     input: &mpsc::Sender<Input>,
     stop: &AtomicBool,
+    others: &Others,
+    bitrate: u32,
 ) {
     let mut decoder = L::decoder(protocol);
     // When the last bytes came, and with them the frames held back.
@@ -288,6 +294,9 @@ fn read_frames<L: Link>(
         if let Some(why) = L::refused(&decoder) {
             let _ = input.send(Input::Ended(why));
             return;
+        }
+        if L::AHEAD.is_some() {
+            others.add(&frames, bitrate);
         }
         if !frames.is_empty() && input.send(Input::Rx(frames, when)).is_err() {
             return;
@@ -350,10 +359,7 @@ impl<L: Link> Drop for Output<L> {
 
 struct Worker<L: Link> {
     writer: Output<L>,
-    /// When the last write was, and the least time to the next one
-    /// ([`Link::write_gap`]).
-    last_write: Option<Instant>,
-    write_gap: Duration,
+    pace: Pace,
     node: NmeaDevice,
     tx_buf: TxBuffer,
     reasm: Reassembler,
@@ -368,6 +374,7 @@ impl<L: Link> Worker<L> {
         config: &Config,
         frames_tx: mpsc::Sender<RawFrame>,
         progress: Arc<AtomicU64>,
+        others: Others,
     ) -> Self {
         let counters = Arc::new(Counters::default());
         let stats = CountedStats {
@@ -376,8 +383,12 @@ impl<L: Link> Worker<L> {
         };
         Self {
             writer,
-            last_write: None,
-            write_gap: L::write_gap(config.bitrate),
+            pace: Pace::new(
+                config.bitrate,
+                L::AHEAD.unwrap_or_default(),
+                L::LEAST,
+                others,
+            ),
             node: NmeaDevice::new(config, Box::new(stats)),
             tx_buf: TxBuffer::with_protocol(config.protocol),
             reasm: Reassembler::new(),
@@ -515,7 +526,7 @@ impl<L: Link> Worker<L> {
     }
 
     /// Write everything queued, [`Link::FRAMES_PER_WRITE`] frames at a
-    /// time, [`Link::write_gap`] apart.
+    /// time, no faster than [`Link::AHEAD`] allows.
     fn write_queued(&mut self) -> io::Result<()> {
         let mut out = Vec::new();
         while !self.tx_buf.is_empty() {
@@ -533,15 +544,17 @@ impl<L: Link> Worker<L> {
                 .collect();
             out.clear();
             L::encode(&batch, &mut out);
-            if let Some(last) = self.last_write {
-                let next = last + self.write_gap;
-                let now = Instant::now();
-                if next > now {
-                    thread::sleep(next - now);
+            if L::AHEAD.is_some() {
+                loop {
+                    let wait = self.pace.wait(Instant::now());
+                    if wait.is_zero() {
+                        break;
+                    }
+                    thread::sleep(wait);
                 }
+                self.pace.wrote(&batch, Instant::now());
             }
             self.writer.write(&out)?;
-            self.last_write = Some(Instant::now());
             for _ in 0..n {
                 let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
                 Counters::count(&self.counters.tx_bytes, &self.counters.tx_packets, len);
@@ -647,7 +660,14 @@ mod tests {
         let thread = {
             let stop = stop.clone();
             thread::spawn(move || {
-                read_frames::<Held>(Box::new(reader), BusProtocol::Nmea2000, &tx, &stop)
+                read_frames::<Held>(
+                    Box::new(reader),
+                    BusProtocol::Nmea2000,
+                    &tx,
+                    &stop,
+                    &Others::default(),
+                    250_000,
+                )
             })
         };
         let got = rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -667,6 +687,8 @@ mod tests {
             BusProtocol::Nmea2000,
             &tx,
             &AtomicBool::new(false),
+            &Others::default(),
+            250_000,
         );
         let Input::Rx(_, when) = rx.try_recv().unwrap() else {
             panic!("no frame");
@@ -686,6 +708,8 @@ mod tests {
             BusProtocol::Nmea2000,
             &tx,
             &AtomicBool::new(false),
+            &Others::default(),
+            250_000,
         );
         let got = rx.try_recv().unwrap();
         assert!(matches!(got, Input::Gone(e) if e.raw_os_error() == Some(libc::ETIMEDOUT)));
@@ -702,6 +726,8 @@ mod tests {
                 BusProtocol::Nmea2000,
                 &tx,
                 &AtomicBool::new(false),
+                &Others::default(),
+                250_000,
             );
             let got: Vec<Input> = rx.try_iter().collect();
             assert_eq!(got.len(), 2);

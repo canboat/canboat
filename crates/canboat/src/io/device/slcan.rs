@@ -32,11 +32,9 @@ impl Link for Slcan {
     const END_TORN: &'static [u8] = b"~\r";
     type Decoder = Lines;
 
-    /// As for the USB-CAN-A. A CANable holds a few dozen frames and drops
-    /// what does not fit, without saying so.
-    fn write_gap(bitrate: u32) -> Duration {
-        crate::engine::codec::usb_can_a::write_gap(bitrate)
-    }
+    /// A CANUSB holds eight frames. A CANable holds a few dozen, and drops
+    /// what does not fit without saying so.
+    const AHEAD: Option<Duration> = Some(Duration::from_millis(2));
 
     fn refused(decoder: &Lines) -> Option<String> {
         decoder.open_failed.then(|| OPEN_FAILED.into())

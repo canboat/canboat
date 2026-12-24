@@ -26,14 +26,15 @@ struct UsbCanA;
 impl Link for UsbCanA {
     const NAME: &'static str = "usb-can-a";
     // The adapter loses frames written faster than it sends them, so they
-    // go one at a time; see `write_gap`.
+    // go one at a time; see `AHEAD`.
     const FRAMES_PER_WRITE: usize = 1;
     const READ_LEN: usize = 64 * FRAME_LEN;
     type Decoder = Frames;
 
-    fn write_gap(bitrate: u32) -> Duration {
-        crate::engine::codec::usb_can_a::write_gap(bitrate)
-    }
+    /// It holds next to nothing: with 0.3 ms ahead it lost frames.
+    const AHEAD: Option<Duration> = Some(Duration::ZERO);
+    /// Without it, it lost 1 of 5,000 frames at 500 kbit/s and 15 at 1 Mbit/s.
+    const LEAST: Duration = Duration::from_micros(500);
 
     fn decode(decoder: &mut Frames, bytes: &[u8], frames: &mut Vec<CanFrame>) {
         let skipped = decoder.skipped;
@@ -282,13 +283,6 @@ mod tests {
         assert_eq!(config[3], 0x03, "500 kbit/s");
         let bam = frames.iter().find(|f| f.1 == iso_tp::PGN_TP_CM).unwrap();
         assert_eq!(bam.4[..4], [32, 20, 0, 3]);
-    }
-
-    #[test]
-    fn frames_go_out_a_frame_time_apart() {
-        assert_eq!(UsbCanA::write_gap(250_000), Duration::from_micros(700));
-        assert_eq!(UsbCanA::write_gap(500_000), Duration::from_micros(700));
-        assert_eq!(UsbCanA::write_gap(125_000), Duration::from_micros(1400));
     }
 
     #[test]

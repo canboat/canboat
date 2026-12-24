@@ -253,6 +253,14 @@ impl Codec for UsbCanA {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_frames_go_out_a_frame_time_apart() {
+        use std::time::Duration;
+        assert_eq!(write_gap(250_000), Duration::from_micros(700));
+        assert_eq!(write_gap(500_000), Duration::from_micros(700));
+        assert_eq!(write_gap(125_000), Duration::from_micros(1400));
+    }
     use crate::engine::format_iso_ms;
 
     const NOW: u64 = 1_780_082_164_826;

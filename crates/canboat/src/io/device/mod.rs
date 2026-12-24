@@ -60,6 +60,8 @@ pub mod ngt1;
 #[cfg(feature = "io")]
 mod node_numbers;
 pub mod open;
+#[cfg(feature = "io")]
+mod pace;
 pub mod raw;
 #[cfg(feature = "io")]
 pub mod replay;
