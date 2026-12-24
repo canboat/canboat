@@ -285,6 +285,11 @@ FieldType fieldTypeList[] = {
      .baseFieldType = "UFIX16",
      .resolution = 0.001},
 
+    {.name = "UFIX16_2",
+     .description = "Fixed point unsigned with 2 digits resolution",
+     .baseFieldType = "UFIX16",
+     .resolution = 0.01},
+
     {.name = "UFIX8_2",
      .description = "Fixed point unsigned with 2 digits resolution",
      .baseFieldType = "UFIX8",
@@ -339,6 +344,14 @@ FieldType fieldTypeList[] = {
      .baseFieldType = "FIX16",
      .unit = "deg",
      .resolution = 0.1,
+     .physical = &ANGLE},
+
+    {.name = "ANGLE_UFIX16_BAM",
+     .description = "Angle, binary angular measure",
+     .encodingDescription = "Angle in units of 360/65536 degree; the full 16-bit range is one turn",
+     .baseFieldType = "UFIX16",
+     .unit = "deg",
+     .resolution = 0.0054931640625,
      .physical = &ANGLE},
 
     {.name = "ANGLE_FIX8_DEG",
@@ -505,6 +518,12 @@ FieldType fieldTypeList[] = {
      .description = "Temperature difference",
      .baseFieldType = "FIX16",
      .resolution = 0.001,
+     .physical = &TEMPERATURE},
+
+    {.name = "TEMPERATURE_DELTA_FIX16_CK",
+     .description = "Temperature difference, 16 bit signed in 0.01 K resolution",
+     .baseFieldType = "FIX16",
+     .resolution = 0.01,
      .physical = &TEMPERATURE},
 
     {.name = "VOLUMETRIC_FLOW",
@@ -863,6 +882,12 @@ FieldType fieldTypeList[] = {
      .resolution = 0.01,
      .physical = &ELECTRICAL_ENERGY},
 
+    {.name = "ENERGY_UFIX16_DKWH",
+     .description = "Electrical energy",
+     .baseFieldType = "UFIX16",
+     .resolution = 0.1,
+     .physical = &ELECTRICAL_ENERGY},
+
     {.name = "POWER_UFIX16_CW",
      .description = "Electrical power",
      .baseFieldType = "UFIX16",
@@ -1142,6 +1167,12 @@ FieldType fieldTypeList[] = {
      .baseFieldType = "FIX16",
      .resolution = 10.0,
      .physical = &PRESSURE_RATE},
+
+    {.name = "PRESSURE_FIX16_HPA",
+     .description = "Pressure, 16 bit signed in hectopascal resolution.",
+     .baseFieldType = "FIX16",
+     .resolution = 100.0,
+     .physical = &PRESSURE},
 
     {.name = "PRESSURE_FIX16_KPA",
      .description = "Pressure, 16 bit signed in kilopascal resolution.",

@@ -1,4 +1,4 @@
-VERSION "9.2.0"
+VERSION "10.1.0"
 
 
 NS_ : 
@@ -150,12 +150,12 @@ BO_ 2566778366 PGN_65005_utilityTotalAcEnergy: 8 Vector__XXX
 BO_ 2566778622 PGN_65006_utilityPhaseCAcReactiv: 8 Vector__XXX
  SG_ reserved : 50|14@1+ (1,0) [0|0] "" Vector__XXX
  SG_ powerFactorLagging : 48|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ powerFactor : 32|16@1+ (6.103515625e-05,0) [0|0] "Cos Phi" Vector__XXX
- SG_ reactivePower : 0|32@1- (1,0) [0|0] "VAR" Vector__XXX
+ SG_ powerFactor : 32|16@1+ (6.103515625e-05,-1) [0|0] "Cos Phi" Vector__XXX
+ SG_ reactivePower : 0|32@1+ (1,-2000000000) [0|0] "VAR" Vector__XXX
 
 BO_ 2566778878 PGN_65007_utilityPhaseCAcPower: 8 Vector__XXX
- SG_ apparentPower : 32|32@1- (1,0) [0|0] "VA" Vector__XXX
- SG_ realPower : 0|32@1- (1,0) [0|0] "W" Vector__XXX
+ SG_ apparentPower : 32|32@1+ (1,-2000000000) [0|0] "VA" Vector__XXX
+ SG_ realPower : 0|32@1+ (1,-2000000000) [0|0] "W" Vector__XXX
 
 BO_ 2566779134 PGN_65008_utilityPhaseCBasicAcQu: 8 Vector__XXX
  SG_ acRmsCurrent : 48|16@1+ (1,0) [0|0] "A" Vector__XXX
@@ -166,12 +166,12 @@ BO_ 2566779134 PGN_65008_utilityPhaseCBasicAcQu: 8 Vector__XXX
 BO_ 2566779390 PGN_65009_utilityPhaseBAcReactiv: 8 Vector__XXX
  SG_ reserved : 50|14@1+ (1,0) [0|0] "" Vector__XXX
  SG_ powerFactorLagging : 48|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ powerFactor : 32|16@1+ (6.103515625e-05,0) [0|0] "Cos Phi" Vector__XXX
- SG_ reactivePower : 0|32@1- (1,0) [0|0] "VAR" Vector__XXX
+ SG_ powerFactor : 32|16@1+ (6.103515625e-05,-1) [0|0] "Cos Phi" Vector__XXX
+ SG_ reactivePower : 0|32@1+ (1,-2000000000) [0|0] "VAR" Vector__XXX
 
 BO_ 2566779646 PGN_65010_utilityPhaseBAcPower: 8 Vector__XXX
- SG_ apparentPower : 32|32@1- (1,0) [0|0] "VA" Vector__XXX
- SG_ realPower : 0|32@1- (1,0) [0|0] "W" Vector__XXX
+ SG_ apparentPower : 32|32@1+ (1,-2000000000) [0|0] "VA" Vector__XXX
+ SG_ realPower : 0|32@1+ (1,-2000000000) [0|0] "W" Vector__XXX
 
 BO_ 2566779902 PGN_65011_utilityPhaseBBasicAcQu: 8 Vector__XXX
  SG_ acRmsCurrent : 48|16@1+ (1,0) [0|0] "A" Vector__XXX
@@ -182,12 +182,12 @@ BO_ 2566779902 PGN_65011_utilityPhaseBBasicAcQu: 8 Vector__XXX
 BO_ 2566780158 PGN_65012_utilityPhaseAAcReactiv: 8 Vector__XXX
  SG_ reserved : 50|14@1+ (1,0) [0|0] "" Vector__XXX
  SG_ powerFactorLagging : 48|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ powerFactor : 32|16@1+ (6.103515625e-05,0) [0|0] "Cos Phi" Vector__XXX
- SG_ reactivePower : 0|32@1- (1,0) [0|0] "VAR" Vector__XXX
+ SG_ powerFactor : 32|16@1+ (6.103515625e-05,-1) [0|0] "Cos Phi" Vector__XXX
+ SG_ reactivePower : 0|32@1+ (1,-2000000000) [0|0] "VAR" Vector__XXX
 
 BO_ 2566780414 PGN_65013_utilityPhaseAAcPower: 8 Vector__XXX
- SG_ apparentPower : 32|32@1- (1,0) [0|0] "VA" Vector__XXX
- SG_ realPower : 0|32@1- (1,0) [0|0] "W" Vector__XXX
+ SG_ apparentPower : 32|32@1+ (1,-2000000000) [0|0] "VA" Vector__XXX
+ SG_ realPower : 0|32@1+ (1,-2000000000) [0|0] "W" Vector__XXX
 
 BO_ 2566780670 PGN_65014_utilityPhaseABasicAcQu: 8 Vector__XXX
  SG_ acRmsCurrent : 48|16@1+ (1,0) [0|0] "A" Vector__XXX
@@ -198,12 +198,12 @@ BO_ 2566780670 PGN_65014_utilityPhaseABasicAcQu: 8 Vector__XXX
 BO_ 2566780926 PGN_65015_utilityTotalAcReactive: 8 Vector__XXX
  SG_ reserved : 50|14@1+ (1,0) [0|0] "" Vector__XXX
  SG_ powerFactorLagging : 48|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ powerFactor : 32|16@1+ (6.103515625e-05,0) [0|0] "Cos Phi" Vector__XXX
- SG_ reactivePower : 0|32@1- (1,0) [0|0] "VAR" Vector__XXX
+ SG_ powerFactor : 32|16@1+ (6.103515625e-05,-1) [0|0] "Cos Phi" Vector__XXX
+ SG_ reactivePower : 0|32@1+ (1,-2000000000) [0|0] "VAR" Vector__XXX
 
 BO_ 2566781182 PGN_65016_utilityTotalAcPower: 8 Vector__XXX
- SG_ apparentPower : 32|32@1- (1,0) [0|0] "VA" Vector__XXX
- SG_ realPower : 0|32@1- (1,0) [0|0] "W" Vector__XXX
+ SG_ apparentPower : 32|32@1+ (1,-2000000000) [0|0] "VA" Vector__XXX
+ SG_ realPower : 0|32@1+ (1,-2000000000) [0|0] "W" Vector__XXX
 
 BO_ 2566781438 PGN_65017_utilityAverageBasicAcQ: 8 Vector__XXX
  SG_ acRmsCurrent : 48|16@1+ (1,0) [0|0] "A" Vector__XXX
@@ -218,12 +218,12 @@ BO_ 2566781694 PGN_65018_generatorTotalAcEnergy: 8 Vector__XXX
 BO_ 2566781950 PGN_65019_generatorPhaseCAcReact: 8 Vector__XXX
  SG_ reserved : 50|14@1+ (1,0) [0|0] "" Vector__XXX
  SG_ powerFactorLagging : 48|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ powerFactor : 32|16@1+ (6.103515625e-05,0) [0|0] "Cos Phi" Vector__XXX
- SG_ reactivePower : 0|32@1- (1,0) [0|0] "VAR" Vector__XXX
+ SG_ powerFactor : 32|16@1+ (6.103515625e-05,-1) [0|0] "Cos Phi" Vector__XXX
+ SG_ reactivePower : 0|32@1+ (1,-2000000000) [0|0] "VAR" Vector__XXX
 
 BO_ 2566782206 PGN_65020_generatorPhaseCAcPower: 8 Vector__XXX
- SG_ apparentPower : 32|32@1- (1,0) [0|0] "VA" Vector__XXX
- SG_ realPower : 0|32@1- (1,0) [0|0] "W" Vector__XXX
+ SG_ apparentPower : 32|32@1+ (1,-2000000000) [0|0] "VA" Vector__XXX
+ SG_ realPower : 0|32@1+ (1,-2000000000) [0|0] "W" Vector__XXX
 
 BO_ 2566782462 PGN_65021_generatorPhaseCBasicAc: 8 Vector__XXX
  SG_ acRmsCurrent : 48|16@1+ (1,0) [0|0] "A" Vector__XXX
@@ -234,12 +234,12 @@ BO_ 2566782462 PGN_65021_generatorPhaseCBasicAc: 8 Vector__XXX
 BO_ 2566782718 PGN_65022_generatorPhaseBAcReact: 8 Vector__XXX
  SG_ reserved : 50|14@1+ (1,0) [0|0] "" Vector__XXX
  SG_ powerFactorLagging : 48|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ powerFactor : 32|16@1+ (6.103515625e-05,0) [0|0] "Cos Phi" Vector__XXX
- SG_ reactivePower : 0|32@1- (1,0) [0|0] "VAR" Vector__XXX
+ SG_ powerFactor : 32|16@1+ (6.103515625e-05,-1) [0|0] "Cos Phi" Vector__XXX
+ SG_ reactivePower : 0|32@1+ (1,-2000000000) [0|0] "VAR" Vector__XXX
 
 BO_ 2566782974 PGN_65023_generatorPhaseBAcPower: 8 Vector__XXX
- SG_ apparentPower : 32|32@1- (1,0) [0|0] "VA" Vector__XXX
- SG_ realPower : 0|32@1- (1,0) [0|0] "W" Vector__XXX
+ SG_ apparentPower : 32|32@1+ (1,-2000000000) [0|0] "VA" Vector__XXX
+ SG_ realPower : 0|32@1+ (1,-2000000000) [0|0] "W" Vector__XXX
 
 BO_ 2566783230 PGN_65024_generatorPhaseBBasicAc: 8 Vector__XXX
  SG_ acRmsCurrent : 48|16@1+ (1,0) [0|0] "A" Vector__XXX
@@ -250,12 +250,12 @@ BO_ 2566783230 PGN_65024_generatorPhaseBBasicAc: 8 Vector__XXX
 BO_ 2566783486 PGN_65025_generatorPhaseAAcReact: 8 Vector__XXX
  SG_ reserved : 50|14@1+ (1,0) [0|0] "" Vector__XXX
  SG_ powerFactorLagging : 48|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ powerFactor : 32|16@1+ (6.103515625e-05,0) [0|0] "Cos Phi" Vector__XXX
- SG_ reactivePower : 0|32@1- (1,0) [0|0] "VAR" Vector__XXX
+ SG_ powerFactor : 32|16@1+ (6.103515625e-05,-1) [0|0] "Cos Phi" Vector__XXX
+ SG_ reactivePower : 0|32@1+ (1,-2000000000) [0|0] "VAR" Vector__XXX
 
 BO_ 2566783742 PGN_65026_generatorPhaseAAcPower: 8 Vector__XXX
- SG_ apparentPower : 32|32@1- (1,0) [0|0] "VA" Vector__XXX
- SG_ realPower : 0|32@1- (1,0) [0|0] "W" Vector__XXX
+ SG_ apparentPower : 32|32@1+ (1,-2000000000) [0|0] "VA" Vector__XXX
+ SG_ realPower : 0|32@1+ (1,-2000000000) [0|0] "W" Vector__XXX
 
 BO_ 2566783998 PGN_65027_generatorPhaseABasicAc: 8 Vector__XXX
  SG_ acRmsCurrent : 48|16@1+ (1,0) [0|0] "A" Vector__XXX
@@ -266,12 +266,12 @@ BO_ 2566783998 PGN_65027_generatorPhaseABasicAc: 8 Vector__XXX
 BO_ 2566784254 PGN_65028_generatorTotalAcReacti: 8 Vector__XXX
  SG_ reserved : 50|14@1+ (1,0) [0|0] "" Vector__XXX
  SG_ powerFactorLagging : 48|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ powerFactor : 32|16@1+ (6.103515625e-05,0) [0|0] "Cos Phi" Vector__XXX
- SG_ reactivePower : 0|32@1- (1,0) [0|0] "VAR" Vector__XXX
+ SG_ powerFactor : 32|16@1+ (6.103515625e-05,-1) [0|0] "Cos Phi" Vector__XXX
+ SG_ reactivePower : 0|32@1+ (1,-2000000000) [0|0] "VAR" Vector__XXX
 
 BO_ 2566784510 PGN_65029_generatorTotalAcPower: 8 Vector__XXX
- SG_ apparentPower : 32|32@1- (1,0) [0|0] "VA" Vector__XXX
- SG_ realPower : 0|32@1- (1,0) [0|0] "W" Vector__XXX
+ SG_ apparentPower : 32|32@1+ (1,-2000000000) [0|0] "VA" Vector__XXX
+ SG_ realPower : 0|32@1+ (1,-2000000000) [0|0] "W" Vector__XXX
 
 BO_ 2566784766 PGN_65030_generatorAverageBasicA: 8 Vector__XXX
  SG_ acRmsCurrent : 48|16@1+ (1,0) [0|0] "A" Vector__XXX
@@ -1284,9 +1284,9 @@ BO_ 2582905854 PGN_128003_electricEnergyStorage: 8 Vector__XXX
  SG_ reserved : 48|16@1+ (1,0) [0|0] "" Vector__XXX
  SG_ batteryCurrent : 32|16@1- (0.1,0) [0|0] "A" Vector__XXX
  SG_ batteryVoltage : 16|16@1+ (0.1,0) [0|0] "V" Vector__XXX
- SG_ batteryError : 12|4@1+ (1,0) [0|0] "" Vector__XXX
- SG_ isolationStatus : 10|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ batteryStatus : 8|2@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ batteryError : 14|2@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ isolationStatus : 12|2@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ batteryStatus : 8|4@1+ (1,0) [0|0] "" Vector__XXX
  SG_ energyStorageIdentifier : 0|8@1+ (1,0) [0|0] "" Vector__XXX
 
 BO_ 2582906622 PGN_128006_thrusterControlStatus: 8 Vector__XXX
@@ -3051,34 +3051,34 @@ VAL_ 2582715134 source 0 "Manual" 1 "Automatic Chart" 2 "Automatic Table" 3 "Aut
 VAL_ 2582774014 instance 0 "Single Engine or Dual Engine Port" 1 "Dual Engine Starboard" ;
 VAL_ 2582775294 transmissionGear 0 "Forward" 1 "Neutral" 2 "Reverse" ;
 VAL_ 2582775294 instance 0 "Single Engine or Dual Engine Port" 1 "Dual Engine Starboard" ;
-VAL_ 2582777342 indicator28 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator27 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator26 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator25 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator24 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator23 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator22 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator21 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator20 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator19 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator18 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator17 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator16 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator15 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator14 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator13 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator12 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator11 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator10 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator9 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator8 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator7 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator6 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator5 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator4 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator3 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator2 0 "Off" 1 "On" ;
-VAL_ 2582777342 indicator1 0 "Off" 1 "On" ;
+VAL_ 2582777342 indicator28 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator27 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator26 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator25 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator24 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator23 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator22 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator21 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator20 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator19 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator18 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator17 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator16 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator15 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator14 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator13 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator12 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator11 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator10 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator9 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator8 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator7 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator6 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator5 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator4 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator3 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator2 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2582777342 indicator1 0 "Off" 1 "On" 2 "Error" ;
 VAL_ 2582777598 switch28 0 "Off" 1 "On" 2 "Reserved" 3 "Take no action (no change)" ;
 VAL_ 2582777598 switch27 0 "Off" 1 "On" 2 "Reserved" 3 "Take no action (no change)" ;
 VAL_ 2582777598 switch26 0 "Off" 1 "On" 2 "Reserved" 3 "Take no action (no change)" ;
@@ -3113,17 +3113,19 @@ VAL_ 2582841086 lowDcVoltageState 0 "Good" 1 "Warning" 2 "Error" ;
 VAL_ 2582841086 overloadState 0 "Good" 1 "Warning" 2 "Error" ;
 VAL_ 2582841086 temperatureState 0 "Good" 1 "Warning" 2 "Error" ;
 VAL_ 2582841086 operatingState 0 "Off" 1 "Low Power Mode" 2 "Fault" 3 "Bulk" 4 "Absorption" 5 "Float" 6 "Storage" 7 "Equalize" 8 "Pass thru" 9 "Inverting" 10 "Assisting" ;
+VAL_ 2582905854 batteryError 0 "Normal operation" 1 "Error" ;
+VAL_ 2582905854 batteryStatus 0 "Normal operation" 1 "Pre-charge" 2 "Connected" 3 "Storage" 4 "Balancing" ;
 VAL_ 2582906622 retractControl 0 "Off" 1 "Extend" 2 "Retract" ;
-VAL_ 2582906622 powerEnabled 0 "Off" 1 "On" ;
+VAL_ 2582906622 powerEnabled 0 "Off" 1 "On" 2 "Error" ;
 VAL_ 2582906622 directionControl 0 "Off" 1 "Ready" 2 "To Port" 3 "To Starboard" ;
 VAL_ 2582906878 motorType 0 "12VDC" 1 "24VDC" 2 "48VDC" 3 "24VAC" 4 "Hydraulic" ;
 VAL_ 2582971390 speedWaterReferencedType 0 "Paddle wheel" 1 "Pitot tube" 2 "Doppler" 3 "Correlation (ultra sound)" 4 "Electro Magnetic" ;
-VAL_ 2583103742 anchorLight 0 "Off" 1 "On" ;
-VAL_ 2583103742 deckAndAnchorWash 0 "Off" 1 "On" ;
-VAL_ 2583103742 mechanicalLock 0 "Off" 1 "On" ;
-VAL_ 2583103742 powerEnable 0 "Off" 1 "On" ;
+VAL_ 2583103742 anchorLight 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2583103742 deckAndAnchorWash 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2583103742 mechanicalLock 0 "Off" 1 "On" 2 "Error" ;
+VAL_ 2583103742 powerEnable 0 "Off" 1 "On" 2 "Error" ;
 VAL_ 2583103742 speedControlType 0 "Single speed" 1 "Dual speed" 2 "Proportional speed" ;
-VAL_ 2583103742 anchorDockingControl 0 "Off" 1 "On" ;
+VAL_ 2583103742 anchorDockingControl 0 "Off" 1 "On" 2 "Error" ;
 VAL_ 2583103742 windlassDirectionControl 0 "Off" 1 "Down" 2 "Up" ;
 VAL_ 2583103998 anchorDockingStatus 0 "Not docked" 1 "Fully docked" ;
 VAL_ 2583103998 rodeTypeStatus 0 "Chain presently detected" 1 "Rope presently detected" ;

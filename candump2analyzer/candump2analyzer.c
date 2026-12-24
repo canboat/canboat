@@ -321,7 +321,7 @@ int main(int argc, char **argv)
       {
         format = FMT_4;
       }
-      else if (sscanf(p, "%07x %02hhx %02hhx %02hhx %02hhx", &currentTimeInt, u, u + 1, u + 2, u + 3) == 5)
+      else if (sscanf(p, "%07x %02hhx %02hhx %02hhx %02hhx %02x", &currentTimeInt, u, u + 1, u + 2, u + 3, &size) == 6)
       {
         format = FMT_5;
       }
@@ -390,6 +390,17 @@ int main(int argc, char **argv)
       }
       currentTime = pcanStartTime + currentTime / 1000.0; // ms offset -> absolute seconds
       pcanData    = p + pcanDataOff;
+    }
+
+    // The SocketCAN candump styles keep CAN_ERR_FLAG (0x20000000) on an error
+    // frame (candump -e, and pcap2candump.py from a capture made with error
+    // reporting). It holds controller state, not NMEA 2000 data, and the Rust
+    // readers skip it too. Other formats use the bits above 28 differently.
+    // Before the payload check: pretty candump -e appends "ERRORFRAME" after
+    // the bytes, which is not a malformed line.
+    if ((format == FMT_1 || format == FMT_2 || format == FMT_3 || format == FMT_7) && (canid & 0x20000000) != 0)
+    {
+      continue;
     }
 
     if ((format == FMT_1 || format == FMT_2 || format == FMT_7) && !bracketPayloadComplete(p, size))

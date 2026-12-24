@@ -1,0 +1,7 @@
+name: EES_EMPTY_STATUS
+kind: pair
+bits: 2
+values:
+  0: Discharge allowed
+  1: No discharge allowed
+  2: Error

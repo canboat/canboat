@@ -3,12 +3,12 @@
             The CANboat project
             NMEA 2000
             PGN documentation version
-            9.2.0.
+            10.1.0.
           </p><p>
                 This page covers NMEA 2000. Engines, gensets and transmissions often speak SAE J1939 instead; see
                 <a href="canboat-j1939.html">the SAE J1939 PGN documentation</a>. The data is also available as
                 <a href="canboat.xml">XML</a> and <a href="canboat.json">JSON</a>.
-              </p><h3>Copyright</h3><p class="xs">CANboat version v9.2.0
+              </p><h3>Copyright</h3><p class="xs">CANboat version v10.1.0
 
 (C) 2009-2026, Kees Verruijt, Harlingen, The Netherlands.
 For more information see https://github.com/canboat/canboat
@@ -502,7 +502,7 @@ limitations under the License.
             PGN 61184
             - Simnet: Keep Alive</h3><p>
               This PGN description applies when the following field(s) match:
-              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr></table></p><p>Addressed keep-alive a display sends to a device - for example a wireless masthead wind sensor - to keep it from entering NMEA 2000 sleep while its data is in use. The display renews it periodically and re-sends it when it boots. Usually only the request form is seen (empty Session/Status); the reply carries a status.</p><p>
+              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr></table></p><p>Addressed keep-alive a display sends to a device - for example a wireless masthead wind sensor - to keep it from entering NMEA 2000 sleep while its data is in use. The display renews it periodically and re-sends it when it boots. Usually only the request form is seen (empty Session/Status); the reply carries a status. A B&amp;G wind sensor (WS310, WS320) also answers it with a PGN 130845 Key Value Reply of key 3, its mast head unit offset.</p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
                 <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
             This
@@ -3353,9 +3353,11 @@ limitations under the License.
             PGN 65305
             - Simnet: Sailing Processor Status</h3><p>
               This PGN description applies when the following field(s) match:
-              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Report</td><td>23</td></tr></table></p><p>This PGN has been seen to be reported by a Sailing Processor.</p><p>
+              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Report</td><td>23</td></tr></table></p><p>Broadcast once a second by a B&amp;G sailing processor (Triton Edge, Hercules, H5000, H3000, WTP3). Flags is a little-endian 32-bit word. Bit 0 is set while the race timer runs, bits 2 and 3 while trip 1 and trip 2 are enabled. A B&amp;G Triton2 display reads bits 5 and 6 as "start line end position is fresh" (otherwise it shows the position as stale) and bit 8 as "do not damp water speed locally". Bits 4, 7, 9, 10 and 11 together tell which processor this is, by precedence: bit 9 = WTP3; else bit 11 = Hercules WTP if bit 7, Hercules if bit 4, otherwise Triton Edge; else bit 7 = H3000 - Hercules if bit 10, otherwise H5000 - Performance; else bit 4 = H5000 - Hercules; else bit 10 = H3000 - Hydra; otherwise H5000 - Hydra. Bit 1 and bits 12-31 are not used by the Triton2.</p><p>
+              For a detailed explanation see:
+              <a href="navico_alarms_and_commands.html">navico_alarms_and_commands.html</a></p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
-                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li></ul></p><p>
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li></ul></p><p>
             This
              single-frame 
             PGN is
@@ -3380,8 +3382,10 @@ limitations under the License.
                   Sailing Processor Status</td><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                       lookup
-                      <a href="#lookup-SIMNET_DEVICE_REPORT">SIMNET_DEVICE_REPORT</a></td><td>true</td></tr><tr><td>6</td><td>Data</td><td/><td/><td>32 bits
-                  <a href="#ft-BINARY">BINARY</a></td><td/></tr></table><h3 id="pgn-65306">0xFF1A:
+                      <a href="#lookup-SIMNET_DEVICE_REPORT">SIMNET_DEVICE_REPORT</a></td><td>true</td></tr><tr><td>6</td><td>Flags</td><td/><td><div class="xs">0 .. 4294967295</div></td><td>32 bits
+                  
+                      bitfield
+                      <a href="#lookupbit-SIMNET_SAILING_PROCESSOR_FLAGS">SIMNET_SAILING_PROCESSOR_FLAGS</a></td><td/></tr></table><h3 id="pgn-65306">0xFF1A:
             PGN 65306
             - BEP Marine: Proprietary PGN 65306</h3><p>
               This PGN description applies when the following field(s) match:
@@ -4197,10 +4201,10 @@ assignments here, the dongle remaps them.</p><p>
               The default priority (as observed in the field) is 6.
             
               It is normally transmitted every 100 milliseconds.
-            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Frame Counter, High Byte</td><td>High byte of a 16-bit (High&lt;&lt;8 | Low) counter; see PGN notes.</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Frame Counter, High Byte</td><td>High byte of a 16-bit (High&lt;&lt;8 | Low) counter; see PGN notes.</td><td><div class="xs">0 .. 255</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>2</td><td>Frame Counter, Low Byte</td><td>Low byte of a 16-bit (High&lt;&lt;8 | Low) counter; see PGN notes.</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>2</td><td>Frame Counter, Low Byte</td><td>Low byte of a 16-bit (High&lt;&lt;8 | Low) counter; see PGN notes.</td><td><div class="xs">0 .. 255</div></td><td>8 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>3</td><td>Speed Up</td><td/><td><div class="xs">0 .. 1</div></td><td>1 bits
@@ -8714,24 +8718,28 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-127491">0x1F203:
             PGN 127491
-            - Electric Energy Storage Status, Dynamic</h3><p>This PGN is used to provide electric propulsion motor status and relevant data.</p><p>
+            - Electric Energy Storage Status, Dynamic</h3><p>This PGN is used to provide the state of charge, temperatures and current limits of an electric energy storage such as a propulsion battery.</p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
-                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+                <ul><li>One or more of the lookup fields contain missing or incorrect values</li><li>The PGN has not been seen in any logfiles yet</li></ul></p><p>
             This
              fast-packet 
             PGN is
             15
             bytes long and contains 10 fields.
 
+            
+              The default priority (as observed in the field) is 7.
+            
+              It is normally transmitted every 1500 milliseconds.
             </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Energy Storage Identifier</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>State of Charge</td><td/><td><a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>State of Charge</td><td>Usable state of charge, not the physical state of charge</td><td>0.5 <a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 126</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>3</td><td>Time Remaining</td><td>Time remaining at current rate of discharge</td><td>60 <a href="#pq-DURATION">s</a><div class="xs">0 .. 3931920</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>3</td><td>Time Remaining</td><td>Positive is the time until empty at the current rate of discharge, negative the time until full</td><td>60 <a href="#pq-DURATION">s</a><div class="xs">-1966080 .. 1965840</div></td><td>16 bits
                   
-                        unsigned
+                        signed
                       <a href="#ft-DURATION">DURATION</a></td><td/></tr><tr><td>4</td><td>Highest Cell Temperature</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
@@ -8741,19 +8749,21 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Average Cell Temperature</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Max Discharge Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">-3276.8 .. 3276.4</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Max Discharge Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
                   
-                        signed
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Max Charge Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">-3276.8 .. 3276.4</div></td><td>16 bits
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Max Charge Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
                   
-                        signed
+                        unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Cooling System Status</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Heating System Status</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-127493">0x1F205:
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><p>
+              Source:
+              <a href="https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en">https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en</a></p><h3 id="pgn-127493">0x1F205:
             PGN 127493
             - Transmission Parameters, Dynamic</h3><p/><p>
                 This PGN is believed to be (nearly) fully reverse engineered and seems to work in most practical purposes.
@@ -8835,60 +8845,66 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                         unsigned
                       <a href="#ft-DURATION">DURATION</a></td><td/></tr></table><h3 id="pgn-127495">0x1F207:
             PGN 127495
-            - Electric Energy Storage Information</h3><p>This PGN is used to provide the status on power storage sources such as batteries.This PGN is new in v3.0 and has not been observed yet; field lengths and precisions are guesses.</p><p>
+            - Electric Energy Storage Information</h3><p>This PGN is used to provide the status on power storage sources such as batteries.</p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
-                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+                <ul><li>One or more of the lookup fields contain missing or incorrect values</li><li>The PGN has not been seen in any logfiles yet</li></ul></p><p>
             This
              fast-packet 
             PGN is
-            21
+            19
             bytes long and contains 16 fields.
 
+            
+              The default priority (as observed in the field) is 6.
+            
+              It is normally transmitted every 3000 milliseconds.
             </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Energy Storage Identifier</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>Motor Type</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>Energy Storage Mode</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                  
+                      lookup
+                      <a href="#lookup-EES_STORAGE_MODE">EES_STORAGE_MODE</a></td><td/></tr><tr><td>3</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>4</td><td>Storage Chemistry/Conversion</td><td/><td><div class="xs">0 .. 4092</div></td><td>12 bits
+                  
+                      lookup
+                      <a href="#lookup-EES_CHEMISTRY">EES_CHEMISTRY</a></td><td/></tr><tr><td>5</td><td>Maximum Temperature Derating</td><td>Temperature above which performance is reduced</td><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>3</td><td>Reserved</td><td/><td/><td>4 bits
-                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>4</td><td>Storage Chemistry/Conversion</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Maximum Temperature Shut Off</td><td>Temperature above which the storage is disabled</td><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Maximum Temperature Derating</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Minimum Temperature Derating</td><td>Temperature below which performance is reduced</td><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Maximum Temperature Shut Off</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Minimum Temperature Shut Off</td><td>Temperature below which the storage is disabled</td><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Minimum Temperature Derating</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Usable Battery Energy</td><td>Usable energy at full charge; may decrease over the life of the battery</td><td>0.1 <a href="#pq-ELECTRICAL_ENERGY">kWh</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Minimum Temperature Shut Off</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>State of Health</td><td>Remaining service life; 0% means replacement is recommended</td><td>0.5 <a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 126</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Usable Battery Energy</td><td/><td><a href="#pq-ELECTRICAL_ENERGY">kWh</a><div class="xs">0 .. 4294967292</div></td><td>32 bits
-                  
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>State of Health</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
-                  
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Battery Cycle Counter</td><td/><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Battery Cycle Counter</td><td>The number of discharge cycles</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>12</td><td>Battery Full Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
                   
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>13</td><td>Battery Empty Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      lookup
+                      <a href="#lookup-EES_FULL_STATUS">EES_FULL_STATUS</a></td><td/></tr><tr><td>13</td><td>Battery Empty Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                  
+                      lookup
+                      <a href="#lookup-EES_EMPTY_STATUS">EES_EMPTY_STATUS</a></td><td/></tr><tr><td>14</td><td>Reserved</td><td/><td/><td>4 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>15</td><td>Maximum Charge (SOC)</td><td>State of charge above which the BMS prevents further charging</td><td>0.5 <a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 126</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>14</td><td>Reserved</td><td/><td/><td>4 bits
-                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>15</td><td>Maximum Charge (SOC)</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>16</td><td>Minimum Charge (SOC)</td><td>State of charge below which the BMS prevents further discharge</td><td>0.5 <a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 126</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>16</td><td>Minimum Charge (SOC)</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
-                  
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-127496">0x1F208:
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><p>
+              Source:
+              <a href="https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en">https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en</a></p><h3 id="pgn-127496">0x1F208:
             PGN 127496
             - Trip Parameters, Vessel</h3><p/><p>
                 This PGN is believed to be (nearly) fully reverse engineered and seems to work in most practical purposes.
@@ -9517,10 +9533,10 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                       <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>Battery Instance</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>3</td><td>Charger Enable/Disable</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>3</td><td>Charger Enable/Disable</td><td/><td><div class="xs">0 .. 3</div></td><td>2 bits
                   
                       lookup
-                      <a href="#lookup-OFF_ON">OFF_ON</a></td><td/></tr><tr><td>4</td><td>Reserved</td><td/><td/><td>6 bits
+                      <a href="#lookup-OFF_ON_CONTROL">OFF_ON_CONTROL</a></td><td/></tr><tr><td>4</td><td>Reserved</td><td/><td/><td>6 bits
                   <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>5</td><td>Charge Current Limit</td><td/><td><a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
@@ -9533,13 +9549,13 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                       <a href="#lookup-CHARGER_MODE">CHARGER_MODE</a></td><td/></tr><tr><td>8</td><td>Estimated Temperature</td><td>If there is no battery temperature sensor the charger will use this field to steer the charging algorithm</td><td><div class="xs">0 .. 13</div></td><td>4 bits
                   
                       lookup
-                      <a href="#lookup-DEVICE_TEMP_STATE">DEVICE_TEMP_STATE</a></td><td/></tr><tr><td>9</td><td>Equalize One Time Enable/Disable</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      <a href="#lookup-DEVICE_TEMP_STATE">DEVICE_TEMP_STATE</a></td><td/></tr><tr><td>9</td><td>Equalize One Time Enable/Disable</td><td/><td><div class="xs">0 .. 3</div></td><td>2 bits
                   
                       lookup
-                      <a href="#lookup-OFF_ON">OFF_ON</a></td><td/></tr><tr><td>10</td><td>Over Charge Enable/Disable</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      <a href="#lookup-OFF_ON_CONTROL">OFF_ON_CONTROL</a></td><td/></tr><tr><td>10</td><td>Over Charge Enable/Disable</td><td/><td><div class="xs">0 .. 3</div></td><td>2 bits
                   
                       lookup
-                      <a href="#lookup-OFF_ON">OFF_ON</a></td><td/></tr><tr><td>11</td><td>Equalize Time</td><td/><td>60 <a href="#pq-DURATION">s</a><div class="xs">0 .. 3931920</div></td><td>16 bits
+                      <a href="#lookup-OFF_ON_CONTROL">OFF_ON_CONTROL</a></td><td/></tr><tr><td>11</td><td>Equalize Time</td><td/><td>60 <a href="#pq-DURATION">s</a><div class="xs">0 .. 3931920</div></td><td>16 bits
                   
                         unsigned
                       <a href="#ft-DURATION">DURATION</a></td><td/></tr></table><h3 id="pgn-127511">0x1F217:
@@ -9566,16 +9582,16 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                       <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>3</td><td>DC Instance</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>4</td><td>Inverter Enable/Disable</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>4</td><td>Inverter Enable/Disable</td><td/><td><div class="xs">0 .. 3</div></td><td>2 bits
                   
                       lookup
-                      <a href="#lookup-OFF_ON">OFF_ON</a></td><td/></tr><tr><td>5</td><td>Inverter Mode</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
+                      <a href="#lookup-OFF_ON_CONTROL">OFF_ON_CONTROL</a></td><td/></tr><tr><td>5</td><td>Inverter Mode</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
                   
                       lookup
-                      <a href="#lookup-INVERTER_MODE">INVERTER_MODE</a></td><td/></tr><tr><td>6</td><td>Load Sense Enable/Disable</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      <a href="#lookup-INVERTER_MODE">INVERTER_MODE</a></td><td/></tr><tr><td>6</td><td>Load Sense Enable/Disable</td><td/><td><div class="xs">0 .. 3</div></td><td>2 bits
                   
                       lookup
-                      <a href="#lookup-OFF_ON">OFF_ON</a></td><td/></tr><tr><td>7</td><td>Load Sense Power Threshold</td><td/><td><a href="#pq-ELECTRICAL_POWER">W</a><div class="xs">0 .. 65532</div></td><td>16 bits
+                      <a href="#lookup-OFF_ON_CONTROL">OFF_ON_CONTROL</a></td><td/></tr><tr><td>7</td><td>Load Sense Power Threshold</td><td/><td><a href="#pq-ELECTRICAL_POWER">W</a><div class="xs">0 .. 65532</div></td><td>16 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Load Sense Interval</td><td/><td>0.01 <a href="#pq-DURATION">s</a><div class="xs">0 .. 655.32</div></td><td>16 bits
@@ -9967,33 +9983,39 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
             PGN 128003
             - Electric Energy Storage Status, Rapid Update</h3><p>Electric Energy Storage Status message provides important energy storage information global at a rapid update rate.</p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
-                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+                <ul><li>One or more of the lookup fields contain missing or incorrect values</li><li>The PGN has not been seen in any logfiles yet</li></ul></p><p>
             This
              single-frame 
             PGN is
             8
             bytes long and contains 7 fields.
 
+            
+              The default priority (as observed in the field) is 5.
+            
+              It is normally transmitted every 500 milliseconds.
             </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Energy Storage Identifier</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>2</td><td>Battery Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>Battery Status</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
+                  
+                      lookup
+                      <a href="#lookup-EES_BATTERY_STATUS">EES_BATTERY_STATUS</a></td><td/></tr><tr><td>3</td><td>Isolation Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>3</td><td>Isolation Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>4</td><td>Battery Error</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
                   
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>4</td><td>Battery Error</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
-                  
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Battery Voltage</td><td/><td>0.1 <a href="#pq-POTENTIAL_DIFFERENCE">V</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
+                      lookup
+                      <a href="#lookup-EES_BATTERY_ERROR">EES_BATTERY_ERROR</a></td><td/></tr><tr><td>5</td><td>Battery Voltage</td><td/><td>0.1 <a href="#pq-POTENTIAL_DIFFERENCE">V</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Battery Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">-3276.8 .. 3276.4</div></td><td>16 bits
                   
                         signed
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Reserved</td><td/><td/><td>16 bits
-                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-128006">0x1F406:
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><p>
+              Source:
+              <a href="https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en">https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en</a></p><h3 id="pgn-128006">0x1F406:
             PGN 128006
             - Thruster Control Status</h3><p/><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
@@ -19999,9 +20021,9 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Data</td><td/><td/><td>32 bits
                   <a href="#ft-BINARY">BINARY</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
             PGN 130822
-            - Navico: UDB Database, Object Dump</h3><p>
+            - Navico: UDB Database, Settings Dump</h3><p>
               This PGN description applies when the following field(s) match:
-              <table><tr><td>Manufacturer Code</td><td>275</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command</td><td>6</td></tr></table></p><p>Verbose dump (Command 6) of a source-selection object: it carries the same Value and Token as the Command 1 report for the object, followed by a list of every data type the object covers and the selected source for each. Each record is a length, a constant class byte, a data-type id and the selected source's value.</p><p>
+              <table><tr><td>Manufacturer Code</td><td>275</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command</td><td>6</td></tr><tr><td>Section</td><td>10</td></tr></table></p><p>Object Dump (Command 6) of Section 10, Item 1: the settings object that the Command 3 Configuration Set updates one record at a time. A B&amp;G H5000 CPU broadcasts it about once a minute. The records carry no id: record n holds Source Setting Id n (NAVICO_SOURCE_SETTING_ID), so records 17 to 22 are the wind and boat speed sources (a count, or a source's 64-bit NMEA 2000 NAME) and record 24 is the true wind direction damping. On an H5000 the other records hold boat settings, mostly as 32-bit floats; by value, record 0 matches the GPS offset from the center line, 1 the GPS to bow distance, 3 the leeway coefficient, 7 the mast height, 13 the boat length and 14 the boat speed calibration distance.</p><p>
               For a detailed explanation see:
               <a href="navico_udb.html">navico_udb.html</a></p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
@@ -20016,7 +20038,7 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
             
         The 4 fields starting at field 
         13 
-        (with name "Length")
+        (with name "Flag")
         form repeating set 1. The set is repeated until there is no more data in the PGN.
       
               The default priority (as observed in the field) is 3.
@@ -20040,10 +20062,11 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                   <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Address</td><td>Part of the object address</td><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Section</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Section</td><td>10:
+                  </td><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Item</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>9</td><td>Item</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Object Value</td><td>Current value (A); 0xFC00 means no value</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
@@ -20053,16 +20076,14 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                   <a href="#ft-BINARY">BINARY</a></td><td/></tr><tr><td>12</td><td>Token</td><td>Per-object identity/CRC-like token (B), constant per object</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr class="repeatmarker"><td class="repeating">13<div>Set 1</div></td><td>Length</td><td>Bytes following in this record: a class byte, a 16-bit data-type id and the value</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr class="repeatmarker"><td class="repeating">13<div>Set 1</div></td><td>Flag</td><td>Always 1</td><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-DYNAMIC_FIELD_LENGTH">DYNAMIC_FIELD_LENGTH</a></td><td/></tr><tr><td class="repeating">14<div>Set 1</div></td><td>Class</td><td>Record class, always 0x02</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">14<div>Set 1</div></td><td>Reserved</td><td/><td/><td>8 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td class="repeating">15<div>Set 1</div></td><td>Length</td><td>Byte length of the Value field that follows</td><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">15<div>Set 1</div></td><td>Data Type</td><td/><td><div class="xs">0 .. 65532</div></td><td>16 bits
-                  
-                      lookup
-                      <a href="#lookup-NAVICO_DATA_TYPE">NAVICO_DATA_TYPE</a></td><td/></tr><tr><td class="repeating">16<div>Set 1</div></td><td>Value</td><td>Tagged value for this data type. When a source is set it is a NAME wrapper (0x0A 0x00 followed by the source's 64-bit NMEA 2000 NAME and a 0xFF terminator); a single 0x00 byte means none/auto; other data types carry small typed values.</td><td> </td><td>
+                      <a href="#ft-DYNAMIC_FIELD_LENGTH">DYNAMIC_FIELD_LENGTH</a></td><td/></tr><tr><td class="repeating">16<div>Set 1</div></td><td>Value</td><td>The value of the setting this record's position selects; a 32-bit float, a 1-byte count or flag, or a 64-bit NMEA 2000 NAME.</td><td> </td><td>
                     Variable length
                   <a href="#ft-DYNAMIC_FIELD_VALUE">DYNAMIC_FIELD_VALUE</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
             PGN 130822
@@ -20246,6 +20267,81 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>29</td><td>Output 7 Unknown Flags (Bits 10-15)</td><td/><td/><td>6 bits
                   <a href="#ft-BINARY">BINARY</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
             PGN 130822
+            - Navico: UDB Database, Table Dump</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>275</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command</td><td>6</td></tr><tr><td>Section</td><td>11</td></tr></table></p><p>Object Dump (Command 6) of Section 11, which holds tables of 32-bit floats; a B&amp;G H5000 CPU broadcasts Sections 11 to 15 and 18 about once a minute. After the Token come one or more tables until the data runs out, each a 16-bit count followed by that many records of a length byte (4) and a 32-bit float. Sections 11 to 14 and 18 hold tables of 7 values, which look like wind and boat speed correction tables; Section 15 holds tables of 22 values, and the H5000 cuts its dump off at the 223-byte Fast Packet maximum.</p><p>
+              For a detailed explanation see:
+              <a href="navico_udb.html">navico_udb.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            
+              at least 14
+            bytes long and contains 15 fields.
+
+            
+        The 3 fields starting at field 
+        13 
+        (with name "Count")
+        form repeating set 1. The set is repeated until there is no more data in the PGN.
+      
+        The 2 fields starting at field 
+        14 
+        (with name "Length")
+        form repeating set 2. The set is repeated <i>n</i> times, where <i>n</i> is determined by the value of field 
+        13 
+        (with name "Count".)
+      
+        Set 2 lies inside set 1: it is repeated in full within each repetition of set 1.
+      
+              The default priority (as observed in the field) is 3.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>275:
+                  Navico</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Marker</td><td>Always 0xFF</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Command</td><td>6:
+                  Object Dump</td><td><div class="xs">0 .. 61</div></td><td>6 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>6</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Address</td><td>Part of the object address</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Section</td><td>11:
+                  </td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>9</td><td>Item</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Object Value</td><td>Current value (A); 0xFC00 means no value</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Sub</td><td>Sub-index and auxiliary bytes</td><td/><td>24 bits
+                  <a href="#ft-BINARY">BINARY</a></td><td/></tr><tr><td>12</td><td>Token</td><td>Per-object identity/CRC-like token (B), constant per object</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr class="repeatmarker"><td class="repeating">13<div>Set 1</div></td><td>Count</td><td>Number of values in this table</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">14<div>Set 1</div><div>Set 2</div></td><td>Length</td><td>Always 4</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">15<div>Set 1</div><div>Set 2</div></td><td>Value</td><td/><td><div class="xs">-2147483648 .. 2147483644</div></td><td>32 bits
+                  
+                        signed
+                      <a href="#ft-FLOAT">FLOAT</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
+            PGN 130822
             - Mercury: Engine Telemetry, Low Speed</h3><p>
               This PGN description applies when the following field(s) match:
               <table><tr><td>Manufacturer Code</td><td>144</td></tr><tr><td>Industry Code</td><td>4</td></tr></table></p><p>Low-speed engine telemetry broadcast by Mercury engine gateways. Carries the malfunction-indicator (check-engine) state, intake-air and exhaust-gas temperatures (raw, Mercury-specific scaling), a 'GPL' fraction (raw / 128) and an engine run-state code. This is a flat fixed record, unrelated to the Navico and BEP variants of this PGN number; the manufacturer code in the first two bytes is the only disambiguator. Observed on live engine networks.</p><p>
@@ -20284,7 +20380,449 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Engine State</td><td>Raw engine run-state code</td><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-130823">0x1FF07:
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
+            PGN 130822
+            - Navico: UDB Database, Table Dump</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>275</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command</td><td>6</td></tr><tr><td>Section</td><td>12</td></tr></table></p><p>Object Dump (Command 6) of Section 12, which holds tables of 32-bit floats; a B&amp;G H5000 CPU broadcasts Sections 11 to 15 and 18 about once a minute. After the Token come one or more tables until the data runs out, each a 16-bit count followed by that many records of a length byte (4) and a 32-bit float. Sections 11 to 14 and 18 hold tables of 7 values, which look like wind and boat speed correction tables; Section 15 holds tables of 22 values, and the H5000 cuts its dump off at the 223-byte Fast Packet maximum.</p><p>
+              For a detailed explanation see:
+              <a href="navico_udb.html">navico_udb.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            
+              at least 14
+            bytes long and contains 15 fields.
+
+            
+        The 3 fields starting at field 
+        13 
+        (with name "Count")
+        form repeating set 1. The set is repeated until there is no more data in the PGN.
+      
+        The 2 fields starting at field 
+        14 
+        (with name "Length")
+        form repeating set 2. The set is repeated <i>n</i> times, where <i>n</i> is determined by the value of field 
+        13 
+        (with name "Count".)
+      
+        Set 2 lies inside set 1: it is repeated in full within each repetition of set 1.
+      
+              The default priority (as observed in the field) is 3.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>275:
+                  Navico</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Marker</td><td>Always 0xFF</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Command</td><td>6:
+                  Object Dump</td><td><div class="xs">0 .. 61</div></td><td>6 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>6</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Address</td><td>Part of the object address</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Section</td><td>12:
+                  </td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>9</td><td>Item</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Object Value</td><td>Current value (A); 0xFC00 means no value</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Sub</td><td>Sub-index and auxiliary bytes</td><td/><td>24 bits
+                  <a href="#ft-BINARY">BINARY</a></td><td/></tr><tr><td>12</td><td>Token</td><td>Per-object identity/CRC-like token (B), constant per object</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr class="repeatmarker"><td class="repeating">13<div>Set 1</div></td><td>Count</td><td>Number of values in this table</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">14<div>Set 1</div><div>Set 2</div></td><td>Length</td><td>Always 4</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">15<div>Set 1</div><div>Set 2</div></td><td>Value</td><td/><td><div class="xs">-2147483648 .. 2147483644</div></td><td>32 bits
+                  
+                        signed
+                      <a href="#ft-FLOAT">FLOAT</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
+            PGN 130822
+            - Navico: UDB Database, Table Dump</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>275</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command</td><td>6</td></tr><tr><td>Section</td><td>13</td></tr></table></p><p>Object Dump (Command 6) of Section 13, which holds tables of 32-bit floats; a B&amp;G H5000 CPU broadcasts Sections 11 to 15 and 18 about once a minute. After the Token come one or more tables until the data runs out, each a 16-bit count followed by that many records of a length byte (4) and a 32-bit float. Sections 11 to 14 and 18 hold tables of 7 values, which look like wind and boat speed correction tables; Section 15 holds tables of 22 values, and the H5000 cuts its dump off at the 223-byte Fast Packet maximum.</p><p>
+              For a detailed explanation see:
+              <a href="navico_udb.html">navico_udb.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            
+              at least 14
+            bytes long and contains 15 fields.
+
+            
+        The 3 fields starting at field 
+        13 
+        (with name "Count")
+        form repeating set 1. The set is repeated until there is no more data in the PGN.
+      
+        The 2 fields starting at field 
+        14 
+        (with name "Length")
+        form repeating set 2. The set is repeated <i>n</i> times, where <i>n</i> is determined by the value of field 
+        13 
+        (with name "Count".)
+      
+        Set 2 lies inside set 1: it is repeated in full within each repetition of set 1.
+      
+              The default priority (as observed in the field) is 3.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>275:
+                  Navico</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Marker</td><td>Always 0xFF</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Command</td><td>6:
+                  Object Dump</td><td><div class="xs">0 .. 61</div></td><td>6 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>6</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Address</td><td>Part of the object address</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Section</td><td>13:
+                  </td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>9</td><td>Item</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Object Value</td><td>Current value (A); 0xFC00 means no value</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Sub</td><td>Sub-index and auxiliary bytes</td><td/><td>24 bits
+                  <a href="#ft-BINARY">BINARY</a></td><td/></tr><tr><td>12</td><td>Token</td><td>Per-object identity/CRC-like token (B), constant per object</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr class="repeatmarker"><td class="repeating">13<div>Set 1</div></td><td>Count</td><td>Number of values in this table</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">14<div>Set 1</div><div>Set 2</div></td><td>Length</td><td>Always 4</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">15<div>Set 1</div><div>Set 2</div></td><td>Value</td><td/><td><div class="xs">-2147483648 .. 2147483644</div></td><td>32 bits
+                  
+                        signed
+                      <a href="#ft-FLOAT">FLOAT</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
+            PGN 130822
+            - Navico: UDB Database, Table Dump</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>275</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command</td><td>6</td></tr><tr><td>Section</td><td>14</td></tr></table></p><p>Object Dump (Command 6) of Section 14, which holds tables of 32-bit floats; a B&amp;G H5000 CPU broadcasts Sections 11 to 15 and 18 about once a minute. After the Token come one or more tables until the data runs out, each a 16-bit count followed by that many records of a length byte (4) and a 32-bit float. Sections 11 to 14 and 18 hold tables of 7 values, which look like wind and boat speed correction tables; Section 15 holds tables of 22 values, and the H5000 cuts its dump off at the 223-byte Fast Packet maximum.</p><p>
+              For a detailed explanation see:
+              <a href="navico_udb.html">navico_udb.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            
+              at least 14
+            bytes long and contains 15 fields.
+
+            
+        The 3 fields starting at field 
+        13 
+        (with name "Count")
+        form repeating set 1. The set is repeated until there is no more data in the PGN.
+      
+        The 2 fields starting at field 
+        14 
+        (with name "Length")
+        form repeating set 2. The set is repeated <i>n</i> times, where <i>n</i> is determined by the value of field 
+        13 
+        (with name "Count".)
+      
+        Set 2 lies inside set 1: it is repeated in full within each repetition of set 1.
+      
+              The default priority (as observed in the field) is 3.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>275:
+                  Navico</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Marker</td><td>Always 0xFF</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Command</td><td>6:
+                  Object Dump</td><td><div class="xs">0 .. 61</div></td><td>6 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>6</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Address</td><td>Part of the object address</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Section</td><td>14:
+                  </td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>9</td><td>Item</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Object Value</td><td>Current value (A); 0xFC00 means no value</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Sub</td><td>Sub-index and auxiliary bytes</td><td/><td>24 bits
+                  <a href="#ft-BINARY">BINARY</a></td><td/></tr><tr><td>12</td><td>Token</td><td>Per-object identity/CRC-like token (B), constant per object</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr class="repeatmarker"><td class="repeating">13<div>Set 1</div></td><td>Count</td><td>Number of values in this table</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">14<div>Set 1</div><div>Set 2</div></td><td>Length</td><td>Always 4</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">15<div>Set 1</div><div>Set 2</div></td><td>Value</td><td/><td><div class="xs">-2147483648 .. 2147483644</div></td><td>32 bits
+                  
+                        signed
+                      <a href="#ft-FLOAT">FLOAT</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
+            PGN 130822
+            - Navico: UDB Database, Table Dump</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>275</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command</td><td>6</td></tr><tr><td>Section</td><td>15</td></tr></table></p><p>Object Dump (Command 6) of Section 15, which holds tables of 32-bit floats; a B&amp;G H5000 CPU broadcasts Sections 11 to 15 and 18 about once a minute. After the Token come one or more tables until the data runs out, each a 16-bit count followed by that many records of a length byte (4) and a 32-bit float. Sections 11 to 14 and 18 hold tables of 7 values, which look like wind and boat speed correction tables; Section 15 holds tables of 22 values, and the H5000 cuts its dump off at the 223-byte Fast Packet maximum.</p><p>
+              For a detailed explanation see:
+              <a href="navico_udb.html">navico_udb.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            
+              at least 14
+            bytes long and contains 15 fields.
+
+            
+        The 3 fields starting at field 
+        13 
+        (with name "Count")
+        form repeating set 1. The set is repeated until there is no more data in the PGN.
+      
+        The 2 fields starting at field 
+        14 
+        (with name "Length")
+        form repeating set 2. The set is repeated <i>n</i> times, where <i>n</i> is determined by the value of field 
+        13 
+        (with name "Count".)
+      
+        Set 2 lies inside set 1: it is repeated in full within each repetition of set 1.
+      
+              The default priority (as observed in the field) is 3.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>275:
+                  Navico</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Marker</td><td>Always 0xFF</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Command</td><td>6:
+                  Object Dump</td><td><div class="xs">0 .. 61</div></td><td>6 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>6</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Address</td><td>Part of the object address</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Section</td><td>15:
+                  </td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>9</td><td>Item</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Object Value</td><td>Current value (A); 0xFC00 means no value</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Sub</td><td>Sub-index and auxiliary bytes</td><td/><td>24 bits
+                  <a href="#ft-BINARY">BINARY</a></td><td/></tr><tr><td>12</td><td>Token</td><td>Per-object identity/CRC-like token (B), constant per object</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr class="repeatmarker"><td class="repeating">13<div>Set 1</div></td><td>Count</td><td>Number of values in this table</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">14<div>Set 1</div><div>Set 2</div></td><td>Length</td><td>Always 4</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">15<div>Set 1</div><div>Set 2</div></td><td>Value</td><td/><td><div class="xs">-2147483648 .. 2147483644</div></td><td>32 bits
+                  
+                        signed
+                      <a href="#ft-FLOAT">FLOAT</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
+            PGN 130822
+            - Navico: UDB Database, Table Dump</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>275</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command</td><td>6</td></tr><tr><td>Section</td><td>18</td></tr></table></p><p>Object Dump (Command 6) of Section 18, which holds tables of 32-bit floats; a B&amp;G H5000 CPU broadcasts Sections 11 to 15 and 18 about once a minute. After the Token come one or more tables until the data runs out, each a 16-bit count followed by that many records of a length byte (4) and a 32-bit float. Sections 11 to 14 and 18 hold tables of 7 values, which look like wind and boat speed correction tables; Section 15 holds tables of 22 values, and the H5000 cuts its dump off at the 223-byte Fast Packet maximum.</p><p>
+              For a detailed explanation see:
+              <a href="navico_udb.html">navico_udb.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            
+              at least 14
+            bytes long and contains 15 fields.
+
+            
+        The 3 fields starting at field 
+        13 
+        (with name "Count")
+        form repeating set 1. The set is repeated until there is no more data in the PGN.
+      
+        The 2 fields starting at field 
+        14 
+        (with name "Length")
+        form repeating set 2. The set is repeated <i>n</i> times, where <i>n</i> is determined by the value of field 
+        13 
+        (with name "Count".)
+      
+        Set 2 lies inside set 1: it is repeated in full within each repetition of set 1.
+      
+              The default priority (as observed in the field) is 3.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>275:
+                  Navico</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Marker</td><td>Always 0xFF</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Command</td><td>6:
+                  Object Dump</td><td><div class="xs">0 .. 61</div></td><td>6 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>6</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Address</td><td>Part of the object address</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Section</td><td>18:
+                  </td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>9</td><td>Item</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Object Value</td><td>Current value (A); 0xFC00 means no value</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Sub</td><td>Sub-index and auxiliary bytes</td><td/><td>24 bits
+                  <a href="#ft-BINARY">BINARY</a></td><td/></tr><tr><td>12</td><td>Token</td><td>Per-object identity/CRC-like token (B), constant per object</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr class="repeatmarker"><td class="repeating">13<div>Set 1</div></td><td>Count</td><td>Number of values in this table</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">14<div>Set 1</div><div>Set 2</div></td><td>Length</td><td>Always 4</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">15<div>Set 1</div><div>Set 2</div></td><td>Value</td><td/><td><div class="xs">-2147483648 .. 2147483644</div></td><td>32 bits
+                  
+                        signed
+                      <a href="#ft-FLOAT">FLOAT</a></td><td/></tr></table><h3 id="pgn-130822">0x1FF06:
+            PGN 130822
+            - Navico: UDB Database, Object Dump</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>275</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command</td><td>6</td></tr></table></p><p>Verbose dump (Command 6) of a source-selection object: it carries the same Value and Token as the Command 1 report for the object, followed by a list of every data type the object covers and the selected source for each. Each record is a length, a constant class byte, a data-type id and the selected source's value.</p><p>
+              For a detailed explanation see:
+              <a href="navico_udb.html">navico_udb.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            
+              at least 14
+            bytes long and contains 16 fields.
+
+            
+        The 4 fields starting at field 
+        13 
+        (with name "Length")
+        form repeating set 1. The set is repeated until there is no more data in the PGN.
+      
+              The default priority (as observed in the field) is 3.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>275:
+                  Navico</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Marker</td><td>Always 0xFF</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Command</td><td>6:
+                  Object Dump</td><td><div class="xs">0 .. 61</div></td><td>6 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>6</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Address</td><td>Part of the object address</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Section</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Item</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Object Value</td><td>Current value (A); 0xFC00 means no value</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Sub</td><td>Sub-index and auxiliary bytes</td><td/><td>24 bits
+                  <a href="#ft-BINARY">BINARY</a></td><td/></tr><tr><td>12</td><td>Token</td><td>Per-object identity/CRC-like token (B), constant per object</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr class="repeatmarker"><td class="repeating">13<div>Set 1</div></td><td>Length</td><td>Bytes following in this record: a class byte, a 16-bit data-type id and the value</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-DYNAMIC_FIELD_LENGTH">DYNAMIC_FIELD_LENGTH</a></td><td/></tr><tr><td class="repeating">14<div>Set 1</div></td><td>Class</td><td>Record class, always 0x02</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td class="repeating">15<div>Set 1</div></td><td>Data Type</td><td/><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                  
+                      lookup
+                      <a href="#lookup-NAVICO_DATA_TYPE">NAVICO_DATA_TYPE</a></td><td/></tr><tr><td class="repeating">16<div>Set 1</div></td><td>Value</td><td>Tagged value for this data type. When a source is set it is a NAME wrapper (0x0A 0x00 followed by the source's 64-bit NMEA 2000 NAME and a 0xFF terminator); a single 0x00 byte means none/auto; other data types carry small typed values.</td><td> </td><td>
+                    Variable length
+                  <a href="#ft-DYNAMIC_FIELD_VALUE">DYNAMIC_FIELD_VALUE</a></td><td/></tr></table><h3 id="pgn-130823">0x1FF07:
             PGN 130823
             - Maretron: Proprietary Temperature High Range</h3><p>
               This PGN description applies when the following field(s) match:
@@ -20581,6 +21119,52 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                     Variable length
                   <a href="#ft-DYNAMIC_FIELD_VALUE">DYNAMIC_FIELD_VALUE</a></td><td/></tr></table><h3 id="pgn-130825">0x1FF09:
             PGN 130825
+            - Mercury: Active Trim Status</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>144</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Opcode</td><td>7</td></tr></table></p><p>Mercury command channel opcode 7: the Active Trim status report. Tried before the general Mercury
+command/response definition. Profiles run 0 to 4 and are shown to the user as 1 to 5; a higher profile
+trims more aggressively. The major profile is the average of the running profile, which can be changed
+underway.</p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            8
+            bytes long and contains 9 fields.
+
+            
+              The default priority (as observed in the field) is 7.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>144:
+                  Mercury Marine</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Opcode</td><td>7:
+                  Active Trim Status</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-MERCURY_COMMAND_OPCODE">MERCURY_COMMAND_OPCODE</a></td><td>true</td></tr><tr><td>5</td><td>Target Instance</td><td>Active Trim module the report is for; not available (0xFF) addresses all</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Configuration Mode</td><td>Whether an Active Trim module is detected, and if so whether it is in configuration mode</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-MERCURY_ACTIVE_TRIM_STATE">MERCURY_ACTIVE_TRIM_STATE</a></td><td/></tr><tr><td>7</td><td>Major Profile</td><td>0 .. 4, shown as profile 1 .. 5</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Running Profile</td><td>0 .. 4, shown as profile 1 .. 5</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Status Flags</td><td>Engaged clear = Off</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                      bitfield
+                      <a href="#lookupbit-MERCURY_ACTIVE_TRIM_STATUS">MERCURY_ACTIVE_TRIM_STATUS</a></td><td/></tr></table><h3 id="pgn-130825">0x1FF09:
+            PGN 130825
             - Maretron: Data Instance Channel Correlation</h3><p>
               This PGN description applies when the following field(s) match:
               <table><tr><td>Manufacturer Code</td><td>137</td></tr><tr><td>Industry Code</td><td>4</td></tr></table></p><p/><p>
@@ -20747,9 +21331,9 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
             PGN 130825
             - Mercury: Cruise Control Data</h3><p>
               This PGN description applies when the following field(s) match:
-              <table><tr><td>Manufacturer Code</td><td>144</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Opcode</td><td>4</td></tr></table></p><p>Opcode 4 (Cruise Control) sub-message of Mercury PGN 130825: engine instance, a cruise engagement/mode byte (0 = disengaged, 5 = engaged), and the cruise RPM and speed setpoints (0xFFFF = not available). Some payload bytes are not yet identified.</p><p>
+              <table><tr><td>Manufacturer Code</td><td>144</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Opcode</td><td>4</td></tr></table></p><p>Opcode 4 (Cruise Control) sub-message of Mercury PGN 130825: engine instance, a message type byte, the cruise RPM setpoint in 1 rpm steps and the cruise speed setpoint in 0.01 km/h steps (0xFFFF = not available). An RPM cruise command leaves the speed setpoint not available and a speed cruise command leaves the RPM setpoint not available. Some payload bytes are not yet identified.</p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
-                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
             This
              fast-packet 
             PGN is
@@ -20771,11 +21355,11 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                   Cruise Control</td><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                       lookup
-                      <a href="#lookup-MERCURY_COMMAND_OPCODE">MERCURY_COMMAND_OPCODE</a></td><td/></tr><tr><td>5</td><td>Engine Instance</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#lookup-MERCURY_COMMAND_OPCODE">MERCURY_COMMAND_OPCODE</a></td><td>true</td></tr><tr><td>5</td><td>Engine Instance</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Reserved</td><td/><td/><td>8 bits
-                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Cruise State</td><td>Cruise engagement/mode byte; 0 = disengaged, 5 = engaged</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>7</td><td>Cruise State</td><td>0 = disengaged, 1 = RPM cruise, 2 = Smart Tow, 3 = speed cruise, 5 = status update</td><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Cruise RPM Setpoint</td><td/><td>rpm<div class="xs">0 .. 65532</div></td><td>16 bits
@@ -20786,6 +21370,146 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Reserved</td><td/><td/><td>24 bits
                   <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130825">0x1FF09:
+            PGN 130825
+            - Mercury: Maintenance Reset Command</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>144</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Opcode</td><td>1</td></tr></table></p><p>Mercury command channel opcode 1: resets a maintenance item of one engine.
+Tried before the general Mercury command/response definition.</p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>One or more of the lookup fields contain missing or incorrect values</li><li>The PGN has not been seen in any logfiles yet</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            6
+            bytes long and contains 7 fields.
+
+            
+              The default priority (as observed in the field) is 7.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>144:
+                  Mercury Marine</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Opcode</td><td>1:
+                  Maintenance Reset Command</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-MERCURY_COMMAND_OPCODE">MERCURY_COMMAND_OPCODE</a></td><td>true</td></tr><tr><td>5</td><td>Engine Instance</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Item</td><td>Maintenance item</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Value</td><td>100 when sent by a display</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-130825">0x1FF09:
+            PGN 130825
+            - Mercury: Maintenance Reset Response</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>144</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Opcode</td><td>2</td></tr></table></p><p>Mercury command channel opcode 2: the answer to a Maintenance Reset Command.
+Tried before the general Mercury command/response definition.</p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>One or more of the lookup fields contain missing or incorrect values</li><li>The PGN has not been seen in any logfiles yet</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            6
+            bytes long and contains 7 fields.
+
+            
+              The default priority (as observed in the field) is 7.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>144:
+                  Mercury Marine</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Opcode</td><td>2:
+                  Maintenance Reset Response</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-MERCURY_COMMAND_OPCODE">MERCURY_COMMAND_OPCODE</a></td><td>true</td></tr><tr><td>5</td><td>Instance</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Item</td><td>Maintenance item, from the command</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>OK</td><td>Non-zero when the reset succeeded</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-130825">0x1FF09:
+            PGN 130825
+            - Mercury: Oil Level Check Command</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>144</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Opcode</td><td>12</td></tr></table></p><p>Mercury command channel opcode 12: asks for an oil level check of one engine.
+Tried before the general Mercury command/response definition.</p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The PGN has not been seen in any logfiles yet</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            4
+            bytes long and contains 5 fields.
+
+            
+              The default priority (as observed in the field) is 7.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>144:
+                  Mercury Marine</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Opcode</td><td>12:
+                  Oil Level Check Command</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-MERCURY_COMMAND_OPCODE">MERCURY_COMMAND_OPCODE</a></td><td>true</td></tr><tr><td>5</td><td>Engine Instance</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-130825">0x1FF09:
+            PGN 130825
+            - Mercury: Oil Level Reset Response</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>144</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Opcode</td><td>13</td></tr></table></p><p>Mercury command channel opcode 13. Tried before the general Mercury command/response definition.</p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The PGN has not been seen in any logfiles yet</li><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            7
+            bytes long and contains 6 fields.
+
+            
+              The default priority (as observed in the field) is 7.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>144:
+                  Mercury Marine</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Opcode</td><td>13:
+                  Oil Level Reset Response</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-MERCURY_COMMAND_OPCODE">MERCURY_COMMAND_OPCODE</a></td><td>true</td></tr><tr><td>5</td><td>Non-Zero Instance</td><td>1 when the engine instance is not 0, else 0</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Data</td><td/><td/><td>24 bits
+                  <a href="#ft-BINARY">BINARY</a></td><td/></tr></table><h3 id="pgn-130825">0x1FF09:
             PGN 130825
             - Mercury: Command/Response</h3><p>
               This PGN description applies when the following field(s) match:
@@ -23063,6 +23787,52 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                   <a href="#ft-SPARE">SPARE</a></td><td/></tr><tr><td>10</td><td>Reserved</td><td/><td/><td>32 bits
                   <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130850">0x1FF22:
             PGN 130850
+            - Simnet: Command AP Non Follow Up</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command Type</td><td>2</td></tr><tr><td>Event</td><td>13</td></tr></table></p><p>Non-follow-up (NFU) steering from a pilot keypad, in Standby: the rudder moves while the key is held. On a press the keypad sends this twice in a row, first with Direction 0xFF and then with the direction; on release it sends it once with 0xFF. Nothing is sent while the key is held. An autopilot addressed by it echoes each one on PGN 130851.</p><p>
+              For a detailed explanation see:
+              <a href="navico_alarms_and_commands.html">navico_alarms_and_commands.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            12
+            bytes long and contains 11 fields.
+
+            
+              The default priority (as observed in the field) is 2.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>1857:
+                  Simrad</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Address</td><td>NMEA 2000 address of commanded device</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-ADDRESS">ADDRESS</a></td><td/></tr><tr><td>5</td><td>Reserved</td><td/><td/><td>8 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>6</td><td>Network Group</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_NETWORK_GROUP">SIMNET_NETWORK_GROUP</a></td><td/></tr><tr><td>7</td><td>Command Type</td><td>2:
+                  Follow Up</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_EVENT_TYPE">SIMNET_EVENT_TYPE</a></td><td>true</td></tr><tr><td>8</td><td>Event</td><td>13:
+                  Non Follow Up mode</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_AP_EVENTS">SIMNET_AP_EVENTS</a></td><td/></tr><tr><td>9</td><td>Spare</td><td/><td/><td>8 bits
+                  <a href="#ft-SPARE">SPARE</a></td><td/></tr><tr><td>10</td><td>Direction</td><td>Left rudder (port) or Right rudder (starboard) while the key is pressed; 0xFF (shown as unknown) when it is released</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_DIRECTION">SIMNET_DIRECTION</a></td><td/></tr><tr><td>11</td><td>Reserved</td><td/><td/><td>24 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130850">0x1FF22:
+            PGN 130850
             - Simnet: Command AP Change Course</h3><p>
               This PGN description applies when the following field(s) match:
               <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command Type</td><td>10</td></tr><tr><td>Event</td><td>26</td></tr></table></p><p/><p>
@@ -23353,6 +24123,52 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>12</td><td>Reserved</td><td/><td/><td>8 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130851">0x1FF23:
+            PGN 130851
+            - Simnet: AP command Reply Non Follow Up</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Command Type</td><td>2</td></tr><tr><td>Event</td><td>13</td></tr></table></p><p>Reply emitted by the autopilot echoing a 130850 'Command AP Non Follow Up' that was addressed to it, 0.17 to 0.32 s later.</p><p>
+              For a detailed explanation see:
+              <a href="navico_alarms_and_commands.html">navico_alarms_and_commands.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The default transmission interval is not known</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            12
+            bytes long and contains 11 fields.
+
+            
+              The default priority (as observed in the field) is 7.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>1857:
+                  Simrad</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Address</td><td>NMEA 2000 address of the autopilot that ran the command</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-ADDRESS">ADDRESS</a></td><td/></tr><tr><td>5</td><td>Reserved</td><td/><td/><td>8 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>6</td><td>Network Group</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_NETWORK_GROUP">SIMNET_NETWORK_GROUP</a></td><td/></tr><tr><td>7</td><td>Command Type</td><td>2:
+                  Follow Up</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_EVENT_TYPE">SIMNET_EVENT_TYPE</a></td><td>true</td></tr><tr><td>8</td><td>Event</td><td>13:
+                  Non Follow Up mode</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_AP_EVENTS">SIMNET_AP_EVENTS</a></td><td/></tr><tr><td>9</td><td>Spare</td><td/><td/><td>8 bits
+                  <a href="#ft-SPARE">SPARE</a></td><td/></tr><tr><td>10</td><td>Direction</td><td>Left rudder (port) or Right rudder (starboard) while the key is pressed; 0xFF (shown as unknown) when it is released</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_DIRECTION">SIMNET_DIRECTION</a></td><td/></tr><tr><td>11</td><td>Reserved</td><td/><td/><td>24 bits
                   <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130851">0x1FF23:
             PGN 130851
             - Simnet: AP command Reply</h3><p>
@@ -24624,7 +25440,19 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>100</td><td>Fire</td></tr><tr><td>101</td><td>Flooding</td></tr><tr><td>102</td><td>Collision</td></tr><tr><td>103</td><td>Grounding</td></tr><tr><td>104</td><td>Listing</td></tr><tr><td>105</td><td>Sinking</td></tr><tr><td>106</td><td>Disabled and adrift</td></tr><tr><td>107</td><td>Undesignated</td></tr><tr><td>108</td><td>Abandoning ship</td></tr><tr><td>109</td><td>Piracy</td></tr><tr><td>110</td><td>Man overboard</td></tr><tr><td>112</td><td>EPIRB emission</td></tr></table><h3 id="lookup-DSC_SECOND_TELECOMMAND">DSC_SECOND_TELECOMMAND
         (0 - 255)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>100</td><td>No reason given</td></tr><tr><td>101</td><td>Congestion at MSC</td></tr><tr><td>102</td><td>Busy</td></tr><tr><td>103</td><td>Queue indication</td></tr><tr><td>104</td><td>Station barred</td></tr><tr><td>105</td><td>No operator available</td></tr><tr><td>106</td><td>Operator temporarily unavailable</td></tr><tr><td>107</td><td>Equipment disabled</td></tr><tr><td>108</td><td>Unable to use proposed channel</td></tr><tr><td>109</td><td>Unable to use proposed mode</td></tr><tr><td>110</td><td>Ships and aircraft of States not parties to an armed conflict</td></tr><tr><td>111</td><td>Medical transports</td></tr><tr><td>112</td><td>Pay phone/public call office</td></tr><tr><td>113</td><td>Fax/data</td></tr><tr><td>126</td><td>No information</td></tr></table><h3 id="lookup-ENGINE_INSTANCE">ENGINE_INSTANCE
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>100</td><td>No reason given</td></tr><tr><td>101</td><td>Congestion at MSC</td></tr><tr><td>102</td><td>Busy</td></tr><tr><td>103</td><td>Queue indication</td></tr><tr><td>104</td><td>Station barred</td></tr><tr><td>105</td><td>No operator available</td></tr><tr><td>106</td><td>Operator temporarily unavailable</td></tr><tr><td>107</td><td>Equipment disabled</td></tr><tr><td>108</td><td>Unable to use proposed channel</td></tr><tr><td>109</td><td>Unable to use proposed mode</td></tr><tr><td>110</td><td>Ships and aircraft of States not parties to an armed conflict</td></tr><tr><td>111</td><td>Medical transports</td></tr><tr><td>112</td><td>Pay phone/public call office</td></tr><tr><td>113</td><td>Fax/data</td></tr><tr><td>126</td><td>No information</td></tr></table><h3 id="lookup-EES_BATTERY_ERROR">EES_BATTERY_ERROR
+        (0 - 3)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Normal operation</td></tr><tr><td>1</td><td>Error</td></tr></table><h3 id="lookup-EES_BATTERY_STATUS">EES_BATTERY_STATUS
+        (0 - 15)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Normal operation</td></tr><tr><td>1</td><td>Pre-charge</td></tr><tr><td>2</td><td>Connected</td></tr><tr><td>3</td><td>Storage</td></tr><tr><td>4</td><td>Balancing</td></tr></table><h3 id="lookup-EES_CHEMISTRY">EES_CHEMISTRY
+        (0 - 4095)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>64</td><td>Lithium</td></tr><tr><td>65</td><td>Lithium Iron Phosphate (LiFePO4)</td></tr><tr><td>68</td><td>Lithium Nickel Manganese Cobalt Oxide (LiNiMnCoO2)</td></tr></table><h3 id="lookup-EES_EMPTY_STATUS">EES_EMPTY_STATUS
+        (0 - 3)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Discharge allowed</td></tr><tr><td>1</td><td>No discharge allowed</td></tr><tr><td>2</td><td>Error</td></tr></table><h3 id="lookup-EES_FULL_STATUS">EES_FULL_STATUS
+        (0 - 3)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Charge allowed</td></tr><tr><td>1</td><td>No charge allowed</td></tr><tr><td>2</td><td>Error</td></tr></table><h3 id="lookup-EES_STORAGE_MODE">EES_STORAGE_MODE
+        (0 - 3)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Normal operation</td></tr></table><h3 id="lookup-ENGINE_INSTANCE">ENGINE_INSTANCE
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Single Engine or Dual Engine Port</td></tr><tr><td>1</td><td>Dual Engine Starboard</td></tr></table><h3 id="lookup-ENTERTAINMENT_CHANNEL">ENTERTAINMENT_CHANNEL
         (0 - 255)
@@ -24760,7 +25588,9 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>1</td><td>Started</td></tr><tr><td>2</td><td>Completed successfully</td></tr><tr><td>3</td><td>Failed to complete</td></tr><tr><td>4</td><td>Turning too fast</td></tr><tr><td>5</td><td>Turning too slow</td></tr><tr><td>6</td><td>Invalid movement</td></tr></table><h3 id="lookup-MARK_TYPE">MARK_TYPE
         (0 - 15)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Collision</td></tr><tr><td>1</td><td>Turning point</td></tr><tr><td>2</td><td>Reference</td></tr><tr><td>3</td><td>Wheelover</td></tr><tr><td>4</td><td>Waypoint</td></tr></table><h3 id="lookup-MERCURY_COMMAND_OPCODE">MERCURY_COMMAND_OPCODE
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Collision</td></tr><tr><td>1</td><td>Turning point</td></tr><tr><td>2</td><td>Reference</td></tr><tr><td>3</td><td>Wheelover</td></tr><tr><td>4</td><td>Waypoint</td></tr></table><h3 id="lookup-MERCURY_ACTIVE_TRIM_STATE">MERCURY_ACTIVE_TRIM_STATE
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Configuration Mode</td></tr><tr><td>1</td><td>Normal</td></tr><tr><td>2</td><td>Not Detected</td></tr></table><h3 id="lookup-MERCURY_COMMAND_OPCODE">MERCURY_COMMAND_OPCODE
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Horn Control</td></tr><tr><td>1</td><td>Maintenance Reset Command</td></tr><tr><td>2</td><td>Maintenance Reset Response</td></tr><tr><td>4</td><td>Cruise Control</td></tr><tr><td>5</td><td>Global Brightness</td></tr><tr><td>6</td><td>Active Trim Command</td></tr><tr><td>7</td><td>Active Trim Status</td></tr><tr><td>8</td><td>Autopilot Command</td></tr><tr><td>9</td><td>Active Exhaust</td></tr><tr><td>12</td><td>Oil Level Check Command</td></tr><tr><td>13</td><td>Oil Level Reset Response</td></tr></table><h3 id="lookup-MOB_POSITION_SOURCE">MOB_POSITION_SOURCE
         (0 - 7)
@@ -24772,7 +25602,7 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
         (0 - 15)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Under way using engine</td></tr><tr><td>1</td><td>At anchor</td></tr><tr><td>2</td><td>Not under command</td></tr><tr><td>3</td><td>Restricted maneuverability</td></tr><tr><td>4</td><td>Constrained by her draught</td></tr><tr><td>5</td><td>Moored</td></tr><tr><td>6</td><td>Aground</td></tr><tr><td>7</td><td>Engaged in Fishing</td></tr><tr><td>8</td><td>Under way sailing</td></tr><tr><td>9</td><td>Hazardous material - High Speed</td></tr><tr><td>10</td><td>Hazardous material - Wing in Ground</td></tr><tr><td>11</td><td>Power-driven vessel towing astern</td></tr><tr><td>12</td><td>Power-driven vessel pushing ahead or towing alongside</td></tr><tr><td>14</td><td>AIS-SART</td></tr></table><h3 id="lookup-OFF_ON">OFF_ON
         (0 - 3)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Off</td></tr><tr><td>1</td><td>On</td></tr></table><h3 id="lookup-OFF_ON_CONTROL">OFF_ON_CONTROL
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Off</td></tr><tr><td>1</td><td>On</td></tr><tr><td>2</td><td>Error</td></tr></table><h3 id="lookup-OFF_ON_CONTROL">OFF_ON_CONTROL
         (0 - 3)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Off</td></tr><tr><td>1</td><td>On</td></tr><tr><td>2</td><td>Reserved</td></tr><tr><td>3</td><td>Take no action (no change)</td></tr></table><h3 id="lookup-OK_WARNING">OK_WARNING
         (0 - 3)
@@ -24846,11 +25676,17 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Unavailable</td></tr><tr><td>20</td><td>Wing In Ground</td></tr><tr><td>21</td><td>Wing In Ground (hazard cat X)</td></tr><tr><td>22</td><td>Wing In Ground (hazard cat Y)</td></tr><tr><td>23</td><td>Wing In Ground (hazard cat Z)</td></tr><tr><td>24</td><td>Wing In Ground (hazard cat OS)</td></tr><tr><td>29</td><td>Wing In Ground (no additional information)</td></tr><tr><td>30</td><td>Fishing</td></tr><tr><td>31</td><td>Towing</td></tr><tr><td>32</td><td>Towing exceeds 200m or wider than 25m</td></tr><tr><td>33</td><td>Engaged in dredging or underwater operations</td></tr><tr><td>34</td><td>Engaged in diving operations</td></tr><tr><td>35</td><td>Engaged in military operations</td></tr><tr><td>36</td><td>Sailing</td></tr><tr><td>37</td><td>Pleasure</td></tr><tr><td>40</td><td>High speed craft</td></tr><tr><td>41</td><td>High speed craft (hazard cat X)</td></tr><tr><td>42</td><td>High speed craft (hazard cat Y)</td></tr><tr><td>43</td><td>High speed craft (hazard cat Z)</td></tr><tr><td>44</td><td>High speed craft (hazard cat OS)</td></tr><tr><td>49</td><td>High speed craft (no additional information)</td></tr><tr><td>50</td><td>Pilot vessel</td></tr><tr><td>51</td><td>SAR</td></tr><tr><td>52</td><td>Tug</td></tr><tr><td>53</td><td>Port tender</td></tr><tr><td>54</td><td>Anti-pollution</td></tr><tr><td>55</td><td>Law enforcement</td></tr><tr><td>56</td><td>Spare</td></tr><tr><td>57</td><td>Spare #2</td></tr><tr><td>58</td><td>Medical</td></tr><tr><td>59</td><td>Ships and aircraft of States not parties to an armed conflict</td></tr><tr><td>60</td><td>Passenger ship</td></tr><tr><td>61</td><td>Passenger ship (hazard cat X)</td></tr><tr><td>62</td><td>Passenger ship (hazard cat Y)</td></tr><tr><td>63</td><td>Passenger ship (hazard cat Z)</td></tr><tr><td>64</td><td>Passenger ship (hazard cat OS)</td></tr><tr><td>69</td><td>Passenger ship (no additional information)</td></tr><tr><td>70</td><td>Cargo ship</td></tr><tr><td>71</td><td>Cargo ship (hazard cat X)</td></tr><tr><td>72</td><td>Cargo ship (hazard cat Y)</td></tr><tr><td>73</td><td>Cargo ship (hazard cat Z)</td></tr><tr><td>74</td><td>Cargo ship (hazard cat OS)</td></tr><tr><td>79</td><td>Cargo ship (no additional information)</td></tr><tr><td>80</td><td>Tanker</td></tr><tr><td>81</td><td>Tanker (hazard cat X)</td></tr><tr><td>82</td><td>Tanker (hazard cat Y)</td></tr><tr><td>83</td><td>Tanker (hazard cat Z)</td></tr><tr><td>84</td><td>Tanker (hazard cat OS)</td></tr><tr><td>89</td><td>Tanker (no additional information)</td></tr><tr><td>90</td><td>Other</td></tr><tr><td>91</td><td>Other (hazard cat X)</td></tr><tr><td>92</td><td>Other (hazard cat Y)</td></tr><tr><td>93</td><td>Other (hazard cat Z)</td></tr><tr><td>94</td><td>Other (hazard cat OS)</td></tr><tr><td>99</td><td>Other (no additional information)</td></tr></table><h3 id="lookup-SIMNET_ALARM_COMMAND">SIMNET_ALARM_COMMAND
         (0 - 255)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>56</td><td>Deactivate</td></tr><tr><td>57</td><td>Activate</td></tr><tr><td>58</td><td>Acknowledge</td></tr><tr><td>68</td><td>Silence</td></tr><tr><td>88</td><td>Tack/Gybe Confirm</td></tr><tr><td>104</td><td>Alarm History</td></tr><tr><td>107</td><td>MOB Activated</td></tr><tr><td>108</td><td>MOB Cancelled</td></tr></table><h3 id="lookup-SIMNET_ALARM_ID">SIMNET_ALARM_ID
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>56</td><td>Acknowledge</td></tr><tr><td>57</td><td>Activate</td></tr><tr><td>58</td><td>Deactivate</td></tr><tr><td>68</td><td>Silence</td></tr><tr><td>88</td><td>Tack/Gybe Confirm</td></tr><tr><td>104</td><td>Alarm History</td></tr><tr><td>107</td><td>MOB Activated</td></tr><tr><td>108</td><td>MOB Cancelled</td></tr></table><h3 id="lookup-SIMNET_ALARM_ID">SIMNET_ALARM_ID
         (0 - 65535)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>10</td><td>Shallow water</td></tr><tr><td>11</td><td>Deep water</td></tr><tr><td>12</td><td>Anchor depth</td></tr><tr><td>13</td><td>True wind shift</td></tr><tr><td>14</td><td>True wind high</td></tr><tr><td>15</td><td>True wind low</td></tr><tr><td>16</td><td>Low boat speed</td></tr><tr><td>17</td><td>High voltage</td></tr><tr><td>18</td><td>Low voltage</td></tr><tr><td>19</td><td>Depth data missing</td></tr><tr><td>20</td><td>Wind data missing</td></tr><tr><td>21</td><td>Nav data missing</td></tr><tr><td>22</td><td>Heading missing</td></tr><tr><td>23</td><td>XTE</td></tr><tr><td>24</td><td>Rudder data missing</td></tr><tr><td>25</td><td>Rudder controller fault</td></tr><tr><td>26</td><td>No rudder response</td></tr><tr><td>27</td><td>Rudder drive overload</td></tr><tr><td>28</td><td>High internal temperature</td></tr><tr><td>29</td><td>AP clutch overload</td></tr><tr><td>30</td><td>AP clutch disengaged</td></tr><tr><td>31</td><td>High drive supply</td></tr><tr><td>32</td><td>Low drive supply</td></tr><tr><td>33</td><td>No active autopilot control unit</td></tr><tr><td>34</td><td>No autopilot computer</td></tr><tr><td>35</td><td>Memory fail</td></tr><tr><td>36</td><td>Water temp missing</td></tr><tr><td>37</td><td>Low water temp</td></tr><tr><td>38</td><td>High water temp</td></tr><tr><td>39</td><td>Water temp rate</td></tr><tr><td>40</td><td>Fish</td></tr><tr><td>41</td><td>No GPS fix</td></tr><tr><td>42</td><td>WAAS/DGPS</td></tr><tr><td>45</td><td>Arrival</td></tr><tr><td>46</td><td>Anchor</td></tr><tr><td>47</td><td>Fuel low</td></tr><tr><td>48</td><td>Fuel high</td></tr><tr><td>49</td><td>Tank low</td></tr><tr><td>50</td><td>Tank high</td></tr><tr><td>51</td><td>BEP</td></tr><tr><td>52</td><td>Waypoint radius</td></tr><tr><td>53</td><td>CPA</td></tr><tr><td>54</td><td>AIS range to vessel</td></tr><tr><td>55</td><td>AIS vessel lost</td></tr><tr><td>56</td><td>Vessel message</td></tr><tr><td>57</td><td>Lightning</td></tr><tr><td>58</td><td>Severe weather</td></tr><tr><td>59</td><td>Storm</td></tr><tr><td>61</td><td>Engine Check</td></tr><tr><td>62</td><td>Engine over temperature</td></tr><tr><td>63</td><td>Engine low oil pressure</td></tr><tr><td>64</td><td>Engine low oil level</td></tr><tr><td>65</td><td>Engine low fuel pressure</td></tr><tr><td>66</td><td>Engine low voltage</td></tr><tr><td>67</td><td>Engine low coolant level</td></tr><tr><td>68</td><td>Engine water flow</td></tr><tr><td>69</td><td>Engine water in fuel</td></tr><tr><td>70</td><td>Engine charge</td></tr><tr><td>71</td><td>Engine preheat</td></tr><tr><td>72</td><td>Engine high boost pressure</td></tr><tr><td>73</td><td>Engine rev limit</td></tr><tr><td>74</td><td>Engine EGR system</td></tr><tr><td>75</td><td>Engine throttle position</td></tr><tr><td>76</td><td>Engine emergency stop</td></tr><tr><td>77</td><td>Engine warning level 1</td></tr><tr><td>78</td><td>Engine warning level 2</td></tr><tr><td>79</td><td>Engine power reduction</td></tr><tr><td>80</td><td>Engine maintenance</td></tr><tr><td>81</td><td>Engine comm error</td></tr><tr><td>82</td><td>Engine throttle</td></tr><tr><td>83</td><td>Engine start protect</td></tr><tr><td>84</td><td>Engine shutting down</td></tr><tr><td>85</td><td>Transmission Check</td></tr><tr><td>86</td><td>Transmission over temperature</td></tr><tr><td>87</td><td>Transmission low oil pressure</td></tr><tr><td>88</td><td>Transmission low oil level</td></tr><tr><td>89</td><td>Sail drive</td></tr><tr><td>96</td><td>Fresh water low</td></tr><tr><td>97</td><td>Fresh water high</td></tr><tr><td>98</td><td>Gray water low</td></tr><tr><td>99</td><td>Gray water high</td></tr><tr><td>100</td><td>Live well low</td></tr><tr><td>101</td><td>Live well high</td></tr><tr><td>102</td><td>Oil low</td></tr><tr><td>103</td><td>Oil high</td></tr><tr><td>104</td><td>Black water low</td></tr><tr><td>105</td><td>Black water high</td></tr><tr><td>106</td><td>Weather data missing</td></tr><tr><td>107</td><td>AP Position data missing</td></tr><tr><td>108</td><td>AP Speed data missing</td></tr><tr><td>109</td><td>AP Depth data missing</td></tr><tr><td>110</td><td>AP Heading data missing</td></tr><tr><td>111</td><td>AP Nav data missing</td></tr><tr><td>112</td><td>AP Off course</td></tr><tr><td>113</td><td>AP Rudder data missing</td></tr><tr><td>114</td><td>AP Wind data missing</td></tr><tr><td>115</td><td>Radar guard zone</td></tr><tr><td>116</td><td>MARPA target lost</td></tr><tr><td>117</td><td>MARPA unavailable</td></tr><tr><td>118</td><td>Dangerous vessel</td></tr><tr><td>119</td><td>Radar error</td></tr><tr><td>120</td><td>CZone critical</td></tr><tr><td>121</td><td>CZone important</td></tr><tr><td>122</td><td>CZone standard</td></tr><tr><td>123</td><td>CZone warning</td></tr><tr><td>124</td><td>True wind shift (124)</td></tr><tr><td>125</td><td>EVC Com Error</td></tr><tr><td>126</td><td>EVC override</td></tr><tr><td>127</td><td>High drive temperature</td></tr><tr><td>128</td><td>Drive inhibit</td></tr><tr><td>129</td><td>CAN bus supply overload</td></tr><tr><td>130</td><td>Drive ref voltage missing</td></tr><tr><td>131</td><td>Rudder limit</td></tr><tr><td>132</td><td>Compass difference</td></tr><tr><td>133</td><td>AP Low boat speed</td></tr><tr><td>134</td><td>Monitor compass missing</td></tr><tr><td>135</td><td>Cross track distance limit</td></tr><tr><td>137</td><td>End of route</td></tr><tr><td>138</td><td>Compass alignment</td></tr><tr><td>139</td><td>R.A.I.M</td></tr><tr><td>141</td><td>Off heading</td></tr><tr><td>142</td><td>Supply voltage</td></tr><tr><td>143</td><td>Low CAN bus voltage</td></tr><tr><td>144</td><td>CAN bus failure</td></tr><tr><td>145</td><td>Drive ready missing</td></tr><tr><td>146</td><td>Drive computer missing</td></tr><tr><td>147</td><td>External mode illegal</td></tr><tr><td>148</td><td>Rudder too slow</td></tr><tr><td>149</td><td>Wheel over</td></tr><tr><td>150</td><td>Thruster inhibited</td></tr><tr><td>151</td><td>Check heading</td></tr><tr><td>152</td><td>True wind speed high</td></tr><tr><td>153</td><td>Override</td></tr><tr><td>154</td><td>Speed through water rationality fault</td></tr><tr><td>155</td><td>No drives available</td></tr><tr><td>156</td><td>Fuel remaining low</td></tr><tr><td>157</td><td>Fuel remaining high</td></tr><tr><td>158</td><td>Generator Check</td></tr><tr><td>159</td><td>Generator over temperature</td></tr><tr><td>160</td><td>Generator low oil pressure</td></tr><tr><td>161</td><td>Generator low oil level</td></tr><tr><td>162</td><td>Generator low fuel pressure</td></tr><tr><td>163</td><td>Generator low voltage</td></tr><tr><td>164</td><td>Generator low coolant level</td></tr><tr><td>165</td><td>Generator water flow</td></tr><tr><td>166</td><td>Generator water in fuel</td></tr><tr><td>167</td><td>Generator charge</td></tr><tr><td>168</td><td>Generator preheat</td></tr><tr><td>169</td><td>Generator high boost pressure</td></tr><tr><td>170</td><td>Generator rev limit</td></tr><tr><td>171</td><td>Generator EGR system</td></tr><tr><td>172</td><td>Generator throttle position</td></tr><tr><td>173</td><td>Generator emergency stop</td></tr><tr><td>174</td><td>Generator warning level 1</td></tr><tr><td>175</td><td>Generator warning level 2</td></tr><tr><td>176</td><td>Generator power reduction</td></tr><tr><td>177</td><td>Generator maintenance</td></tr><tr><td>178</td><td>Generator comm error</td></tr><tr><td>179</td><td>Generator throttle</td></tr><tr><td>180</td><td>Generator start protect</td></tr><tr><td>181</td><td>Generator shutting down</td></tr><tr><td>182</td><td>Shallow aft depth</td></tr><tr><td>183</td><td>Forward range</td></tr><tr><td>245</td><td>Alarm source missing</td></tr><tr><td>246</td><td>External</td></tr><tr><td>247</td><td>EVC Com Error (247)</td></tr><tr><td>248</td><td>Wind sensor battery low</td></tr><tr><td>266</td><td>Gasoline low</td></tr><tr><td>267</td><td>Gasoline high</td></tr><tr><td>268</td><td>Charging System</td></tr><tr><td>269</td><td>Seawater Flow</td></tr><tr><td>270</td><td>Water in Drive Seal</td></tr><tr><td>272</td><td>Turnover</td></tr><tr><td>273</td><td>Helm ECU Detect Failure</td></tr><tr><td>274</td><td>Joystick ECU Detect Failure</td></tr><tr><td>275</td><td>Drive ECU Detect Failure</td></tr><tr><td>276</td><td>Hot Transmission</td></tr><tr><td>277</td><td>Low Gear Oil Pressure</td></tr><tr><td>278</td><td>Low Drive Lub Oil Level</td></tr><tr><td>285</td><td>Check Thermostat</td></tr><tr><td>287</td><td>Track offset active</td></tr><tr><td>385</td><td>Navigation Not Supported</td></tr></table><h3 id="lookup-SIMNET_AP_EVENTS">SIMNET_AP_EVENTS
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>10</td><td>Shallow water</td></tr><tr><td>11</td><td>Deep water</td></tr><tr><td>12</td><td>Anchor depth</td></tr><tr><td>13</td><td>True wind shift</td></tr><tr><td>14</td><td>True wind high</td></tr><tr><td>15</td><td>True wind low</td></tr><tr><td>16</td><td>Low boat speed</td></tr><tr><td>17</td><td>High voltage</td></tr><tr><td>18</td><td>Low voltage</td></tr><tr><td>19</td><td>Depth data missing</td></tr><tr><td>20</td><td>Wind data missing</td></tr><tr><td>21</td><td>Nav data missing</td></tr><tr><td>22</td><td>Heading missing</td></tr><tr><td>23</td><td>XTE</td></tr><tr><td>24</td><td>Rudder data missing</td></tr><tr><td>25</td><td>Rudder controller fault</td></tr><tr><td>26</td><td>No rudder response</td></tr><tr><td>27</td><td>Rudder drive overload</td></tr><tr><td>28</td><td>High internal temperature</td></tr><tr><td>29</td><td>AP clutch overload</td></tr><tr><td>30</td><td>AP clutch disengaged</td></tr><tr><td>31</td><td>High drive supply</td></tr><tr><td>32</td><td>Low drive supply</td></tr><tr><td>33</td><td>No active autopilot control unit</td></tr><tr><td>34</td><td>No autopilot computer</td></tr><tr><td>35</td><td>Memory fail</td></tr><tr><td>36</td><td>Water temp missing</td></tr><tr><td>37</td><td>Low water temp</td></tr><tr><td>38</td><td>High water temp</td></tr><tr><td>39</td><td>Water temp rate</td></tr><tr><td>40</td><td>Fish</td></tr><tr><td>41</td><td>No GPS fix</td></tr><tr><td>42</td><td>WAAS/DGPS</td></tr><tr><td>45</td><td>Arrival</td></tr><tr><td>46</td><td>Anchor</td></tr><tr><td>47</td><td>Fuel low</td></tr><tr><td>48</td><td>Fuel high</td></tr><tr><td>49</td><td>Tank low</td></tr><tr><td>50</td><td>Tank high</td></tr><tr><td>51</td><td>BEP</td></tr><tr><td>52</td><td>Waypoint radius</td></tr><tr><td>53</td><td>CPA</td></tr><tr><td>54</td><td>AIS range to vessel</td></tr><tr><td>55</td><td>AIS vessel lost</td></tr><tr><td>56</td><td>Vessel message</td></tr><tr><td>57</td><td>Lightning</td></tr><tr><td>58</td><td>Severe weather</td></tr><tr><td>59</td><td>Storm</td></tr><tr><td>61</td><td>Engine Check</td></tr><tr><td>62</td><td>Engine over temperature</td></tr><tr><td>63</td><td>Engine low oil pressure</td></tr><tr><td>64</td><td>Engine low oil level</td></tr><tr><td>65</td><td>Engine low fuel pressure</td></tr><tr><td>66</td><td>Engine low voltage</td></tr><tr><td>67</td><td>Engine low coolant level</td></tr><tr><td>68</td><td>Engine water flow</td></tr><tr><td>69</td><td>Engine water in fuel</td></tr><tr><td>70</td><td>Engine charge</td></tr><tr><td>71</td><td>Engine preheat</td></tr><tr><td>72</td><td>Engine high boost pressure</td></tr><tr><td>73</td><td>Engine rev limit</td></tr><tr><td>74</td><td>Engine EGR system</td></tr><tr><td>75</td><td>Engine throttle position</td></tr><tr><td>76</td><td>Engine emergency stop</td></tr><tr><td>77</td><td>Engine warning level 1</td></tr><tr><td>78</td><td>Engine warning level 2</td></tr><tr><td>79</td><td>Engine power reduction</td></tr><tr><td>80</td><td>Engine maintenance</td></tr><tr><td>81</td><td>Engine comm error</td></tr><tr><td>82</td><td>Engine throttle</td></tr><tr><td>83</td><td>Engine start protect</td></tr><tr><td>84</td><td>Engine shutting down</td></tr><tr><td>85</td><td>Transmission Check</td></tr><tr><td>86</td><td>Transmission over temperature</td></tr><tr><td>87</td><td>Transmission low oil pressure</td></tr><tr><td>88</td><td>Transmission low oil level</td></tr><tr><td>89</td><td>Sail drive</td></tr><tr><td>96</td><td>Fresh water low</td></tr><tr><td>97</td><td>Fresh water high</td></tr><tr><td>98</td><td>Gray water low</td></tr><tr><td>99</td><td>Gray water high</td></tr><tr><td>100</td><td>Live well low</td></tr><tr><td>101</td><td>Live well high</td></tr><tr><td>102</td><td>Oil low</td></tr><tr><td>103</td><td>Oil high</td></tr><tr><td>104</td><td>Black water low</td></tr><tr><td>105</td><td>Black water high</td></tr><tr><td>106</td><td>Weather data missing</td></tr><tr><td>107</td><td>AP Position data missing</td></tr><tr><td>108</td><td>AP Speed data missing</td></tr><tr><td>109</td><td>AP Depth data missing</td></tr><tr><td>110</td><td>AP Heading data missing</td></tr><tr><td>111</td><td>AP Nav data missing</td></tr><tr><td>112</td><td>AP Off course</td></tr><tr><td>113</td><td>AP Rudder data missing</td></tr><tr><td>114</td><td>AP Wind data missing</td></tr><tr><td>115</td><td>Radar guard zone</td></tr><tr><td>116</td><td>MARPA target lost</td></tr><tr><td>117</td><td>MARPA unavailable</td></tr><tr><td>118</td><td>Dangerous vessel</td></tr><tr><td>119</td><td>Radar error</td></tr><tr><td>120</td><td>CZone critical</td></tr><tr><td>121</td><td>CZone important</td></tr><tr><td>122</td><td>CZone standard</td></tr><tr><td>123</td><td>CZone warning</td></tr><tr><td>124</td><td>True wind shift (124)</td></tr><tr><td>125</td><td>EVC Com Error</td></tr><tr><td>126</td><td>EVC override</td></tr><tr><td>127</td><td>High drive temperature</td></tr><tr><td>128</td><td>Drive inhibit</td></tr><tr><td>129</td><td>CAN bus supply overload</td></tr><tr><td>130</td><td>Drive ref voltage missing</td></tr><tr><td>131</td><td>Rudder limit</td></tr><tr><td>132</td><td>Compass difference</td></tr><tr><td>133</td><td>AP Low boat speed</td></tr><tr><td>134</td><td>Monitor compass missing</td></tr><tr><td>135</td><td>Cross track distance limit</td></tr><tr><td>137</td><td>End of route</td></tr><tr><td>138</td><td>Compass alignment</td></tr><tr><td>139</td><td>R.A.I.M</td></tr><tr><td>141</td><td>Off heading</td></tr><tr><td>142</td><td>Supply voltage</td></tr><tr><td>143</td><td>Low CAN bus voltage</td></tr><tr><td>144</td><td>CAN bus failure</td></tr><tr><td>145</td><td>Drive ready missing</td></tr><tr><td>146</td><td>Drive computer missing</td></tr><tr><td>147</td><td>External mode illegal</td></tr><tr><td>148</td><td>Rudder too slow</td></tr><tr><td>149</td><td>Wheel over</td></tr><tr><td>150</td><td>Thruster inhibited</td></tr><tr><td>151</td><td>Check heading</td></tr><tr><td>152</td><td>True wind speed high</td></tr><tr><td>153</td><td>Override</td></tr><tr><td>154</td><td>Speed through water rationality fault</td></tr><tr><td>155</td><td>No drives available</td></tr><tr><td>156</td><td>Fuel remaining low</td></tr><tr><td>157</td><td>Fuel remaining high</td></tr><tr><td>158</td><td>Generator Check</td></tr><tr><td>159</td><td>Generator over temperature</td></tr><tr><td>160</td><td>Generator low oil pressure</td></tr><tr><td>161</td><td>Generator low oil level</td></tr><tr><td>162</td><td>Generator low fuel pressure</td></tr><tr><td>163</td><td>Generator low voltage</td></tr><tr><td>164</td><td>Generator low coolant level</td></tr><tr><td>165</td><td>Generator water flow</td></tr><tr><td>166</td><td>Generator water in fuel</td></tr><tr><td>167</td><td>Generator charge</td></tr><tr><td>168</td><td>Generator preheat</td></tr><tr><td>169</td><td>Generator high boost pressure</td></tr><tr><td>170</td><td>Generator rev limit</td></tr><tr><td>171</td><td>Generator EGR system</td></tr><tr><td>172</td><td>Generator throttle position</td></tr><tr><td>173</td><td>Generator emergency stop</td></tr><tr><td>174</td><td>Generator warning level 1</td></tr><tr><td>175</td><td>Generator warning level 2</td></tr><tr><td>176</td><td>Generator power reduction</td></tr><tr><td>177</td><td>Generator maintenance</td></tr><tr><td>178</td><td>Generator comm error</td></tr><tr><td>179</td><td>Generator throttle</td></tr><tr><td>180</td><td>Generator start protect</td></tr><tr><td>181</td><td>Generator shutting down</td></tr><tr><td>182</td><td>Shallow aft depth</td></tr><tr><td>183</td><td>Forward range</td></tr><tr><td>245</td><td>Alarm source missing</td></tr><tr><td>246</td><td>External</td></tr><tr><td>247</td><td>EVC Com Error (247)</td></tr><tr><td>248</td><td>Wind sensor battery low</td></tr><tr><td>266</td><td>Gasoline low</td></tr><tr><td>267</td><td>Gasoline high</td></tr><tr><td>268</td><td>Charging System</td></tr><tr><td>269</td><td>Seawater Flow</td></tr><tr><td>270</td><td>Water in Drive Seal</td></tr><tr><td>272</td><td>Turnover</td></tr><tr><td>273</td><td>Helm ECU Detect Failure</td></tr><tr><td>274</td><td>Joystick ECU Detect Failure</td></tr><tr><td>275</td><td>Drive ECU Detect Failure</td></tr><tr><td>276</td><td>Hot Transmission</td></tr><tr><td>277</td><td>Low Gear Oil Pressure</td></tr><tr><td>278</td><td>Low Drive Lub Oil Level</td></tr><tr><td>285</td><td>Check Thermostat</td></tr><tr><td>287</td><td>Track offset active</td></tr><tr><td>385</td><td>Navigation Not Supported</td></tr></table><h3 id="lookup-SIMNET_AP_BOAT_TYPE">SIMNET_AP_BOAT_TYPE
         (0 - 255)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>2</td><td>Follow/Non Follow</td></tr><tr><td>6</td><td>Standby</td></tr><tr><td>9</td><td>Heading mode</td></tr><tr><td>10</td><td>Nav mode</td></tr><tr><td>12</td><td>No Drift mode</td></tr><tr><td>13</td><td>Non Follow Up mode</td></tr><tr><td>14</td><td>Follow Up mode</td></tr><tr><td>15</td><td>Wind mode</td></tr><tr><td>17</td><td>Tack</td></tr><tr><td>18</td><td>Square (Turn)</td></tr><tr><td>19</td><td>C-Turn</td></tr><tr><td>20</td><td>U-Turn</td></tr><tr><td>21</td><td>Spiral (Turn)</td></tr><tr><td>22</td><td>Zig Zag (Turn)</td></tr><tr><td>23</td><td>Lazy-S (Turn)</td></tr><tr><td>24</td><td>Depth (Turn)</td></tr><tr><td>26</td><td>Change course</td></tr><tr><td>61</td><td>Timer sync</td></tr><tr><td>107</td><td>MOB Activated</td></tr><tr><td>108</td><td>MOB Deactivated</td></tr><tr><td>112</td><td>Ping port end</td></tr><tr><td>113</td><td>Ping starboard end</td></tr></table><h3 id="lookup-SIMNET_AP_MODE">SIMNET_AP_MODE
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Sail</td></tr></table><h3 id="lookup-SIMNET_AP_DRIVE_ENGAGE">SIMNET_AP_DRIVE_ENGAGE
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Clutch</td></tr><tr><td>1</td><td>Auto</td></tr></table><h3 id="lookup-SIMNET_AP_EVENTS">SIMNET_AP_EVENTS
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>2</td><td>Follow/Non Follow</td></tr><tr><td>6</td><td>Standby</td></tr><tr><td>9</td><td>Heading mode</td></tr><tr><td>10</td><td>Nav mode</td></tr><tr><td>12</td><td>No Drift mode</td></tr><tr><td>13</td><td>Non Follow Up mode</td></tr><tr><td>14</td><td>Follow Up mode</td></tr><tr><td>15</td><td>Wind mode</td></tr><tr><td>17</td><td>Tack</td></tr><tr><td>18</td><td>Square (Turn)</td></tr><tr><td>19</td><td>C-Turn</td></tr><tr><td>20</td><td>U-Turn</td></tr><tr><td>21</td><td>Spiral (Turn)</td></tr><tr><td>22</td><td>Zig Zag (Turn)</td></tr><tr><td>23</td><td>Lazy-S (Turn)</td></tr><tr><td>24</td><td>Depth (Turn)</td></tr><tr><td>26</td><td>Change course</td></tr><tr><td>61</td><td>Timer sync</td></tr><tr><td>107</td><td>MOB Activated</td></tr><tr><td>108</td><td>MOB Deactivated</td></tr><tr><td>112</td><td>Ping port end</td></tr><tr><td>113</td><td>Ping starboard end</td></tr></table><h3 id="lookup-SIMNET_AP_INIT_RUDDER">SIMNET_AP_INIT_RUDDER
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Actual</td></tr><tr><td>1</td><td>Midships</td></tr></table><h3 id="lookup-SIMNET_AP_MODE">SIMNET_AP_MODE
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>2</td><td>Heading</td></tr><tr><td>3</td><td>Wind</td></tr><tr><td>10</td><td>Nav</td></tr><tr><td>11</td><td>No Drift</td></tr></table><h3 id="lookup-SIMNET_AP_STATUS">SIMNET_AP_STATUS
         (0 - 255)
@@ -25024,13 +25860,19 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
         (0 - 2^7-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>1</td><td>Selected</td></tr></table><h3 id="lookupbit-FUSION_SYSTEM_CAPABILITY_BITFIELD">FUSION_SYSTEM_CAPABILITY_BITFIELD
         (0 - 2^63-1)
-      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>ANT</td></tr><tr><td>1</td><td>Bluetooth</td></tr><tr><td>2</td><td>Wi-Fi</td></tr><tr><td>3</td><td>Ethernet</td></tr><tr><td>4</td><td>NMEA 2000</td></tr><tr><td>5</td><td>RV VIS Port</td></tr><tr><td>6</td><td>LCD</td></tr><tr><td>7</td><td>Power Button</td></tr><tr><td>8</td><td>Button Matrix</td></tr><tr><td>9</td><td>Touch Panel</td></tr><tr><td>10</td><td>USB Connector</td></tr><tr><td>11</td><td>USB Connector 2</td></tr><tr><td>12</td><td>DSP</td></tr><tr><td>13</td><td>AM/FM Antenna</td></tr><tr><td>14</td><td>DAB Antenna</td></tr><tr><td>15</td><td>SiriusXM Connector</td></tr><tr><td>16</td><td>S/PDIF</td></tr><tr><td>17</td><td>HDMI ARC</td></tr><tr><td>18</td><td>HDMI</td></tr><tr><td>19</td><td>Telephone Mute</td></tr><tr><td>20</td><td>Dimmer Wire</td></tr><tr><td>21</td><td>Ignition Wire</td></tr><tr><td>22</td><td>NMEA 2000 Power</td></tr><tr><td>23</td><td>STM32 Coprocessor</td></tr><tr><td>24</td><td>Standby</td></tr><tr><td>25</td><td>Multiroom Source</td></tr><tr><td>26</td><td>Multiroom Renderer</td></tr><tr><td>33</td><td>Amplifier and Line Out Independent</td></tr><tr><td>34</td><td>Wake on LAN</td></tr><tr><td>35</td><td>SiriusXM Instant Replay</td></tr><tr><td>36</td><td>SiriusXM TuneMix</td></tr><tr><td>37</td><td>Artist and Song Alert</td></tr><tr><td>38</td><td>Game Alert</td></tr><tr><td>39</td><td>Sports Flash</td></tr><tr><td>41</td><td>Zone 1 Amplifier 2 Ohm Stable</td></tr><tr><td>42</td><td>Zone 1 Amplifier 4 Ohm Stable</td></tr><tr><td>43</td><td>Zone 2 Amplifier 2 Ohm Stable</td></tr><tr><td>44</td><td>Zone 2 Amplifier 4 Ohm Stable</td></tr><tr><td>45</td><td>Apple AirPlay</td></tr><tr><td>46</td><td>Volume Sync Zone</td></tr><tr><td>47</td><td>Source Disable</td></tr><tr><td>48</td><td>Source Rename</td></tr><tr><td>50</td><td>Internal DAB Module</td></tr></table><h3 id="lookupbit-MERCURY_ENGINE_CAPABILITY">MERCURY_ENGINE_CAPABILITY
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>ANT</td></tr><tr><td>1</td><td>Bluetooth</td></tr><tr><td>2</td><td>Wi-Fi</td></tr><tr><td>3</td><td>Ethernet</td></tr><tr><td>4</td><td>NMEA 2000</td></tr><tr><td>5</td><td>RV VIS Port</td></tr><tr><td>6</td><td>LCD</td></tr><tr><td>7</td><td>Power Button</td></tr><tr><td>8</td><td>Button Matrix</td></tr><tr><td>9</td><td>Touch Panel</td></tr><tr><td>10</td><td>USB Connector</td></tr><tr><td>11</td><td>USB Connector 2</td></tr><tr><td>12</td><td>DSP</td></tr><tr><td>13</td><td>AM/FM Antenna</td></tr><tr><td>14</td><td>DAB Antenna</td></tr><tr><td>15</td><td>SiriusXM Connector</td></tr><tr><td>16</td><td>S/PDIF</td></tr><tr><td>17</td><td>HDMI ARC</td></tr><tr><td>18</td><td>HDMI</td></tr><tr><td>19</td><td>Telephone Mute</td></tr><tr><td>20</td><td>Dimmer Wire</td></tr><tr><td>21</td><td>Ignition Wire</td></tr><tr><td>22</td><td>NMEA 2000 Power</td></tr><tr><td>23</td><td>STM32 Coprocessor</td></tr><tr><td>24</td><td>Standby</td></tr><tr><td>25</td><td>Multiroom Source</td></tr><tr><td>26</td><td>Multiroom Renderer</td></tr><tr><td>33</td><td>Amplifier and Line Out Independent</td></tr><tr><td>34</td><td>Wake on LAN</td></tr><tr><td>35</td><td>SiriusXM Instant Replay</td></tr><tr><td>36</td><td>SiriusXM TuneMix</td></tr><tr><td>37</td><td>Artist and Song Alert</td></tr><tr><td>38</td><td>Game Alert</td></tr><tr><td>39</td><td>Sports Flash</td></tr><tr><td>41</td><td>Zone 1 Amplifier 2 Ohm Stable</td></tr><tr><td>42</td><td>Zone 1 Amplifier 4 Ohm Stable</td></tr><tr><td>43</td><td>Zone 2 Amplifier 2 Ohm Stable</td></tr><tr><td>44</td><td>Zone 2 Amplifier 4 Ohm Stable</td></tr><tr><td>45</td><td>Apple AirPlay</td></tr><tr><td>46</td><td>Volume Sync Zone</td></tr><tr><td>47</td><td>Source Disable</td></tr><tr><td>48</td><td>Source Rename</td></tr><tr><td>50</td><td>Internal DAB Module</td></tr></table><h3 id="lookupbit-MERCURY_ACTIVE_TRIM_STATUS">MERCURY_ACTIVE_TRIM_STATUS
+        (0 - 2^7-1)
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Engaged</td></tr><tr><td>1</td><td>No GPS</td></tr><tr><td>2</td><td>Fault</td></tr><tr><td>3</td><td>Override</td></tr><tr><td>4</td><td>Trim Too High</td></tr><tr><td>7</td><td>Profile Adjustment Locked</td></tr></table><h3 id="lookupbit-MERCURY_ENGINE_CAPABILITY">MERCURY_ENGINE_CAPABILITY
         (0 - 2^7-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Beacon</td></tr><tr><td>1</td><td>Cruise Control</td></tr></table><h3 id="lookupbit-SIMNET_ALERT_BITFIELD">SIMNET_ALERT_BITFIELD
         (0 - 2^63-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>No GPS fix</td></tr><tr><td>2</td><td>No active autopilot control unit</td></tr><tr><td>4</td><td>No autopilot computer</td></tr><tr><td>6</td><td>AP clutch overload</td></tr><tr><td>8</td><td>AP clutch disengaged</td></tr><tr><td>10</td><td>Rudder controller fault</td></tr><tr><td>12</td><td>No rudder response</td></tr><tr><td>14</td><td>Rudder drive overload</td></tr><tr><td>16</td><td>High drive supply</td></tr><tr><td>18</td><td>Low drive supply</td></tr><tr><td>20</td><td>Memory fail</td></tr><tr><td>22</td><td>AP position data missing</td></tr><tr><td>24</td><td>AP speed data missing</td></tr><tr><td>26</td><td>AP depth data missing</td></tr><tr><td>28</td><td>AP heading data missing</td></tr><tr><td>30</td><td>AP nav data missing</td></tr><tr><td>32</td><td>AP rudder data missing</td></tr><tr><td>34</td><td>AP wind data missing</td></tr><tr><td>36</td><td>AP off course</td></tr><tr><td>38</td><td>High drive temperature</td></tr><tr><td>40</td><td>Drive inhibit</td></tr><tr><td>42</td><td>Rudder limit</td></tr><tr><td>44</td><td>Drive computer missing</td></tr><tr><td>46</td><td>Drive ready missing</td></tr><tr><td>48</td><td>EVC com error</td></tr><tr><td>50</td><td>EVC override</td></tr><tr><td>52</td><td>Low CAN bus voltage</td></tr><tr><td>54</td><td>CAN bus supply overload</td></tr><tr><td>56</td><td>Wind sensor battery low</td></tr></table><h3 id="lookupbit-SIMNET_AP_MODE_BITFIELD">SIMNET_AP_MODE_BITFIELD
         (0 - 2^15-1)
-      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>3</td><td>Standby</td></tr><tr><td>4</td><td>Heading</td></tr><tr><td>6</td><td>Nav</td></tr><tr><td>8</td><td>No Drift</td></tr><tr><td>10</td><td>Wind</td></tr></table><h3 id="lookupbit-STATION_STATUS">STATION_STATUS
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>3</td><td>Standby</td></tr><tr><td>4</td><td>Heading</td></tr><tr><td>6</td><td>Nav</td></tr><tr><td>7</td><td>Awaiting confirmation</td></tr><tr><td>8</td><td>No Drift</td></tr><tr><td>10</td><td>Wind</td></tr></table><h3 id="lookupbit-SIMNET_AP_WIND_MODE">SIMNET_AP_WIND_MODE
+        (0 - 2^7-1)
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Apparent</td></tr><tr><td>1</td><td>True</td></tr><tr><td>2</td><td>Auto</td></tr></table><h3 id="lookupbit-SIMNET_SAILING_PROCESSOR_FLAGS">SIMNET_SAILING_PROCESSOR_FLAGS
+        (0 - 2^31-1)
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Race timer running</td></tr><tr><td>2</td><td>Trip 1 enabled</td></tr><tr><td>3</td><td>Trip 2 enabled</td></tr><tr><td>4</td><td>Processor bit 4</td></tr><tr><td>5</td><td>Port start line position fresh</td></tr><tr><td>6</td><td>Starboard start line position fresh</td></tr><tr><td>7</td><td>Processor bit 7</td></tr><tr><td>8</td><td>Local water speed damping disabled</td></tr><tr><td>9</td><td>Processor bit 9</td></tr><tr><td>10</td><td>Processor bit 10</td></tr><tr><td>11</td><td>Processor bit 11</td></tr></table><h3 id="lookupbit-STATION_STATUS">STATION_STATUS
         (0 - 2^3-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Station in use</td></tr><tr><td>1</td><td>Low SNR</td></tr><tr><td>2</td><td>Cycle Error</td></tr><tr><td>3</td><td>Blink</td></tr></table><h3 id="lookupbit-THRUSTER_CONTROL_EVENTS">THRUSTER_CONTROL_EVENTS
         (0 - 2^7-1)
@@ -25733,15 +26575,36 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
       </h3><table><tr><th>Value</th><th>Description</th><th>Unit</th><th>Type</th></tr><tr><td>0</td><td>Heading Offset</td><td>0.0001 rad</td><td>16 bits 
               
                     signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3</td><td>Mast head unit offset</td><td>0.0001 rad</td><td>16 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>6</td><td>Sea temperature offset</td><td>0.01 K</td><td>16 bits 
+              
+                    signed
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>41</td><td>Timezone offset</td><td>60 s</td><td>16 bits 
               
                     signed
-                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>260</td><td>True wind high</td><td>0.01 m/s</td><td>16 bits 
+                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>49</td><td>Trim offset</td><td>0.0001 rad</td><td>16 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>51</td><td>Barometric pressure offset</td><td>100 Pa</td><td>16 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>57</td><td>Heel offset</td><td>0.0001 rad</td><td>16 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>58</td><td>Air temperature offset</td><td>0.01 K</td><td>16 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>260</td><td>True wind high</td><td>0.01 m/s</td><td>16 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>264</td><td>Deep water</td><td>0.01 m</td><td>16 bits 
               
                     unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>265</td><td>Rudder calibration starboard</td><td>0.0001 rad</td><td>16 bits 
+              
+                    signed
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>516</td><td>True wind low</td><td>0.01 m/s</td><td>16 bits 
               
                     unsigned
@@ -25749,6 +26612,12 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>520</td><td>Shallow water</td><td>0.01 m</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>521</td><td>Rudder calibration port</td><td>0.0001 rad</td><td>16 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>532</td><td>Minimum power</td><td> %</td><td>8 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>768</td><td>Local field</td><td>0.004 %</td><td>16 bits 
@@ -25784,7 +26653,43 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                   <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>1349</td><td>True wind speed damping</td><td>0.009009009009009009 s</td><td>16 bits 
               
                     unsigned
-                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>1800</td><td>Anchor depth</td><td>0.01 m</td><td>16 bits 
+                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>1556</td><td>Rudder deadband</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>1800</td><td>Anchor depth</td><td>0.01 m</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>2076</td><td>Tack time</td><td>0.1 s</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>2332</td><td>Wind mode</td><td> </td><td>8 bits 
+              
+                  bitfield
+                  <a href="#lookupbit-SIMNET_AP_WIND_MODE">SIMNET_AP_WIND_MODE</a></td></tr><tr><td>2584</td><td>Boat type</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_AP_BOAT_TYPE">SIMNET_AP_BOAT_TYPE</a></td></tr><tr><td>2840</td><td>Tack angle</td><td>0.0054931640625 deg</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3096</td><td>Transition speed</td><td>0.01 m/s</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3099</td><td>Course change confirm angle</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3354</td><td>Rudder gain</td><td>0.01 </td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3610</td><td>Autotrim</td><td> </td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>3866</td><td>Counter rudder</td><td>0.01 </td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>4122</td><td>Turn rate</td><td>3.125e-08 rad/s</td><td>32 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>4379</td><td>Track response</td><td> </td><td>8 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>4863</td><td>Backlight level</td><td> </td><td>8 bits 
@@ -25826,6 +26731,12 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                   <a href="#lookup-SIMNET_BARO_PRESSURE_UNIT">SIMNET_BARO_PRESSURE_UNIT</a></td></tr><tr><td>5174</td><td>Distance unit (companion)</td><td> </td><td>8 bits 
               
                     unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>6144</td><td>Compass calibration status</td><td> </td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>7444</td><td>Drive voltage</td><td>0.01 V</td><td>16 bits 
+              
+                    unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>9983</td><td>Night mode</td><td> </td><td>8 bits 
               
                   lookup
@@ -25835,16 +26746,43 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>16903</td><td>Race timer duration</td><td>60 s</td><td>32 bits 
               
                     unsigned
-                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>22296</td><td>AP low boat speed</td><td>0.01 m/s</td><td>16 bits 
+                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>22040</td><td>Boat length</td><td>0.1 m</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>22296</td><td>AP low boat speed</td><td>0.01 m/s</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>24852</td><td>Drive engage</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_AP_DRIVE_ENGAGE">SIMNET_AP_DRIVE_ENGAGE</a></td></tr><tr><td>25364</td><td>Minimum rudder</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>30744</td><td>Off heading limit</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>31000</td><td>Init rudder</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_AP_INIT_RUDDER">SIMNET_AP_INIT_RUDDER</a></td></tr><tr><td>31256</td><td>Rudder limit</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>32536</td><td>Cruising speed</td><td>0.01 m/s</td><td>16 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>32789</td><td>Alert bits</td><td> </td><td>64 bits 
               
                   bitfield
-                  <a href="#lookupbit-SIMNET_ALERT_BITFIELD">SIMNET_ALERT_BITFIELD</a></td></tr><tr><td>36871</td><td>Distance unit (small)</td><td> </td><td>8 bits 
+                  <a href="#lookupbit-SIMNET_ALERT_BITFIELD">SIMNET_ALERT_BITFIELD</a></td></tr><tr><td>33051</td><td>Track approach angle</td><td>0.0001 rad</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>36871</td><td>Distance unit (small)</td><td> </td><td>8 bits 
               
                   lookup
-                  <a href="#lookup-SIMNET_DISTANCE_SMALL_UNIT">SIMNET_DISTANCE_SMALL_UNIT</a></td></tr><tr><td>40711</td><td>Race timer auto start</td><td> </td><td>8 bits 
+                  <a href="#lookup-SIMNET_DISTANCE_SMALL_UNIT">SIMNET_DISTANCE_SMALL_UNIT</a></td></tr><tr><td>37144</td><td>Manual speed</td><td>0.01 m/s</td><td>16 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>40711</td><td>Race timer auto start</td><td> </td><td>8 bits 
               
                   lookup
                   <a href="#lookup-OFF_ON">OFF_ON</a></td></tr><tr><td>44079</td><td>Night mode color</td><td> </td><td>8 bits 

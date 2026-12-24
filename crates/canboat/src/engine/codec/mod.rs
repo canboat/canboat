@@ -24,6 +24,8 @@
 pub mod bst95;
 pub mod bst_d0;
 pub mod canalyst;
+pub mod ebyte;
+pub mod gs_usb;
 pub mod ikonvert;
 pub mod maretron;
 pub mod ngt1;
@@ -31,6 +33,7 @@ pub mod ngt1_pcode;
 pub mod ngt1_tx_list;
 pub mod raw;
 pub(crate) mod raw_can;
+pub mod slcan;
 pub mod usb_can_a;
 
 use std::time::Duration;

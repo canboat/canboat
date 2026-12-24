@@ -16,6 +16,9 @@
 //! | [`Bst95`] | Actisense BST-95 "CAN Actisense": W2K-1, PRO-NDC-1E2K, NGX | 29-bit | 29-bit |
 //! | [`Canalyst`] | CANalyst-II, Waveshare USB-CAN-B | both | both |
 //! | [`UsbCanA`] | Waveshare USB-CAN-A | both | both |
+//! | [`Slcan`] | SLCAN adapters: CANable, CANtact, USBtin, Lawicel | both | both |
+//! | [`GsUsb`] | `gs_usb` adapters: those with candleLight firmware | both | both |
+//! | [`Ebyte`] | EByte ECAN-E01, ECAN-W01 | both | both |
 //! | [`Ydwg`] | Yacht Devices RAW: YDWG-02, YDEN-02, YDNR-02, YDNU-02 | 29-bit | no |
 //! | [`Mxpgn`] | ShipModul MiniPlex `$MXPGN`, and Actisense's | 29-bit | no |
 //!
@@ -41,6 +44,9 @@ use crate::engine::format::ydwg02::YDNU_RAW_MODE;
 
 use super::Refused;
 use super::canalyst::{Message, PACKET_LEN, Packets, encode_packets, messages};
+use super::ebyte;
+use super::gs_usb::{self, Record, Records};
+use super::slcan;
 use super::usb_can_a::{self, Frames, bitrates, config_packet, encode_frame};
 
 pub use super::raw_can::CanFrame;
@@ -82,6 +88,21 @@ pub trait RawCodec {
     /// are pushed onto `events`.
     fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>);
 
+    /// The gateway has gone quiet (a read timed out with nothing): push
+    /// the frames held back, waiting on bytes that have not come, onto
+    /// `events`. An EByte record waits to see the start of
+    /// the next; most codecs hold nothing back. Nothing by default.
+    fn idle(&mut self, events: &mut Vec<Event>) {
+        let _ = events;
+    }
+
+    /// The stream has ended: push what is held back onto `events`. Unlike
+    /// [`idle`](Self::idle), no more bytes will come to decide it. The same
+    /// as [`idle`](Self::idle) by default.
+    fn end(&mut self, events: &mut Vec<Event>) {
+        self.idle(events)
+    }
+
     /// Encode `frame` for the gateway.
     fn send(&mut self, frame: &CanFrame) -> Result<Vec<u8>, Refused>;
 
@@ -91,10 +112,23 @@ pub trait RawCodec {
         Duration::ZERO
     }
 
+    /// Why the link cannot be used, once the gateway has refused to open;
+    /// the device then ends. `None` as long as all is well.
+    fn failed(&self) -> Option<String> {
+        None
+    }
+
     /// Bytes to write when the application closes the link on purpose.
     /// Empty when the gateway needs nothing.
     fn close(&mut self) -> Vec<u8> {
         Vec::new()
+    }
+
+    /// Why the gateway will send no more frames on this connection, once
+    /// what it sent says so: an EByte gateway that answered it has no free
+    /// client slot. `None` for most, and until then.
+    fn ended(&self) -> Option<String> {
+        None
     }
 }
 
@@ -112,6 +146,14 @@ impl<C: RawCodec + ?Sized> RawCodec for Box<C> {
         (**self).receive(bytes, events)
     }
 
+    fn idle(&mut self, events: &mut Vec<Event>) {
+        (**self).idle(events)
+    }
+
+    fn end(&mut self, events: &mut Vec<Event>) {
+        (**self).end(events)
+    }
+
     fn send(&mut self, frame: &CanFrame) -> Result<Vec<u8>, Refused> {
         (**self).send(frame)
     }
@@ -120,8 +162,16 @@ impl<C: RawCodec + ?Sized> RawCodec for Box<C> {
         (**self).write_gap()
     }
 
+    fn failed(&self) -> Option<String> {
+        (**self).failed()
+    }
+
     fn close(&mut self) -> Vec<u8> {
         (**self).close()
+    }
+
+    fn ended(&self) -> Option<String> {
+        (**self).ended()
     }
 }
 
@@ -247,6 +297,49 @@ impl RawCodec for Canalyst {
     }
 }
 
+/// `gs_usb` adapters, a CANable or CANtact with candleLight firmware among
+/// them: raw CAN frames in 20-byte records, one to a USB transfer. The caller
+/// starts the channel, which sets the bit rate; [`GsUsb`] sends as frame 0 on
+/// channel 0, so a caller that has more than one frame on its way numbers
+/// them (bytes 0 to 3). Remote, CAN FD and error frames, and the adapter's
+/// word that a frame was sent, are skipped.
+#[derive(Debug, Default)]
+pub struct GsUsb {
+    records: Records,
+}
+
+impl GsUsb {
+    /// A codec with nothing received yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Bytes in one record.
+    pub const FRAME_LEN: usize = gs_usb::FRAME_LEN;
+}
+
+impl RawCodec for GsUsb {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            sends: true,
+            standard_frames: true,
+        }
+    }
+
+    fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
+        self.records.push(bytes, |r| match gs_usb::parse(r) {
+            Record::Frame(f) => events.push(Event::Frame(f)),
+            Record::BusOff => events.push(Event::Error("the adapter is off the bus".into())),
+            Record::Sent(_) | Record::Other => {}
+        });
+    }
+
+    fn send(&mut self, frame: &CanFrame) -> Result<Vec<u8>, Refused> {
+        check(frame, true)?;
+        Ok(gs_usb::encode_frame(frame).to_vec())
+    }
+}
+
 /// Waveshare USB-CAN-A raw CAN frames in 20-byte packets, over the
 /// adapter's serial port (`1a86:7523`, at
 /// [`BAUD`](crate::engine::codec::usb_can_a::BAUD)). [`RawCodec::open`]
@@ -312,6 +405,152 @@ impl RawCodec for UsbCanA {
 
     fn write_gap(&self) -> Duration {
         usb_can_a::write_gap(self.bitrate)
+    }
+}
+
+/// SLCAN adapters (CANable, CANtact, WeAct, USBtin, Lawicel): raw CAN frames
+/// as ASCII lines over the adapter's serial port. [`RawCodec::open`] sets the
+/// bit rate and opens the CAN channel, [`RawCodec::close`] closes it. Remote
+/// frames are skipped.
+#[derive(Debug)]
+pub struct Slcan {
+    commands: Vec<u8>,
+    bitrate: u32,
+    lines: slcan::Lines,
+}
+
+impl Slcan {
+    /// A codec for a bus at `bitrate`, or `None` for a bit rate the adapters
+    /// do not agree on (see [`Slcan::bitrates`]).
+    pub fn new(bitrate: u32) -> Option<Self> {
+        Some(Self {
+            commands: slcan::open_commands(bitrate)?,
+            bitrate,
+            lines: slcan::Lines::default(),
+        })
+    }
+
+    /// The CAN bit rates the adapters run at.
+    pub fn bitrates() -> impl Iterator<Item = u32> {
+        slcan::bitrates()
+    }
+}
+
+impl RawCodec for Slcan {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            sends: true,
+            standard_frames: true,
+        }
+    }
+
+    fn open(&mut self) -> Vec<u8> {
+        self.lines = slcan::Lines::default();
+        self.commands.clone()
+    }
+
+    fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
+        let (skipped, refused) = (self.lines.skipped, self.lines.refused);
+        self.lines.push(bytes, |f| events.push(Event::Frame(f)));
+        if self.lines.skipped != skipped {
+            events.push(Event::Error(format!(
+                "dropped {} damaged SLCAN lines",
+                self.lines.skipped - skipped
+            )));
+        }
+        if !self.lines.open_failed && self.lines.refused != refused {
+            events.push(Event::Error(format!(
+                "the SLCAN adapter refused {} frames",
+                self.lines.refused - refused
+            )));
+        }
+    }
+
+    fn send(&mut self, frame: &CanFrame) -> Result<Vec<u8>, Refused> {
+        check(frame, true)?;
+        let mut out = Vec::new();
+        slcan::encode_frame(frame, &mut out);
+        Ok(out)
+    }
+
+    fn write_gap(&self) -> Duration {
+        usb_can_a::write_gap(self.bitrate)
+    }
+
+    fn failed(&self) -> Option<String> {
+        self.lines.open_failed.then(|| slcan::OPEN_FAILED.into())
+    }
+
+    fn close(&mut self) -> Vec<u8> {
+        slcan::CLOSE.to_vec()
+    }
+}
+
+/// EByte ECAN-E01 / W01 raw CAN frames in 13-byte records over TCP. There
+/// is no configuration packet to open with - the gateway's bit rate is set
+/// with EByte's own tool, and the in-band command is never sent unasked.
+/// Remote frames are skipped.
+#[derive(Debug)]
+pub struct Ebyte {
+    records: ebyte::Records,
+    bitrate: u32,
+}
+
+impl Ebyte {
+    /// A codec for a gateway whose bus runs at `bitrate`, which only spaces
+    /// the writes ([`RawCodec::write_gap`]): it does not set the gateway's.
+    pub fn new(bitrate: u32) -> Self {
+        Self {
+            records: ebyte::Records::of_both_kinds(),
+            bitrate,
+        }
+    }
+}
+
+impl RawCodec for Ebyte {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            sends: true,
+            standard_frames: true,
+        }
+    }
+
+    fn idle(&mut self, events: &mut Vec<Event>) {
+        self.records.flush(|f| events.push(Event::Frame(f)));
+    }
+
+    /// A record that a pause keeps, ending in what may be the start of the
+    /// reply, comes out at the end.
+    fn end(&mut self, events: &mut Vec<Event>) {
+        self.records.finish(|f| events.push(Event::Frame(f)));
+    }
+
+    fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
+        let (was_saturated, skipped) = (self.records.saturated, self.records.skipped);
+        self.records.push(bytes, |f| events.push(Event::Frame(f)));
+        if self.records.saturated && !was_saturated {
+            events.push(Event::Error(ebyte::SATURATED.into()));
+        } else if self.records.skipped != skipped {
+            events.push(Event::Error(format!(
+                "skipped {} bytes to find an EByte record",
+                self.records.skipped - skipped
+            )));
+        }
+    }
+
+    fn send(&mut self, frame: &CanFrame) -> Result<Vec<u8>, Refused> {
+        check(frame, true)?;
+        let mut out = Vec::new();
+        ebyte::encode_frame(frame, &mut out);
+        Ok(out)
+    }
+
+    fn write_gap(&self) -> Duration {
+        usb_can_a::write_gap(self.bitrate)
+    }
+
+    fn ended(&self) -> Option<String> {
+        self.records.saturated.then(|| ebyte::SATURATED.into())
     }
 }
 
@@ -678,11 +917,13 @@ mod tests {
     fn what_a_codec_refuses_matches_its_capabilities() {
         let standard = CanFrame::standard(0x123, &[1]).unwrap();
         let extended = ext(MASTERBUS_ID, &[1]);
-        let codecs: [Box<dyn RawCodec>; 7] = [
+        let codecs: [Box<dyn RawCodec>; 9] = [
             Box::new(Candump::new()),
             Box::new(Bst95::new()),
             Box::new(Canalyst::new()),
             Box::new(UsbCanA::new(250_000).unwrap()),
+            Box::new(Slcan::new(250_000).unwrap()),
+            Box::new(Ebyte::new(250_000)),
             Box::new(Ydwg::new()),
             Box::new(Mxpgn::miniplex()),
             Box::new(Mxpgn::actisense()),
@@ -727,6 +968,86 @@ mod tests {
         let frame = ext(MASTERBUS_ID, &[1, 2, 3, 4, 5, 6, 7, 8]);
         let wire = codec.send(&frame).unwrap();
         assert_eq!(receive(&mut codec, &wire), [frame]);
+    }
+
+    #[test]
+    fn slcan_round_trips_opens_and_closes() {
+        assert!(Slcan::new(800_000).is_none());
+        let mut codec = Slcan::new(250_000).unwrap();
+        assert_eq!(codec.open(), b"C\rC\rV\rS5\rO\r");
+        assert_eq!(codec.close(), b"C\r");
+        for f in [
+            ext(MASTERBUS_ID, &[0; 8]),
+            CanFrame::standard(0x7e6, &[9]).unwrap(),
+        ] {
+            let wire = codec.send(&f).unwrap();
+            assert_eq!(receive(&mut codec, &wire), [f]);
+        }
+        assert_eq!(codec.failed(), None);
+        let mut events = Vec::new();
+        codec.receive(b"\r\x07V1011\r\x07", &mut events);
+        assert_eq!(events, []);
+        assert_eq!(codec.failed().as_deref(), Some(slcan::OPEN_FAILED));
+        // Opening again starts afresh.
+        codec.open();
+        assert_eq!(codec.failed(), None);
+    }
+
+    #[test]
+    fn gs_usb_reads_what_it_sends_only_once_it_is_received() {
+        let mut codec = GsUsb::new();
+        for f in [
+            ext(MASTERBUS_ID, &[0; 8]),
+            CanFrame::standard(0x7e6, &[9]).unwrap(),
+        ] {
+            let mut wire = codec.send(&f).unwrap();
+            assert_eq!(wire.len(), GsUsb::FRAME_LEN);
+            assert_eq!(receive(&mut codec, &wire), [], "sent");
+            wire[..4].fill(0xFF);
+            assert_eq!(receive(&mut codec, &wire), [f]);
+        }
+    }
+
+    #[test]
+    fn ebyte_round_trips_both_kinds_and_spaces_its_writes() {
+        let mut codec = Ebyte::new(250_000);
+        assert!(codec.open().is_empty());
+        assert_eq!(codec.write_gap(), Duration::from_micros(700));
+        let frames = [
+            ext(MASTERBUS_ID, &[0; 8]),
+            CanFrame::standard(0x7e6, &[9]).unwrap(),
+        ];
+        let mut wire = Vec::new();
+        for f in &frames {
+            let record = codec.send(f).unwrap();
+            assert_eq!(record.len(), ebyte::FRAME_LEN);
+            wire.extend(record);
+        }
+        // The first record is in line once the second is seen to start.
+        assert_eq!(receive(&mut codec, &wire), frames);
+    }
+
+    /// A pause lets a lone record out, but not one that ends in what may
+    /// start the gateway's reply: the end of the stream lets that out.
+    #[test]
+    fn ebyte_lets_held_records_out_at_a_pause_or_the_end() {
+        let mut codec = Ebyte::new(250_000);
+        let frame = ext(MASTERBUS_ID, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let wire = codec.send(&frame).unwrap();
+        assert!(receive(&mut codec, &wire).is_empty());
+        let mut events = Vec::new();
+        codec.idle(&mut events);
+        assert_eq!(frames(events), [frame]);
+
+        let mut codec = Ebyte::new(250_000);
+        let frame = ext(MASTERBUS_ID, b"1234567S");
+        let wire = codec.send(&frame).unwrap();
+        assert!(receive(&mut codec, &wire).is_empty());
+        let mut events = Vec::new();
+        codec.idle(&mut events);
+        assert!(events.is_empty());
+        codec.end(&mut events);
+        assert_eq!(frames(events), [frame]);
     }
 
     #[test]

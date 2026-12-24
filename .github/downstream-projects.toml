@@ -47,3 +47,8 @@ request = "https://github.com/canboat/canboat/issues/1110"
 repo = "fard-draf/korri-n2k"
 releases = "minor"
 request = "https://github.com/canboat/canboat/issues/1141"
+
+[[project]]
+repo = "boatkit-io/n2k"
+releases = "minor"
+request = "https://github.com/canboat/canboat/issues/1212"

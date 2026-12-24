@@ -1,0 +1,6 @@
+name: SIMNET_AP_INIT_RUDDER
+kind: pair
+bits: 8
+values:
+  0: Actual
+  1: Midships

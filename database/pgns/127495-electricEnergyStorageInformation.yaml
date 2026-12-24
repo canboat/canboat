@@ -2,63 +2,88 @@ pgn: 127495
 id: electricEnergyStorageInformation
 description: Electric Energy Storage Information
 type: Fast
+priority: 6
+interval: 3000
 missing:
-- Fields
-- FieldLengths
-- Resolution
-explanation: This PGN is used to provide the status on power storage sources such as batteries.This PGN is new in v3.0 and has not been observed yet; field lengths and precisions are guesses.
+- Lookups
+- SampleData
+explanation: This PGN is used to provide the status on power storage sources such as batteries.
+url: https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en
 fields:
 - id: energyStorageIdentifier
   name: Energy Storage Identifier
   type: UINT8
   primaryKey: true
-- id: motorType
-  name: Motor Type
-  type: UNSIGNED_INTEGER
-  bits: 4
+- id: energyStorageMode
+  name: Energy Storage Mode
+  type: LOOKUP
+  bits: 2
+  lookup: EES_STORAGE_MODE
 - id: reserved
   name: Reserved
   type: RESERVED
-  bits: 4
+  bits: 2
 - id: storageChemistryConversion
   name: Storage Chemistry/Conversion
-  type: UINT8
+  type: LOOKUP
+  bits: 12
+  lookup: EES_CHEMISTRY
 - id: maximumTemperatureDerating
   name: Maximum Temperature Derating
   type: TEMPERATURE
+  description: Temperature above which performance is reduced
 - id: maximumTemperatureShutOff
   name: Maximum Temperature Shut Off
   type: TEMPERATURE
+  description: Temperature above which the storage is disabled
 - id: minimumTemperatureDerating
   name: Minimum Temperature Derating
   type: TEMPERATURE
+  description: Temperature below which performance is reduced
 - id: minimumTemperatureShutOff
   name: Minimum Temperature Shut Off
   type: TEMPERATURE
+  description: Temperature below which the storage is disabled
 - id: usableBatteryEnergy
   name: Usable Battery Energy
-  type: ENERGY_UINT32
+  type: ENERGY_UFIX16_DKWH
+  description: Usable energy at full charge; may decrease over the life of the battery
 - id: stateOfHealth
   name: State of Health
-  type: UINT8
+  type: PERCENTAGE_UINT8
+  resolution: 0.5
+  description: Remaining service life; 0% means replacement is recommended
 - id: batteryCycleCounter
   name: Battery Cycle Counter
   type: UINT16
+  description: The number of discharge cycles
 - id: batteryFullStatus
   name: Battery Full Status
-  type: UNSIGNED_INTEGER
+  type: LOOKUP
   bits: 2
+  lookup: EES_FULL_STATUS
 - id: batteryEmptyStatus
   name: Battery Empty Status
-  type: UNSIGNED_INTEGER
+  type: LOOKUP
   bits: 2
+  lookup: EES_EMPTY_STATUS
 - id: reserved14
   name: Reserved
   type: RESERVED
   bits: 4
 - id: maximumChargeSoc
   name: Maximum Charge (SOC)
-  type: UINT8
+  type: PERCENTAGE_UINT8
+  resolution: 0.5
+  description: State of charge above which the BMS prevents further charging
 - id: minimumChargeSoc
   name: Minimum Charge (SOC)
-  type: UINT8
+  type: PERCENTAGE_UINT8
+  resolution: 0.5
+  description: State of charge below which the BMS prevents further discharge
+notes: |-
+  Layout from the MG Energy Systems Master LV Communication Guide v1.42.0.0 (2026-08-27), section 3.3.7. That BMS sends this
+  PGN since firmware 1.41 and fills in the chemistry, the four temperature thresholds, State of Health
+  and the full and empty status; it leaves the other fields at "not available". Its Energy Storage Mode
+  is always 0, so the other values of that field are not known. No capture of this PGN has been seen
+  yet.

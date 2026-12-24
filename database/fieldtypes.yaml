@@ -218,6 +218,10 @@
   base: UFIX16
   description: Fixed point unsigned with 3 digits resolution
   resolution: 0.001
+- name: UFIX16_2
+  base: UFIX16
+  description: Fixed point unsigned with 2 digits resolution
+  resolution: 0.01
 - name: UFIX8_2
   base: UFIX8
   description: Fixed point unsigned with 2 digits resolution
@@ -264,6 +268,13 @@
   description: Angle
   unit: deg
   resolution: 0.1
+  physical: ANGLE
+- name: ANGLE_UFIX16_BAM
+  base: UFIX16
+  description: Angle, binary angular measure
+  encodingDescription: Angle in units of 360/65536 degree; the full 16-bit range is one turn
+  unit: deg
+  resolution: 0.0054931640625
   physical: ANGLE
 - name: ANGLE_FIX8_DEG
   base: FIX8
@@ -405,6 +416,11 @@
   base: FIX16
   description: Temperature difference
   resolution: 0.001
+  physical: TEMPERATURE
+- name: TEMPERATURE_DELTA_FIX16_CK
+  base: FIX16
+  description: Temperature difference, 16 bit signed in 0.01 K resolution
+  resolution: 0.01
   physical: TEMPERATURE
 - name: VOLUMETRIC_FLOW
   base: FIX16
@@ -708,6 +724,11 @@
   description: Electrical energy
   resolution: 0.01
   physical: ELECTRICAL_ENERGY
+- name: ENERGY_UFIX16_DKWH
+  base: UFIX16
+  description: Electrical energy
+  resolution: 0.1
+  physical: ELECTRICAL_ENERGY
 - name: POWER_UFIX16_CW
   base: UFIX16
   description: Electrical power
@@ -947,6 +968,11 @@
   description: Pressure change rate, 16 bit signed in decapascal resolution.
   resolution: 10.0
   physical: PRESSURE_RATE
+- name: PRESSURE_FIX16_HPA
+  base: FIX16
+  description: Pressure, 16 bit signed in hectopascal resolution.
+  resolution: 100.0
+  physical: PRESSURE
 - name: PRESSURE_FIX16_KPA
   base: FIX16
   description: Pressure, 16 bit signed in kilopascal resolution.

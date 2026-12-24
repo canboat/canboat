@@ -375,10 +375,13 @@ Essential facts before editing:
   multi-frame), `ISO`, or `Mixed`.
 - `interval` is **milliseconds** (absent = unknown, on-request handled via
   `missing`/interval sentinels); `priority` is the default N2K priority.
-- **Repeating sets:** a `repeating1:`/`repeating2:` block has `count` (how many
-  consecutive fields repeat), `start` (1-based order of the first repeating
-  field), and an optional `countField` (1-based order of the field holding the
-  repetition count). At most two, both trailing, the second after the first.
+- **Repeating sets:** a `- repeat:` item holds the fields that repeat, with an
+  optional `countField` (the id of the field holding the repetition count;
+  absent = repeat until the data runs out). At most two, both trailing, the
+  second after the first, or the second nested inside the first: a table of
+  records that each hold a counted list, as PGN 130822's Table Dumps
+  (`RepeatingFieldSet2Parent` in the XML, `"list2"` inside each `"list"`
+  record in JSON).
 - **Special (sentinel) values:** NMEA 2000 reserves the top of an integer range
   as non-data sentinels — most-positive = *Unknown* (data not available), max-1 =
   *OutOfRange*, max-2 = *Reserved*. The count is derived from the bit width (3 for
@@ -427,11 +430,15 @@ chain. Add a new FieldType **before** referencing it.
 
 **Proprietary PGNs** start with the company preamble — `manufacturerCode`
 (11 bits, `lookup: MANUFACTURER_CODE`), `reserved` (2), `industryCode`
-(3, `lookup: INDUSTRY_CODE`) — each with a `match:` value and `primaryKey:
-true`. The editor inserts this automatically from the PGN range. When several
-messages share a PRN, disambiguate with a `match:` value on the discriminating
-field(s); a variant with no match fields is the greedy fallback and must sort
-last.
+(3, `lookup: INDUSTRY_CODE`) — with a `match:` value on `manufacturerCode`
+and `industryCode`. The editor inserts this automatically from the PGN range.
+The preamble does not take `primaryKey`: that marks the fields that tell one
+record from another (an instance, a source id, an MMSI), and the preamble is
+the same for every record of a variant. When several messages share a PRN,
+disambiguate with a `match:` value on the discriminating field(s) (a
+`proprietaryId`, `messageId`, `command`, `opcode`, ...); that field normally
+does carry `primaryKey: true`. A variant with no match fields is the greedy
+fallback and must sort last.
 
 **`keel check` is the first-line validator** (rule engine, exit 1 on any
 error). The C startup validators (`logAbort`, exit 2) remain as cheap runtime
@@ -475,8 +482,18 @@ keel/keel edit
   sample carries that the enumeration doesn't name yet are flagged so you can
   name them straight from the evidence. Lookup values are decimal (a `0x…`
   prefix is accepted); a `bit` enum's value is the bit position.
-- **Repeating field sets:** "+ repeating field set" marks the trailing fields
-  that repeat (at most two, second after first) and its optional count field.
+- **Repeating field sets:** "+ repeating field set" starts a set of fields
+  that repeat (at most two, second after first) and sets its optional count field.
+  "+ nested set" starts set 2 inside each record of set 1 instead (the "nested
+  in set 1" box switches an existing set 2); a nested set must count from a
+  set 1 field that comes before it (R05). "End set" ends the current set,
+  so the fields added next do not repeat, or are set 1's again after a nested
+  set.
+- **Rarer field attributes:** a field's ✎ editor has a "Structure" section
+  for `encoding`, `continues`, `trailingZeroIsDigit`, `proprietary`,
+  `dynamicFieldLength` and its overhead. It opens by itself when a field has
+  any of them. Changing a field's type keeps them, and the rules flag any
+  that no longer fit; renaming a field renames the references to it.
 - **Saving is rule-gated:** the editor refuses to write while any rule fails,
   names the target file from the PGN + `id`, and then offers to regenerate the
   artifacts. Scratch mode validates without writing; undo reverts the last save.

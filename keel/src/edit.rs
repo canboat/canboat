@@ -336,13 +336,20 @@ fn api_model(server: &EditServer) -> Result<String, String> {
         })
         .collect();
     Ok(format!(
-        "{{\"pgns\":[{}],\"lookups\":[{}],\"fieldtypes\":[{}]}}",
+        "{{\"pgns\":[{}],\"lookups\":[{}],\"fieldtypes\":[{}],\"encodings\":[{}]}}",
         pgns.join(","),
         lookups.join(","),
-        fieldtypes.join(",")
+        fieldtypes.join(","),
+        crate::charset::ENCODINGS
+            .iter()
+            .map(|e| js(e))
+            .collect::<Vec<_>>()
+            .join(",")
     ))
 }
 
+/// `GET /api/pgn?id=`: one PGN's definition as the editor's JSON, its
+/// repeating sets included, read from its YAML file.
 fn api_pgn(server: &EditServer, query: &str) -> Result<String, String> {
     let protocol = protocol_from_query(query)?;
     let id = query_param(query, "id").ok_or("missing id=")?;
@@ -355,7 +362,7 @@ fn api_pgn(server: &EditServer, query: &str) -> Result<String, String> {
         .map(|f| {
             let opt_s = |v: &Option<String>| v.as_deref().map(js).unwrap_or_else(|| "null".into());
             format!(
-                "{{\"id\":{},\"name\":{},\"type\":{},\"bits\":{},\"lookup\":{},\"lookupBits\":{},\"lookupFieldtype\":{},\"lookupIndirect\":{},\"lookupIndirectOrder\":{},\"match\":{},\"unit\":{},\"resolution\":{},\"offset\":{},\"description\":{},\"spn\":{},\"continues\":{},\"note\":{},\"specialValues\":{},\"rangeMin\":{},\"rangeMax\":{},\"bitLengthField\":{},\"trailingZeroIsDigit\":{},\"encoding\":{},\"allowLookupWidthMismatch\":{},\"primaryKey\":{}}}",
+                "{{\"id\":{},\"name\":{},\"type\":{},\"bits\":{},\"lookup\":{},\"lookupBits\":{},\"lookupFieldtype\":{},\"lookupIndirect\":{},\"lookupIndirectOrder\":{},\"match\":{},\"unit\":{},\"resolution\":{},\"offset\":{},\"description\":{},\"spn\":{},\"continues\":{},\"note\":{},\"specialValues\":{},\"rangeMin\":{},\"rangeMax\":{},\"bitLengthField\":{},\"trailingZeroIsDigit\":{},\"encoding\":{},\"allowLookupWidthMismatch\":{},\"primaryKey\":{},\"proprietary\":{},\"dynamicFieldLength\":{},\"dynamicFieldLengthOverhead\":{}}}",
                 js(&f.id),
                 js(&f.name),
                 js(&f.type_),
@@ -379,22 +386,28 @@ fn api_pgn(server: &EditServer, query: &str) -> Result<String, String> {
                 opt_s(&f.bit_length_field),
                 f.trailing_zero_is_digit
                     .as_ref()
-                    .map(|(field, value)| format!("{{\"field\":{},\"value\":{value}}}", js(field)))
+                    // The value is an i64, more than a JS number holds exactly, so it
+                    // travels as a decimal string and is written back verbatim.
+                    .map(|(field, value)| format!("{{\"field\":{},\"value\":\"{value}\"}}", js(field)))
                     .unwrap_or_else(|| "null".into()),
                 opt_s(&f.encoding),
                 f.allow_lookup_width_mismatch,
                 f.primary_key,
+                f.proprietary,
+                f.dynamic_field_length,
+                f.dynamic_field_length_overhead,
             )
         })
         .collect();
     let rep = |r: &Option<crate::model::Repeating>| match r {
         Some(r) => format!(
-            "{{\"count\":{},\"start\":{},\"countField\":{}}}",
+            "{{\"count\":{},\"start\":{},\"countField\":{},\"nested\":{}}}",
             r.count,
             r.start,
             r.count_field
                 .map(|c| c.to_string())
-                .unwrap_or_else(|| "null".into())
+                .unwrap_or_else(|| "null".into()),
+            r.nested
         ),
         None => "null".into(),
     };

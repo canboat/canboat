@@ -198,11 +198,11 @@ pub struct DeviceArgs {
     )]
     pub bitrate: Option<u32>,
 
-    /// The CAN channel of a two-channel adapter.
+    /// The CAN channel of an adapter that has more than one.
     #[arg(
         long,
         value_name = "N",
-        help = help::only_help(Setting::Channel, "the CAN channel, 0 or 1 [default: 0]."),
+        help = help::only_help(Setting::Channel, "the CAN channel, from 0 [default: 0]."),
         help_heading = help::can_heading()
     )]
     pub channel: Option<u8>,
@@ -335,15 +335,33 @@ pub struct DeviceArgs {
     #[arg(short = 'n', long, help_heading = help::node_heading())]
     pub no_claim: bool,
 
-    /// ISO NAME unique number [default: derived from the machine id].
+    /// ISO NAME unique number, 0..2097151 [default: derived from the machine id].
     ///
     /// The default is stable across restarts; on a machine that can't be
-    /// identified it is a random one, stored with the state files.
-    #[arg(short = 'u', long, value_name = "N", help_heading = help::node_heading())]
+    /// identified it is a random one, stored with the state files. Two
+    /// nodes on one computer start with the same number. If they are on the
+    /// same bus, the second takes another by itself, and each keeps its own
+    /// from then on (`node-numbers` in the state files). Only nodes with
+    /// the same device and address need a --unique each. The NAME holds 21
+    /// bits, so a larger number is refused, not truncated; 0 stands for the
+    /// default.
+    #[arg(
+        short = 'u',
+        long,
+        value_name = "N",
+        value_parser = clap::value_parser!(u32).range(0..=0x1f_ffff),
+        help_heading = help::node_heading()
+    )]
     pub unique: Option<u32>,
 
-    /// ISO NAME manufacturer code [default: 999, Signal K].
-    #[arg(short = 'm', long, value_name = "N", help_heading = help::node_heading())]
+    /// ISO NAME manufacturer code, 0..2047 [default: 999, Signal K].
+    #[arg(
+        short = 'm',
+        long,
+        value_name = "N",
+        value_parser = clap::value_parser!(u16).range(0..=0x7ff),
+        help_heading = help::node_heading()
+    )]
     pub manufacturer: Option<u16>,
 
     /// ISO NAME System Instance, 0..15 [default: 15].
@@ -493,7 +511,7 @@ impl DeviceArgs {
             dev = dev.channel(channel);
         }
         if let Some(password) = &self.password {
-            dev = dev.password(password.clone());
+            dev.set_password(password.clone());
         }
         if let Some(pcode) = &self.pcode {
             dev = dev.pcode(pcode.clone());
@@ -585,6 +603,16 @@ mod tests {
     }
 
     #[test]
+    fn a_name_field_too_wide_for_the_iso_name_is_refused() {
+        let d = parse(&["-u", "2097151", "-m", "2047"]);
+        assert_eq!((d.unique, d.manufacturer), (Some(0x1f_ffff), Some(0x7ff)));
+        let refused = |args: &[&str]| Cli::try_parse_from([&["x"], args].concat()).is_err();
+        assert!(refused(&["-u", "2097152"]));
+        assert!(refused(&["-m", "2048"]));
+        assert!(refused(&["-u", "12x"]));
+    }
+
+    #[test]
     fn an_option_the_gateway_lacks_is_refused() {
         assert!(
             parse(&["--bitrate", "500000"])
@@ -614,7 +642,15 @@ mod tests {
         // The node options: the CAN controllers and the AOS simulator.
         let err = parse(&["-a", "9"]).check(Some(Kind::NGT1)).unwrap_err();
         assert!(err.to_string().contains("--kind aos"), "{err}");
-        for kind in [Kind::SocketCan, Kind::Canalyst, Kind::UsbCanA, Kind::Aos] {
+        for kind in [
+            Kind::SocketCan,
+            Kind::Canalyst,
+            Kind::UsbCanA,
+            Kind::Slcan,
+            Kind::GsUsb,
+            Kind::Ebyte,
+            Kind::Aos,
+        ] {
             assert!(
                 parse(&["-a", "9", "-u", "1", "-n"])
                     .check(Some(kind))
@@ -752,6 +788,9 @@ mod tests {
                 "socketcan",
                 "canalyst",
                 "usb-can-a",
+                "slcan",
+                "gs-usb",
+                "ebyte",
             ]
         );
     }

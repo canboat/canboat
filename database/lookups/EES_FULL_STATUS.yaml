@@ -1,0 +1,7 @@
+name: EES_FULL_STATUS
+kind: pair
+bits: 2
+values:
+  0: Charge allowed
+  1: No charge allowed
+  2: Error

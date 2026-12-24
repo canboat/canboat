@@ -1,0 +1,5 @@
+name: EES_STORAGE_MODE
+kind: pair
+bits: 2
+values:
+  0: Normal operation

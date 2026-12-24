@@ -571,7 +571,7 @@ mod tests {
     fn the_kinds_that_carry_a_protocol_are_listed() {
         assert_eq!(
             kinds_carrying(BusProtocol::Quick),
-            "candump, socketcan, canalyst or usb-can-a"
+            "candump, socketcan, canalyst, usb-can-a, slcan, gs-usb or ebyte"
         );
         let j1939 = kinds_carrying(BusProtocol::J1939);
         for kind in ["actisense (mxpgn)", "yachtd", "miniplex", "socketcan"] {

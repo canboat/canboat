@@ -372,12 +372,25 @@ fn pgn_below_range_min_json() {
 
 /// A lookup value the lookup does not name is a value unless it is one of
 /// the field's own sentinels (#1156, test-unnamed-lookup in
-/// analyzer/tests/Makefile): a 2-bit "error" of 2 is printed, not left out.
+/// analyzer/tests/Makefile): 129540's 2-bit Range Residual Mode of 2 is
+/// printed, not left out.
 #[test]
 fn pgn_unnamed_lookup_json() {
     run_case(
         "pgn-unnamed-lookup.in",
         "pgn-unnamed-lookup.out",
+        &["--json", "--fixtime", "pgn-test"],
+    );
+}
+
+/// A Maretron SIM100's inputs in error, 2 in a 2-bit OFF_ON field, in 127501
+/// and in 130836/130837's Switch Status (test-switch-error in
+/// analyzer/tests/Makefile).
+#[test]
+fn pgn_switch_error_json() {
+    run_case(
+        "pgn-switch-error.in",
+        "pgn-switch-error.out",
         &["--json", "--fixtime", "pgn-test"],
     );
 }
@@ -684,6 +697,28 @@ fn empty_writes_trailing_padding_and_bytes() {
     );
 }
 
+/// A repeating set nested in another: the B&G H5000 table dumps of PGN
+/// 130822, each a list of tables that each hold a list of values (#1198).
+#[test]
+fn nested_repeating_json() {
+    run_case(
+        "nested-repeating.in",
+        "nested-repeating.out",
+        &["--json", "--fixtime", "nested-repeating"],
+    );
+}
+
+/// The same dumps as text: a nested value is numbered by its table and
+/// its place in it ("Value 2.3").
+#[test]
+fn nested_repeating_text() {
+    run_case(
+        "nested-repeating.in",
+        "nested-repeating-text.out",
+        &["--fixtime", "nested-repeating"],
+    );
+}
+
 /// A real Yamaha outboard J1939 capture in candump's pretty format,
 /// against the C fixture (regenerated with today's database via
 /// `candump2analyzer | analyzer-j1939`). Exercises the J1939 schema
@@ -910,4 +945,13 @@ fn dms_format_text() {
 #[test]
 fn recombine_frames_text_debug() {
     run_case("recombine-frames.in", "recombine-frames.out", &["--debug"]);
+}
+
+#[test]
+fn signed_offset_range() {
+    run_case(
+        "pgn-signed-offset-range.in",
+        "pgn-signed-offset-range.out",
+        &["--json", "--nv", "--units", "si", "--fixtime", "pgn-test"],
+    );
 }

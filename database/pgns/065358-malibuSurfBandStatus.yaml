@@ -56,10 +56,12 @@ fields:
 - id: frameCounterHigh
   name: Frame Counter, High Byte
   type: UINT8
+  specialValues: 0
   description: High byte of a 16-bit (High<<8 | Low) counter; see PGN notes.
 - id: frameCounterLow
   name: Frame Counter, Low Byte
   type: UINT8
+  specialValues: 0
   description: Low byte of a 16-bit (High<<8 | Low) counter; see PGN notes.
 - id: speedUp
   name: Speed Up
@@ -122,10 +124,10 @@ fields:
   bits: 32
   description: Always 0xFFFFFFFF in every capture ("not available")
 samples:
-- raw: "2026-11-09-16:16:05.000,6,65358,158,255,8,00,02,00,00,ff,ff,ff,ff"  # idle heartbeat, from malibu-surfband-dongle.raw
+- raw: "2026-11-09-16:16:05.000,6,65358,158,255,8,00,b5,00,00,ff,ff,ff,ff"  # idle heartbeat, from malibu-surfband-dongle.raw
   expects:
     frameCounterHigh: 0
-    frameCounterLow: 2
+    frameCounterLow: 181
     speedUp: 'No'
     speedDown: 'No'
     surfLeft: 'No'
@@ -157,4 +159,16 @@ samples:
     wedgeUp: 'No'
     wedgeDown: 'No'
     volumeUp: 'Yes'
+    volumeDown: 'No'
+- raw: "2026-11-09-18:05:53.474,6,65358,158,255,8,ff,fe,00,00,ff,ff,ff,ff"  # the last before the counter wraps, from malibu-surfband-dongle.raw
+  expects:
+    frameCounterHigh: 255
+    frameCounterLow: 254
+    speedUp: 'No'
+    speedDown: 'No'
+    surfLeft: 'No'
+    surfRight: 'No'
+    wedgeUp: 'No'
+    wedgeDown: 'No'
+    volumeUp: 'No'
     volumeDown: 'No'

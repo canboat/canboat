@@ -1,0 +1,15 @@
+name: SIMNET_SAILING_PROCESSOR_FLAGS
+kind: bit
+bits: 32
+values:
+  0: Race timer running
+  2: Trip 1 enabled
+  3: Trip 2 enabled
+  4: Processor bit 4
+  5: Port start line position fresh
+  6: Starboard start line position fresh
+  7: Processor bit 7
+  8: Local water speed damping disabled
+  9: Processor bit 9
+  10: Processor bit 10
+  11: Processor bit 11

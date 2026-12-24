@@ -70,3 +70,10 @@ samples:
     model: "NAC"
     report: "Mode"
     mode: ["Wind"]
+- raw: "2026-11-16-15:37:42.795,1,65305,4,255,8,41,9f,64,0a,90,00,00,00"  # from canboat/canboat#1234: Nav sent in Auto, waiting for confirmation
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    model: "NAC"
+    report: "Mode"
+    mode: ["Heading", "Awaiting confirmation"]

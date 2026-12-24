@@ -6,6 +6,105 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Sections can be: Added Changed Deprecated Removed Fixed Security.
 
+## [10.1.0](https://github.com/canboat/canboat/compare/v10.0.0...v10.1.0) (2026-12-20)
+
+
+### Added
+
+* **130825:** Mercury Active Trim status, maintenance reset and oil level records ([#1211](https://github.com/canboat/canboat/issues/1211)) ([d7f7b88](https://github.com/canboat/canboat/commit/d7f7b88b583b044615f00be63d7b516f73ad0301))
+* **130845:** B&G NAC-3 autopilot settings, non-follow-up steering and the alarm acknowledge command ([#1260](https://github.com/canboat/canboat/issues/1260)) ([5ab7845](https://github.com/canboat/canboat/commit/5ab7845b68a00dd799b314145239dc93cbde519f)), refs [#1234](https://github.com/canboat/canboat/issues/1234)
+* **65305:** decode the Sailing Processor Status flags ([#1261](https://github.com/canboat/canboat/issues/1261)) ([f56fff9](https://github.com/canboat/canboat/commit/f56fff994074bd5e03cbc12e69e9763518940afc))
+* **database:** name the error value of OFF_ON ([#1250](https://github.com/canboat/canboat/issues/1250)) ([7e3915f](https://github.com/canboat/canboat/commit/7e3915f490c70fd976225a2e9f3dda8b020066ad))
+
+
+### Fixed
+
+* bring up CAN links when automatic restart is unsupported ([#1248](https://github.com/canboat/canboat/issues/1248)) ([8d1b993](https://github.com/canboat/canboat/commit/8d1b9937b2db91402814bf0afc2507a6833519ca))
+* **candump:** preserve the first Navico frame payload ([#1215](https://github.com/canboat/canboat/issues/1215)) ([39b3ec2](https://github.com/canboat/canboat/commit/39b3ec2a6e98b5e772cae8c18085a94ee76ac24d))
+* **contract:** detect reordered retained fields ([#1226](https://github.com/canboat/canboat/issues/1226)) ([1f08965](https://github.com/canboat/canboat/commit/1f08965c4918c61bd8ae25f11863027d353eb9e1))
+* **contract:** retain non-ordinary lookup identities ([#1214](https://github.com/canboat/canboat/issues/1214)) ([e7751bd](https://github.com/canboat/canboat/commit/e7751bdc849e07b8c9f56673e3e118c016daf4a4))
+* **csv:** escape JSON messages and selected values ([#1219](https://github.com/canboat/canboat/issues/1219)) ([0802f76](https://github.com/canboat/canboat/commit/0802f76e3606099bfd16676bbeca45fd1a07585e))
+* **database:** mark the Mercury Cruise Control opcode as part of the primary key ([#1253](https://github.com/canboat/canboat/issues/1253)) ([7ef4f9a](https://github.com/canboat/canboat/commit/7ef4f9a569c1ae9aca9f457478963d9c3526fae3))
+* **dbc:** retain published signal offsets ([#1217](https://github.com/canboat/canboat/issues/1217)) ([059e76a](https://github.com/canboat/canboat/commit/059e76a0ae1fea20320090704fe917abb153d22a))
+* **decode:** preserve the full offset-encoded range ([#1223](https://github.com/canboat/canboat/issues/1223)) ([508520c](https://github.com/canboat/canboat/commit/508520cbd3576c4d3a8551b79eb00e45674bc415))
+* **nmea0183:** flag positions without a GNSS fix ([#1229](https://github.com/canboat/canboat/issues/1229)) ([699bd79](https://github.com/canboat/canboat/commit/699bd79159f31b133fcb961e4966a849905380cb))
+* **nmea0183:** format coordinates with valid minute fields ([#1224](https://github.com/canboat/canboat/issues/1224)) ([f8b0e63](https://github.com/canboat/canboat/commit/f8b0e63a6673e57f303bcd009b5c3009caad2803))
+* **nmea0183:** preserve magnetic course references ([#1227](https://github.com/canboat/canboat/issues/1227)) ([5e275a7](https://github.com/canboat/canboat/commit/5e275a73977f5296fa0070e85c8da328b99756a0))
+* **nmea0183:** reserve rate slots only for emitted data ([#1231](https://github.com/canboat/canboat/issues/1231)) ([060b70e](https://github.com/canboat/canboat/commit/060b70ed7f527a732cf8e2e07110fdf2ceb57f3a))
+* **nmea0183:** stop reading regular files at EOF ([#1216](https://github.com/canboat/canboat/issues/1216)) ([9bb38c6](https://github.com/canboat/canboat/commit/9bb38c6ca8fc78fbe1b08abcb8c65df49cdadb33))
+* **nmea0183:** stop selecting stdin after EOF ([#1228](https://github.com/canboat/canboat/issues/1228)) ([8b18c75](https://github.com/canboat/canboat/commit/8b18c7501496f35ef961491ea0aeec534c952815))
+* **nmea0183:** translate GNSS modes into GSA codes ([#1225](https://github.com/canboat/canboat/issues/1225)) ([5533041](https://github.com/canboat/canboat/commit/5533041cca1c564871dbecbbb674cfb4a38eb4c7))
+* **pcap:** advance by the captured record length ([#1218](https://github.com/canboat/canboat/issues/1218)) ([5a6d726](https://github.com/canboat/canboat/commit/5a6d726aed04025a8e734c1472feebebbbc13564))
+* **pcap:** print candump identifiers without the extended-frame flag ([#1245](https://github.com/canboat/canboat/issues/1245)) ([1aac84f](https://github.com/canboat/canboat/commit/1aac84f7abd331e33e05cefd1062c7f5d053615c))
+* **pcap:** read big-endian capture record headers ([#1232](https://github.com/canboat/canboat/issues/1232)) ([55ea6d9](https://github.com/canboat/canboat/commit/55ea6d946cd200aba59465238f4f662ab3c07afe))
+* **pcap:** skip CAN error frames in both conversion paths ([#1263](https://github.com/canboat/canboat/issues/1263)) ([8aed3e6](https://github.com/canboat/canboat/commit/8aed3e695f6b8d05ef621ddbabe2dc98e661cfc4))
+* **pcap:** skip standard identifiers and round container timestamps ([#1246](https://github.com/canboat/canboat/issues/1246)) ([a813348](https://github.com/canboat/canboat/commit/a813348f9583f81614fc2e4917310d3940e255b1))
+* reject PCAP captures with non-SocketCAN link types ([#1247](https://github.com/canboat/canboat/issues/1247)) ([ea03fd1](https://github.com/canboat/canboat/commit/ea03fd1e79fb46920f67f102f82160e9e052bcaa))
+* **releases:** report pseudo-PGN contract changes ([#1222](https://github.com/canboat/canboat/issues/1222)) ([724bff3](https://github.com/canboat/canboat/commit/724bff393eba72c399dfcfe8c0a36b41847df034))
+* **replay:** flush each frame into output pipes ([#1221](https://github.com/canboat/canboat/issues/1221)) ([bad4b48](https://github.com/canboat/canboat/commit/bad4b4895d4c4e42a3f62fb286808377b43426b9))
+* **replay:** keep tests outside trailing-slash build directories ([#1244](https://github.com/canboat/canboat/issues/1244)) ([c0d2741](https://github.com/canboat/canboat/commit/c0d27419e94d137f2662d764fd9366611a3e383d))
+* **replay:** scale fractional seconds as milliseconds ([#1220](https://github.com/canboat/canboat/issues/1220)) ([b5f018f](https://github.com/canboat/canboat/commit/b5f018f8c8f3b63b85121bd8ad1cb53a5904d0e8))
+* **simnet:** decode bit-field key values in Rust and correct the NAC-3 notes ([#1262](https://github.com/canboat/canboat/issues/1262)) ([b6e41ff](https://github.com/canboat/canboat/commit/b6e41ff2ac74812b4f51ea880dae337914b1aff8))
+* **socketcan:** propagate frame write failures ([#1230](https://github.com/canboat/canboat/issues/1230)) ([808aaca](https://github.com/canboat/canboat/commit/808aaca13a6183ff1bfff64a9a5c5a199225fd2c))
+* **time:** carry rounded fractions into whole seconds ([#1233](https://github.com/canboat/canboat/issues/1233)) ([1cf6935](https://github.com/canboat/canboat/commit/1cf6935732af14350b1bf43ce4fbfdb9575bc282))
+
+## [10.0.0](https://github.com/canboat/canboat/compare/v9.2.0...v10.0.0) (2026-11-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* a set-1 record of a nested PGN carries its own "list2" array in JSON, instead of "list2" being a sibling of "list". The XML schema gains RepeatingFieldSet2Parent, and the C Pgn struct and the Rust PgnInfo and DecodedField structs gain a field.
+* **json:** DecodedPgn has a new public field, decoded_bits, so code that builds a DecodedPgn with a struct literal must set it. -debug and -empty JSON gain the trailing Reserved/Spare fields and "trailing". Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com> Claude-Session: https://claude.ai/code/session_017gZmLYCr5eSMaAAmZGgARg
+* **decode:** leave out a value above RangeMax as out of range ([#1180](https://github.com/canboat/canboat/issues/1180))
+* **json:** each 126208 list entry with a value now has a "parameterId" key, the camelCase id of the field of the commanded PGN that the parameter names, between "parameter" and the value. The key is "parameterId" in every JSON key style.
+* **decode:** a field that selects its PGN variant and has no lookup is now written as its description (a string, or {"value","name"} with -nv) instead of as a number. In the samples this is about 11,700 messages: 130822 command, 130817 deviceType, 130823 reportType, 130827 messageId, 61184 and 130816 proprietaryId, and Garmin 126720 unknownId1-4. In the Rust library such a field is a FieldValue::Lookup with its description as name, instead of a FieldValue::Integer.
+* **decode:** a lookup value the lookup doesn't name and that is not one of the field's sentinels now appears as its number instead of being left out (JSON) or shown as Unknown (text). In the samples this is about 400 messages: 127501 Binary Switch Bank Status indicators of 2 (error), 129540 Range Residual Mode 2, 129038 Nav Status 13, and catch-all Industry Code 6.
+* **json:** a NAME (ISO_NAME field, plain or as -nv's "value") and any integer field wider than 53 bits are now written as a JSON string of their digits instead of as a bare number: about 1,100 messages in the samples, mostly 130840's source.
+* **database:** 65379 subMode, 65288 alarmPriority, 128776 speedControl and 130829 helm and subHelm are now numbers in JSON ("subMode":0) instead of hex strings ("subMode":"00 00"), and their all-ones value is left out as not available.
+* **database:** these lookup values are written with their new names, in JSON and text output alike. A reader that matches on "Auto Turn" for SeaTalk command 17, or on any of the other old names for the renamed codes, needs the new name.
+* **json:** JSON output now includes "list":[] / "list2":[] for a PGN with a repeating set and no records (about 6,800 messages in the samples, e.g. 129029 with 0 reference stations and B&G 130824 with no keys), where it used to leave the key out. 129029 and other PGNs with a count of 0 and trailing padding no longer give a list with one empty record ([{}] in JSON, n/a fields in text). DecodedPgn::has_repeating_set is true whenever the PGN defines the set.
+
+### Added
+
+* **127750:** converter status is sent every 1500 ms ([#1185](https://github.com/canboat/canboat/issues/1185)) ([3c70098](https://github.com/canboat/canboat/commit/3c7009811d2fbacbdd4f3d14794d4453be29771a))
+* **cli:** filter devices by manufacturer, with an allow or a deny list ([#1179](https://github.com/canboat/canboat/issues/1179)) ([fd96b48](https://github.com/canboat/canboat/commit/fd96b4893a6391e2e0fd361e428116440522f836))
+* **database:** define the trailing spare bytes of 130820, 130818 and 262386 ([#1183](https://github.com/canboat/canboat/issues/1183)) ([4ae7204](https://github.com/canboat/canboat/commit/4ae7204ec4a5f5a5e5227c6190a7975eb884c026)), closes [#1169](https://github.com/canboat/canboat/issues/1169)
+* **database:** give each lookup name to one code, and check it ([#1161](https://github.com/canboat/canboat/issues/1161)) ([b424570](https://github.com/canboat/canboat/commit/b424570df24942161c166921ecaa19eaef675af6))
+* **database:** give six number fields and three bitmaps real types instead of BINARY ([#1175](https://github.com/canboat/canboat/issues/1175)) ([33f4ebd](https://github.com/canboat/canboat/commit/33f4ebd61f394fe7a6dad4f6d2cc6bb5efa156ce))
+* **database:** H5000 calibration keys and the 130822 settings dump ([#1196](https://github.com/canboat/canboat/issues/1196)) ([7b4672a](https://github.com/canboat/canboat/commit/7b4672ae71abb407d4f1f5fea569022e0d21e8df)), closes [#1184](https://github.com/canboat/canboat/issues/1184)
+* **database:** read the 130827 Furuno NavPilot rudder angle as signed ([#1159](https://github.com/canboat/canboat/issues/1159)) ([4021a37](https://github.com/canboat/canboat/commit/4021a37de5eaeceffb0c1c22a4777bbc44233efb))
+* **decode:** leave out a value above RangeMax as out of range ([#1180](https://github.com/canboat/canboat/issues/1180)) ([8d12296](https://github.com/canboat/canboat/commit/8d122968dbc35ff6379a47db6cfcc227c4544bdc))
+* **decode:** name a matched field without a lookup by its description ([#1171](https://github.com/canboat/canboat/issues/1171)) ([0a25548](https://github.com/canboat/canboat/commit/0a2554822069e2e557edd7fb0ef79624f1d12c48))
+* **decode:** show a lookup value the lookup doesn't name, unless it is a sentinel ([#1170](https://github.com/canboat/canboat/issues/1170)) ([1c2583c](https://github.com/canboat/canboat/commit/1c2583cc9c4a75f7b3f57304fa2e25f90fba1809))
+* **json:** name the field a group-function parameter is for, as parameterId ([#1174](https://github.com/canboat/canboat/issues/1174)) ([dd0b84e](https://github.com/canboat/canboat/commit/dd0b84ec54e5950ef20b93a2b1c795ce110c1ce2))
+* **json:** under -empty, write the whole message: trailing padding and uncovered bytes ([#1186](https://github.com/canboat/canboat/issues/1186)) ([6ef95c7](https://github.com/canboat/canboat/commit/6ef95c7d22a3f1195d132b05d9154a8bac0b5928))
+* **json:** write a NAME and any integer wider than 53 bits as a string of its digits ([#1172](https://github.com/canboat/canboat/issues/1172)) ([9545842](https://github.com/canboat/canboat/commit/9545842f09e362d81cbcb37e5a00d16e187b7606))
+* **json:** write a repeating set with no records as [], and a count of 0 as none ([#1163](https://github.com/canboat/canboat/issues/1163)) ([bf96219](https://github.com/canboat/canboat/commit/bf96219d832067b100277bbb5b9a253c1408c8b7))
+* **keel:** edit the rarer field attributes in the field editor, and keep them on a type change ([#1207](https://github.com/canboat/canboat/issues/1207)) ([2a42e00](https://github.com/canboat/canboat/commit/2a42e004e01094b25049dddf737277f33c324ff1))
+* **keel:** lay out and save nested repeating sets in the editor ([#1204](https://github.com/canboat/canboat/issues/1204)) ([6efe723](https://github.com/canboat/canboat/commit/6efe7234970aeb52c65ca0aa5605c9c5753bb26b))
+* nested repeating field sets, and the 130822 table dumps that need them ([#1200](https://github.com/canboat/canboat/issues/1200)) ([071e89f](https://github.com/canboat/canboat/commit/071e89f0b2a8c6e5d44e8f4b5a1e37690ac22d7c))
+* **server:** pace device info requests by the answers ([#1208](https://github.com/canboat/canboat/issues/1208)) ([9f4e089](https://github.com/canboat/canboat/commit/9f4e08996b5e4bee599ce205d136d03e782d54e6))
+* **victron:** decode VREG AC input and output phase currents ([#1181](https://github.com/canboat/canboat/issues/1181)) ([7cbd7a2](https://github.com/canboat/canboat/commit/7cbd7a2f9d49681657e140537c6c33208d7dd9ac))
+
+
+### Fixed
+
+* **126208:** take the Industry Code from parameter 1 when parameter 3 is missing ([#1192](https://github.com/canboat/canboat/issues/1192)) ([af1676f](https://github.com/canboat/canboat/commit/af1676ffeaab421109644db2cdeba1d89add65e6))
+* **analyzer:** read an unsigned 64-bit field's values as readings, not sentinels ([#1173](https://github.com/canboat/canboat/issues/1173)) ([4d2faf2](https://github.com/canboat/canboat/commit/4d2faf2bc7a0ab99c7042aee366f200f1c2d3e6c))
+* **analyzer:** validate address filters ([#1201](https://github.com/canboat/canboat/issues/1201)) ([5fa45f1](https://github.com/canboat/canboat/commit/5fa45f10a29e1572787cd018282dfc1e5e69ba91))
+* **analyzer:** validate PGN filter arguments ([#1202](https://github.com/canboat/canboat/issues/1202)) ([36096b2](https://github.com/canboat/canboat/commit/36096b2be5fbbd973b749849e4172ad1c8b55df2))
+* **candump:** read candump's pretty lines with a -t timestamp ([#1188](https://github.com/canboat/canboat/issues/1188)) ([41a1512](https://github.com/canboat/canboat/commit/41a1512f49269b5a2e08c4160b382329d92cbaa0))
+* **convert:** leave canboat pseudo PGNs out of frame formats ([#1182](https://github.com/canboat/canboat/issues/1182)) ([d22e666](https://github.com/canboat/canboat/commit/d22e666e69efa85128b9e991704a99f735f98c49))
+* **convert:** write gateway pseudo PGNs and short single frames back as read ([#1166](https://github.com/canboat/canboat/issues/1166)) ([9d46edc](https://github.com/canboat/canboat/commit/9d46edca59c048baa5e2ea95c28501e6fa85ed48)), closes [#1152](https://github.com/canboat/canboat/issues/1152)
+* **convert:** write whole messages to n2k-ascii and actisense-ebl ([#1189](https://github.com/canboat/canboat/issues/1189)) ([fd1ce90](https://github.com/canboat/canboat/commit/fd1ce909cb5512ac3513644ea5286ddc50452ba4))
+* **database:** derive 130818 Furuno air pressure offset's range instead of authoring ±99.9 Pa ([#1160](https://github.com/canboat/canboat/issues/1160)) ([ad1d2fa](https://github.com/canboat/canboat/commit/ad1d2fa55ed57f80e851569ee9f5dfce22212db5))
+* **encode:** read an INDIRECT_LOOKUP given by name ([#1165](https://github.com/canboat/canboat/issues/1165)) ([68c9732](https://github.com/canboat/canboat/commit/68c9732234c336c637dfe00739ec3d459ba248ad)), closes [#1155](https://github.com/canboat/canboat/issues/1155)
+* **json:** a lookup entry named by digits encodes as that entry ([#1191](https://github.com/canboat/canboat/issues/1191)) ([1952e87](https://github.com/canboat/canboat/commit/1952e87aa0d0189b4b8a6f19f6da9ea2c8ba027e))
+* **keel:** keep every field attribute when the editor rewrites a PGN ([#1205](https://github.com/canboat/canboat/issues/1205)) ([e885147](https://github.com/canboat/canboat/commit/e885147b016bf4c496778af67a517288a9d223af))
+* **n2kd:** close stream clients when a shutdown-aware server stops ([#1193](https://github.com/canboat/canboat/issues/1193)) ([27f3fef](https://github.com/canboat/canboat/commit/27f3fef69bcb27d730435bb7d15e4a5fafb248cc))
+* refuse partial or out-of-range numbers on the command line ([#1206](https://github.com/canboat/canboat/issues/1206)) ([6ce848c](https://github.com/canboat/canboat/commit/6ce848c6048ae81414c90dd3cee57699f98c6738))
+* **schema:** SchemaVersion 2.9.0, for the RepeatingFieldSet2Parent element ([#1235](https://github.com/canboat/canboat/issues/1235)) ([d2e6d28](https://github.com/canboat/canboat/commit/d2e6d28d4e304a7454615740bafed110ff54d0ea))
+
 ## [9.2.0](https://github.com/canboat/canboat/compare/v9.1.0...v9.2.0) (2026-11-04)
 
 

@@ -43,6 +43,10 @@ pub mod canboat_csv;
 #[cfg(feature = "io")]
 pub mod candump;
 #[cfg(feature = "io")]
+pub mod ebyte;
+#[cfg(feature = "io")]
+pub mod gs_usb;
+#[cfg(feature = "io")]
 pub mod ikonvert;
 #[cfg(feature = "io")]
 mod iso11783_node;
@@ -53,10 +57,14 @@ pub mod line_gateway;
 pub mod maretron;
 #[cfg(feature = "io")]
 pub mod ngt1;
+#[cfg(feature = "io")]
+mod node_numbers;
 pub mod open;
 pub mod raw;
 #[cfg(feature = "io")]
 pub mod replay;
+#[cfg(feature = "io")]
+pub mod slcan;
 #[cfg(feature = "io")]
 pub mod socketcan;
 pub mod supervisor;
@@ -88,7 +96,8 @@ pub enum DeviceEvent<F = RawFrame> {
     /// Decoded a framing or protocol error. The runner logs it.
     Error(String),
     /// The device is no use (see [`Codec::failure`]): the runner stops
-    /// reading, and [`DeviceHandle::failure`] tells why.
+    /// reading, the writer sends its shutdown bytes and stops, and
+    /// [`DeviceHandle::failure`] tells why.
     Fatal(String),
 }
 
@@ -101,6 +110,20 @@ pub trait DeviceDecoder<F = RawFrame>: Send + 'static {
     /// does every 250 ms), so a decoder's own deadlines advance on a quiet
     /// line too. Nothing by default.
     fn tick(&mut self, _events: &mut Vec<DeviceEvent<F>>) {}
+
+    /// Called once when the stream ends or fails, before the reader stops:
+    /// the frames still held back for bytes that will not come now. Nothing
+    /// by default.
+    fn finish(&mut self, _events: &mut Vec<DeviceEvent<F>>) {}
+
+    /// Why the device will send nothing more on this connection, once what
+    /// it sent says so (an EByte gateway with no free client slot). The
+    /// reader stops there and [`DeviceHandle::lost`] gives this reason, so
+    /// a supervisor reconnects as after any other lost connection. `None`
+    /// by default.
+    fn ended(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Encoder half: turns app-side [`RawFrame`]s into device bytes, plus
@@ -439,12 +462,14 @@ impl<F> FrameSender<F> {
 ///
 /// `progress` counts the device's completed writes, as the generic
 /// writer's does, so a close can tell a draining backlog from a stuck one.
-/// `lost` is the codec's to set when the device goes away.
+/// `failure` is the codec's to set when it gives the device up, `lost`
+/// when the device goes away.
 pub(crate) fn from_parts<F>(
     frames_rx: mpsc::Receiver<F>,
     cmd_tx: mpsc::Sender<WriterCmd<F>>,
     joins: Vec<JoinHandle<()>>,
     progress: Arc<AtomicU64>,
+    failure: DeviceFailure,
     lost: DeviceFailure,
 ) -> DeviceHandle<F> {
     DeviceHandle {
@@ -453,7 +478,7 @@ pub(crate) fn from_parts<F>(
         joins,
         writer: None,
         progress,
-        failure: DeviceFailure::default(),
+        failure,
         lost,
         stop: None,
         claim: None,
@@ -476,18 +501,22 @@ pub fn run<F: Send + 'static, D: DeviceDecoder<F>, E: DeviceEncoder<F>>(
     let keepalive = encoder.keepalive();
     let progress = Arc::new(AtomicU64::new(0));
     let writer_progress = progress.clone();
+    let closed = Arc::new(AtomicBool::new(false));
+    let reader_closed = closed.clone();
 
     let writer_join = thread::Builder::new()
         .name("device-writer".into())
         .spawn(move || {
-            writer_thread(
+            let on_purpose = writer_thread(
                 &mut *writer,
                 encoder,
                 init,
                 keepalive,
                 cmd_rx,
                 &writer_progress,
-            )
+            );
+            // Before the writer is dropped, which may end the reader.
+            closed.store(on_purpose, Ordering::Release);
         })
         .expect("spawn device writer");
 
@@ -505,6 +534,7 @@ pub fn run<F: Send + 'static, D: DeviceDecoder<F>, E: DeviceEncoder<F>>(
                 cmd_tx_for_reader,
                 &reader_failure,
                 &reader_lost,
+                &reader_closed,
             )
         })
         .expect("spawn device reader");
@@ -664,6 +694,7 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
     cmd_tx: mpsc::Sender<WriterCmd<F>>,
     failure: &DeviceFailure,
     lost: &DeviceFailure,
+    closed: &AtomicBool,
 ) {
     let mut buf = [0u8; 4096];
     let mut events: Vec<DeviceEvent<F>> = Vec::with_capacity(8);
@@ -687,6 +718,9 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
                 DeviceEvent::Fatal(e) => {
                     log::error!("{e}");
                     failure.set(&e);
+                    // Nothing more goes to a device given up on: the writer
+                    // sends the encoder's goodbye (an SLCAN close) and stops.
+                    let _ = cmd_tx.send(WriterCmd::Shutdown(None));
                     return false;
                 }
             }
@@ -695,13 +729,22 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
     };
     loop {
         match reader.read(&mut buf) {
+            // The stream of a device that was closed ends too.
             Ok(0) => {
-                lost.set("the device ended the connection");
+                decoder.finish(&mut events);
+                deliver(&mut events);
+                if !closed.load(Ordering::Acquire) {
+                    lost.set("the device ended the connection");
+                }
                 return;
             }
             Ok(n) => {
                 decoder.decode(&buf[..n], &mut events);
                 if !deliver(&mut events) {
+                    return;
+                }
+                if let Some(why) = decoder.ended() {
+                    lost.set(&why);
                     return;
                 }
             }
@@ -713,6 +756,8 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => {
+                decoder.finish(&mut events);
+                deliver(&mut events);
                 let why = format!("device read error: {e}");
                 log::error!("{why}");
                 lost.set(&why);
@@ -723,7 +768,7 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
 }
 
 /// Whether a read error is only the read timing out, to read on after.
-/// A serial port's timeout is TimedOut, made up by the serialport crate;
+/// A serial port's timeout is TimedOut, made up by the serial2 crate;
 /// a socket's read timeout is WouldBlock on Unix, TimedOut on Windows.
 /// On Unix an ETIMEDOUT from the OS is the connection timing out instead:
 /// its TCP keepalive got no answer from the gateway (canboat#1039).
@@ -735,6 +780,8 @@ fn is_read_timeout(e: &io::Error) -> bool {
     }
 }
 
+/// Write what comes in on `rx`. True when that ended because the device was
+/// closed, false when a write failed or nobody can send any more.
 fn writer_thread<F, E: DeviceEncoder<F>>(
     writer: &mut dyn Write,
     encoder: E,
@@ -742,13 +789,13 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
     keepalive: Option<(Duration, Vec<u8>)>,
     rx: mpsc::Receiver<WriterCmd<F>>,
     progress: &AtomicU64,
-) {
+) -> bool {
     let gap = encoder.write_gap();
     let mut last_frame: Option<Instant> = None;
     if !init.is_empty() {
         if let Err(e) = writer.write_all(&init) {
             log::error!("device init write failed: {e}");
-            return;
+            return false;
         }
         let _ = writer.flush();
     }
@@ -780,17 +827,17 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                     };
                     if let Err(e) = writer.write_all(payload) {
                         log::warn!("device keepalive failed: {e}");
-                        return;
+                        return false;
                     }
                     let _ = writer.flush();
                     next_keepalive = Some(Instant::now() + *interval);
                     continue;
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
             },
             None => match rx.recv() {
                 Ok(cmd) => cmd,
-                Err(_) => return,
+                Err(_) => return false,
             },
         };
 
@@ -825,12 +872,12 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                 if let Some(done) = done {
                     let _ = done.send(sent);
                 }
-                return;
+                return true;
             }
         };
         if let Err(e) = writer.write_all(&bytes) {
             log::error!("device write failed: {e}");
-            return;
+            return false;
         }
         let _ = writer.flush();
         progress.fetch_add(1, Ordering::Relaxed);
@@ -1036,6 +1083,48 @@ mod tests {
         assert_eq!(failure.get(), Some("not the device"));
     }
 
+    /// A device given up on gets nothing more: the writer sends its
+    /// goodbye and stops, so later frames are refused, not written.
+    #[test]
+    fn a_fatal_event_shuts_the_writer_down() {
+        struct Refuses;
+        impl DeviceDecoder for Refuses {
+            fn decode(&mut self, _bytes: &[u8], events: &mut Vec<DeviceEvent>) {
+                events.push(DeviceEvent::Fatal("refused".into()));
+            }
+        }
+        struct Says;
+        impl DeviceEncoder for Says {
+            fn encode_frame(&self, _frame: &RawFrame) -> Option<Vec<u8>> {
+                Some(b"frame".to_vec())
+            }
+            fn shutdown_bytes(&self) -> Vec<u8> {
+                b"bye".to_vec()
+            }
+        }
+        let sink = Sink::default();
+        let handle = run(
+            Refuses,
+            Says,
+            Box::new(io::Cursor::new(b"!".to_vec())),
+            Box::new(sink.clone()),
+        );
+        let failure = handle.failure();
+        assert_eq!(handle.frames_rx.iter().count(), 0);
+        assert_eq!(failure.get(), Some("refused"));
+        let frame = RawFrame::new(None, 6, 127508, 1, 255, [1u8]);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while handle.send_frame(frame.clone()).is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "the writer is still taking frames"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*sink.0.lock().unwrap(), b"bye");
+        assert_eq!(handle.close(), Closed::Gone);
+    }
+
     /// A decoder's deadlines advance on a quiet line: each read timeout
     /// ticks it, and what the tick produces is delivered.
     #[test]
@@ -1095,7 +1184,7 @@ mod tests {
     #[test]
     fn only_a_read_timeout_is_read_on_after() {
         assert!(is_read_timeout(&io::ErrorKind::WouldBlock.into()));
-        // The serialport crate's: no OS error.
+        // The serial2 crate's: no OS error.
         assert!(is_read_timeout(&io::Error::new(
             io::ErrorKind::TimedOut,
             "Operation timed out"
@@ -1105,6 +1194,50 @@ mod tests {
         assert!(!is_read_timeout(&io::Error::from_raw_os_error(
             libc::ETIMEDOUT
         )));
+    }
+
+    /// A stream that ends because the device was closed is no loss; one that
+    /// ends because a write failed is.
+    #[test]
+    fn a_closed_device_is_not_lost() {
+        /// Ends when the writer is dropped.
+        struct UntilGone(mpsc::Receiver<()>);
+        impl Read for UntilGone {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(0)
+            }
+        }
+        struct Holding(bool, #[allow(dead_code)] mpsc::Sender<()>);
+        impl Write for Holding {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if self.0 {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        struct OneByte;
+        impl DeviceEncoder for OneByte {
+            fn encode_frame(&self, _frame: &RawFrame) -> Option<Vec<u8>> {
+                Some(vec![1])
+            }
+        }
+        for fails in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            let writer = Box::new(Holding(fails, tx));
+            let mut handle = run(Ticker, OneByte, Box::new(UntilGone(rx)), writer);
+            let lost = handle.lost();
+            let reader = handle.joins.remove(0);
+            let frame = RawFrame::new(None, 0, 1, 0, 0, std::iter::empty());
+            handle.send_frame(frame).unwrap();
+            handle.close();
+            reader.join().unwrap();
+            assert_eq!(lost.get().is_some(), fails);
+        }
     }
 
     /// A device that ends its stream is gone too.

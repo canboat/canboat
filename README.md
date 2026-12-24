@@ -41,7 +41,7 @@ no C equivalent is tier 1 as the only implementation.
 | | |
 | --- | --- |
 | `canboat convert` | decode a capture between any supported formats |
-| `canboat interface` | bridge a live gateway (NGT-1 / iKonvert / Maretron / Yacht Devices / W2K-1 / PRO-NDC / SocketCAN / CANalyst-II / USB-CAN-A) |
+| `canboat interface` | bridge a live gateway (NGT-1 / iKonvert / Maretron / Yacht Devices / W2K-1 / PRO-NDC / SocketCAN / CANalyst-II / USB-CAN-A / candleLight) |
 | `canboat n2kd` | multiplex an analyzer-JSON stream to TCP clients |
 | `canboat server` | the whole device → analyzer → n2kd pipeline in one process |
 | `canboat tui` | interactive terminal browser for a live stream or a capture |
@@ -67,7 +67,7 @@ Each program is described in [doc/programs.md](./doc/programs.md) and
 | [doc/using.md](./doc/using.md) | Worked examples, from decoding a capture to writing to the bus; [doc/c/using.md](./doc/c/using.md) with the C programs |
 | [doc/programs.md](./doc/programs.md) | The `canboat` binary and each of its subcommands, and which C program does the same |
 | [doc/c/programs.md](./doc/c/programs.md) | Each C program and helper script, with its options |
-| [doc/gateways.md](./doc/gateways.md) | The supported gateways and CAN adapters: `--kind` and `--data-format`, what each reads and writes, J1939 and 11-bit, device notes, the NGT-1's driver, the AOS simulator, the CANalyst-II on Windows, the transmit and receive PGN lists and `--rx-filter` |
+| [doc/gateways.md](./doc/gateways.md) | The supported gateways and CAN adapters: `--kind` and `--data-format`, what each reads and writes, J1939 and 11-bit, device notes, the NGT-1's driver, the AOS simulator, the WinUSB driver on Windows, the transmit and receive PGN lists and `--rx-filter` |
 | [doc/server.md](./doc/server.md) | `canboat server`: its ports, running it as a service, the device quirks, a capture as a live bus (`--replay`), performance |
 | [doc/file-formats.md](./doc/file-formats.md) | The capture formats `analyzer` and `canboat convert` read |
 | [doc/definitions.md](./doc/definitions.md) | Using the XML and JSON definitions in your own project, and writing a decoder |
@@ -122,6 +122,7 @@ this repository in v8 and is the [`canboat` crate](./crates/canboat/README.md).)
 | [boatkit n2k](https://github.com/boatkit-io/n2k) | Go NMEA 2000 library | Go types generated from canboat.json at a pinned release | v8.1.0 | 2026-10 |
 | [CanLab](https://github.com/Sherin-SEF-AI/CanLab) | CAN, J1939 and NMEA 2000 analysis workbench (Python) | PGN table built from canboat.json | v8.2.1 | 2026-09 |
 | [canboat_vendor](https://github.com/robotic-esp/canboat_vendor) | ROS 2 package | builds the CANboat tools | 2026-08 (pre-v8.0.0-beta3) | 2026-08 |
+| [ElectricPropulsion.org CAN tools](https://electricpropulsion.org/tools/can-bus) | Browser-based NMEA 2000 frame decoder, log analyzer, two-way frame builder and per-PGN field reference | canboat.json converted to a compact JSON, decoded client-side | v9.0.0 | 2026-12 |
 | [go-nmea-client](https://github.com/aldas/go-nmea-client) | Go NMEA 2000 library | canboat.json loaded at runtime | whichever file is supplied | 2023-07 |
 | [korri-n2k](https://github.com/fard-draf/korri-n2k) | NMEA 2000 stack for embedded Rust | code generated from canboat.json | v7.1.0 | 2026-09 |
 | [maritime-dissector](https://github.com/fkie-cad/maritime-dissector) | Wireshark dissectors for maritime protocols | NMEA 2000 dissector generated from canboat.json | latest, at generation time | 2026-03 |
@@ -130,7 +131,7 @@ this repository in v8 and is the [`canboat` crate](./crates/canboat/README.md).)
 | [nmea2000 Home Assistant integration](https://github.com/tomer-w/ha-nmea2000) | NMEA 2000 PGNs as Home Assistant devices and entities | through nmea2000 | v8.1.0 | 2026-10 |
 | [NMEA2000-Analyzer](https://github.com/negrusti/NMEA2000-Analyzer) | Windows GUI | canboat.json downloaded from master at runtime | latest | 2026-07 |
 | [nmea2000-rs](https://github.com/herostrat/nmea2000-rs) | Rust NMEA 2000 decoder and encoder | code generated from canboat.json at build time | v6.1.3 | 2026-02 |
-| [open-ships n2k](https://github.com/open-ships/n2k) | Go NMEA 2000 library and bus node | Go types, decoders and encoders generated from a vendored canboat.json | v9.0.0 | 2026-10 |
+| [open-ships n2k](https://github.com/open-ships/n2k) | Go NMEA 2000 library and bus node | Generates Go types, decoders and encoders from a vendored canboat.json, including support for nested B&G H5000 calibration tables | v10.0.0 | [2026-11](https://github.com/open-ships/n2k/releases/tag/v1.12.0) |
 | [pgntui](https://github.com/phobicdotno/pgntui) | Terminal UI for NMEA 2000 (Python) | vendored canboat.json | v6.2.0 | 2026-06 |
 | [signalk-server-go](https://github.com/wdantuma/signalk-server-go) | Signal K server in Go | decodes NMEA 2000 with a vendored canboat.xml | v6.2.2 | 2026-09 |
 | [Smart Boat Innovations integrations](https://github.com/SmartBoatInnovations) | [ha-smart2000usb](https://github.com/SmartBoatInnovations/ha-smart2000usb) and [ha-smart2000esp](https://github.com/SmartBoatInnovations/ha-smart2000esp): NMEA 2000 into Home Assistant over USB-CAN or an ESP32 | decoders generated from canboat.json | v5.0.3 | 2026-04 |

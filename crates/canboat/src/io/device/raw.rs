@@ -35,7 +35,41 @@ struct Decoder<C> {
 
 impl<C: RawCodec + Send + 'static> DeviceDecoder<CanFrame> for Decoder<C> {
     fn decode(&mut self, bytes: &[u8], events: &mut Vec<DeviceEvent<CanFrame>>) {
-        lock(&self.codec).receive(bytes, &mut self.events);
+        let failed = {
+            let mut codec = lock(&self.codec);
+            codec.receive(bytes, &mut self.events);
+            codec.failed()
+        };
+        if let Some(why) = failed {
+            // Nothing that came with the refusal is worth passing on.
+            self.events.clear();
+            events.push(DeviceEvent::Fatal(why));
+            return;
+        }
+        self.deliver(events);
+    }
+
+    /// A quiet gateway lets out what the codec held back for bytes that
+    /// did not come.
+    fn tick(&mut self, events: &mut Vec<DeviceEvent<CanFrame>>) {
+        lock(&self.codec).idle(&mut self.events);
+        self.deliver(events);
+    }
+
+    /// So does the end of the stream, with nothing more to wait for.
+    fn finish(&mut self, events: &mut Vec<DeviceEvent<CanFrame>>) {
+        lock(&self.codec).end(&mut self.events);
+        self.deliver(events);
+    }
+
+    fn ended(&self) -> Option<String> {
+        lock(&self.codec).ended()
+    }
+}
+
+impl<C> Decoder<C> {
+    /// Hand the codec's events on.
+    fn deliver(&mut self, events: &mut Vec<DeviceEvent<CanFrame>>) {
         events.extend(self.events.drain(..).map(|ev| match ev {
             Event::Frame(f) => DeviceEvent::Frame(f),
             Event::Error(e) => DeviceEvent::Error(e),
@@ -153,6 +187,7 @@ mod linux {
             cmd_tx,
             vec![reader, writer],
             progress,
+            DeviceFailure::default(),
             lost,
         ))
     }
@@ -274,7 +309,8 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::codec::raw::{Bst95, UsbCanA, Ydwg};
+    use crate::engine::codec::raw::{Bst95, Slcan, UsbCanA, Ydwg};
+    use crate::engine::codec::slcan;
     use crate::engine::format::bst::encode_bst95_can;
     use std::io::{self, Read, Write};
     use std::time::Instant;
@@ -313,6 +349,71 @@ mod tests {
         }
     }
 
+    /// What an adapter answers when it refuses the bit rate and the opening.
+    const REFUSAL: &[u8] = b"\r\x07V1011\r\x07\x07t12320102\r";
+
+    /// An adapter that refuses to open ends the link for good: the reader
+    /// stops without passing on the frame that came with the refusal, the
+    /// handle says why, the writer closes the channel and takes no more
+    /// frames.
+    #[test]
+    fn a_refused_open_ends_the_link() {
+        let out = Recorder::default();
+        let handle = run(
+            Slcan::new(250_000).unwrap(),
+            Box::new(Once(Some(REFUSAL.to_vec()))),
+            Box::new(out.clone()),
+        );
+        let failure = handle.failure();
+        assert_eq!(
+            handle.frames_rx.recv_timeout(Duration::from_secs(2)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(failure.get(), Some(slcan::OPEN_FAILED));
+        let frame = CanFrame::extended(0x1F1F_02A7, &[1]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while handle.send_frame(frame.clone()).is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "the writer is still taking frames"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let written: Vec<Vec<u8>> = out
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, b)| b.clone())
+            .collect();
+        let open = Slcan::new(250_000).unwrap().open();
+        assert_eq!(written, [open, slcan::CLOSE.to_vec()]);
+    }
+
+    /// A supervised raw link (`--reconnect`) does not open an adapter that
+    /// refused again.
+    #[test]
+    fn a_refused_open_is_not_retried() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let opened = Arc::new(AtomicU32::new(0));
+        let count = opened.clone();
+        let sup = super::super::supervisor::supervise(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(run(
+                Slcan::new(250_000).unwrap(),
+                Box::new(Once(Some(REFUSAL.to_vec()))),
+                Box::new(Recorder::default()),
+            ))
+        });
+        let failure = sup.failure();
+        assert_eq!(
+            sup.frames_rx.recv_timeout(Duration::from_secs(5)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(failure.get(), Some(slcan::OPEN_FAILED));
+        assert_eq!(opened.load(Ordering::Relaxed), 1);
+    }
+
     #[test]
     fn frames_go_both_ways_unchanged() {
         let id = 0x1F1F_02A7;
@@ -344,6 +445,49 @@ mod tests {
             .map(|(_, b)| b.clone())
             .collect();
         assert_eq!(written, [want]);
+    }
+
+    /// An EByte gateway with no free client slot answers instead of
+    /// passing frames on: the frames before the answer still come out, and
+    /// the handle says why the session ended rather than only that the
+    /// connection closed.
+    #[test]
+    fn a_full_ebyte_gateway_is_lost_with_its_reason() {
+        use crate::engine::codec::ebyte::{LIMITED, SATURATED};
+        let record = [
+            0x88, 0x1c, 0xff, 0x00, 0x09, 0x3f, 0x9f, 0xdc, 0xff, 0xff, 0xff, 0xff, 0xff,
+        ];
+        let mut wire = record.repeat(2);
+        wire.extend_from_slice(LIMITED);
+        let handle = run(
+            crate::engine::codec::raw::Ebyte::new(250_000),
+            Box::new(Once(Some(wire))),
+            Box::new(io::sink()),
+        );
+        let (failure, lost) = (handle.failure(), handle.lost());
+        assert_eq!(handle.frames_rx.iter().count(), 2);
+        assert_eq!(lost.get(), Some(SATURATED));
+        assert_eq!(failure.get(), None);
+    }
+
+    /// A lone EByte record waits to see the next one start; on a quiet
+    /// connection the read timing out lets it out instead.
+    #[test]
+    fn a_lone_ebyte_record_comes_out_when_the_gateway_goes_quiet() {
+        let record = [
+            0x88, 0x1c, 0xff, 0x00, 0x09, 0x3f, 0x9f, 0xdc, 0xff, 0xff, 0xff, 0xff, 0xff,
+        ];
+        let handle = run(
+            crate::engine::codec::raw::Ebyte::new(250_000),
+            Box::new(Once(Some(record.to_vec()))),
+            Box::new(io::sink()),
+        );
+        let got = handle
+            .frames_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        assert_eq!((got.id, got.data.len()), (0x1cff0009, 8));
+        assert_eq!(handle.close(), crate::io::device::Closed::Confirmed);
     }
 
     #[test]

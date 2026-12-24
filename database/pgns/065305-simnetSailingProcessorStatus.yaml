@@ -6,9 +6,18 @@ variantOrder: 5
 interval: 1000
 missing:
 - Fields
-- FieldLengths
-- Resolution
-explanation: This PGN has been seen to be reported by a Sailing Processor.
+explanation: 'Broadcast once a second by a B&G sailing processor (Triton Edge, Hercules, H5000, H3000, WTP3). Flags is a little-endian
+  32-bit word. Bit 0 is set while the race timer runs, bits 2 and 3 while trip 1 and trip 2 are enabled. A B&G Triton2 display
+  reads bits 5 and 6 as "start line end position is fresh" (otherwise it shows the position as stale) and bit 8 as "do not damp
+  water speed locally". Bits 4, 7, 9, 10 and 11 together tell which processor this is, by precedence: bit 9 = WTP3; else bit
+  11 = Hercules WTP if bit 7, Hercules if bit 4, otherwise Triton Edge; else bit 7 = H3000 - Hercules if bit 10, otherwise
+  H5000 - Performance; else bit 4 = H5000 - Hercules; else bit 10 = H3000 - Hydra; otherwise H5000 - Hydra. Bit 1 and bits
+  12-31 are not used by the Triton2.'
+researchDoc: navico_alarms_and_commands
+notes: 'Bit meanings and the processor precedence are from the Triton2 firmware 2.5-57.3.222 decoder (canboat/canboat#1236).
+  Checked on the bus: bit 11 alone in bandg_tritonedge.raw (a Triton Edge), bit 0 only in the simrad_event_timer start and
+  stop captures, bits 4+8+11 (Hercules) from the processor in navico-source-selection.raw and bits 4+7 (H5000 - Performance)
+  in h5000-settings-dumps.raw.'
 fields:
 - id: manufacturerCode
   name: Manufacturer Code
@@ -42,9 +51,10 @@ fields:
   lookup: SIMNET_DEVICE_REPORT
   primaryKey: true
 - id: data
-  name: Data
-  type: BINARY
+  name: Flags
+  type: BITLOOKUP
   bits: 32
+  lookupBits: SIMNET_SAILING_PROCESSOR_FLAGS
 samples:
 - raw: "2023-01-01-00:00:00.000,7,65305,26,255,8,41,9f,01,17,0c,08,00,00"  # from merrimac-2022.raw
   expects:
@@ -52,18 +62,33 @@ samples:
     industryCode: "Marine Industry"
     model: "Other device"
     report: "Sailing Processor Status"
-    data: "0x0c080000"
+    data: ["Trip 1 enabled", "Trip 2 enabled", "Processor bit 11"]
 - raw: "2023-01-01-00:00:00.000,7,65305,40,255,8,41,9f,03,17,00,00,00,00"  # from merrimac-actisense-serial-2011.raw
   expects:
     manufacturerCode: "Simrad"
     industryCode: "Marine Industry"
     model: 3
     report: "Sailing Processor Status"
-    data: "0x00000000"
+    data: []
 - raw: "2023-01-01-00:00:00.000,7,65305,38,255,8,41,9f,01,17,10,09,00,00"  # from navico-source-selection.raw
   expects:
     manufacturerCode: "Simrad"
     industryCode: "Marine Industry"
     model: "Other device"
     report: "Sailing Processor Status"
-    data: "0x10090000"
+    data: ["Processor bit 4", "Local water speed damping disabled", "Processor bit 11"]
+- raw: "2023-06-13-10:39:47.198,7,65305,16,255,8,41,9f,01,17,00,08,00,00"  # from bandg_tritonedge.raw
+  expects:
+    model: "Other device"
+    report: "Sailing Processor Status"
+    data: ["Processor bit 11"]
+- raw: "2026-06-25-13:13:48.109,7,65305,38,255,8,41,9f,01,17,11,09,00,00"  # from simrad_event_timer_start.raw
+  expects:
+    model: "Other device"
+    report: "Sailing Processor Status"
+    data: ["Race timer running", "Processor bit 4", "Local water speed damping disabled", "Processor bit 11"]
+- raw: "2026-11-08-10:02:34.304,7,65305,27,255,8,41,9f,01,17,98,00,00,00"  # from h5000-settings-dumps.raw
+  expects:
+    model: "Other device"
+    report: "Sailing Processor Status"
+    data: ["Trip 2 enabled", "Processor bit 4", "Processor bit 7"]

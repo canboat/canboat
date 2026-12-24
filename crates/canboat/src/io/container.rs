@@ -36,12 +36,14 @@ use crate::engine::format::{days_to_ymd, iso11783_decompose};
 use flate2::read::GzDecoder;
 use tar::Archive;
 
-/// libpcap little-endian, microsecond-timestamp magic (0xa1b2c3d4).
+/// libpcap microsecond-timestamp magic (0xa1b2c3d4).
 const PCAP_MAGIC_US: u32 = 0xa1b2c3d4;
 
 /// SocketCAN flag bits carried in the high byte of the 32-bit CAN id
 /// (EFF / RTR / ERR); masking them off leaves the 29-bit ISO 11783 id.
 const CAN_EFF_MASK: u32 = 0x1FFF_FFFF;
+/// SocketCAN's flag for an error frame: controller state, not bus data.
+const CAN_ERR_FLAG: u32 = 0x2000_0000;
 
 /// Path fragments identifying the two NetLogger capture directories in a
 /// `.nif` tar. `Filtered` sorts before `Raw` so it is emitted first.
@@ -172,6 +174,7 @@ struct PcapPlainReader {
     cur: Vec<u8>,
     /// Record cursor into `cur`.
     off: usize,
+    little_endian: bool,
     /// Formatted-but-not-yet-read output bytes for the current line.
     out: Vec<u8>,
     out_pos: usize,
@@ -185,6 +188,7 @@ impl PcapPlainReader {
             sources,
             cur: Vec::new(),
             off: 0,
+            little_endian: true,
             out: Vec::new(),
             out_pos: 0,
             line: String::with_capacity(96),
@@ -209,8 +213,23 @@ impl PcapPlainReader {
                 continue;
             }
             let magic = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
-            if magic != PCAP_MAGIC_US {
-                log::warn!("container: skipping capture with bad pcap magic 0x{magic:08x}");
+            self.little_endian = match magic {
+                PCAP_MAGIC_US => true,
+                0xd4c3b2a1 => false,
+                _ => {
+                    log::warn!("container: skipping capture with bad pcap magic 0x{magic:08x}");
+                    continue;
+                }
+            };
+            let network = bytes[20..24].try_into().unwrap();
+            let link_type = if self.little_endian {
+                u32::from_le_bytes(network)
+            } else {
+                u32::from_be_bytes(network)
+            } & 0xffff;
+            if link_type != 227 {
+                // LINKTYPE_CAN_SOCKETCAN
+                log::warn!("container: skipping capture with unsupported link type {link_type}");
                 continue;
             }
             self.cur = bytes;
@@ -223,7 +242,7 @@ impl PcapPlainReader {
     /// Format the next CAN frame into `self.out` (with a trailing
     /// newline). Returns `Ok(false)` at end of all sources.
     ///
-    /// Record layout (little-endian pcap, classic-CAN payloads):
+    /// Record layout (file byte order, classic-CAN payloads):
     ///
     /// ```text
     ///   pcap record header (16 bytes): ts_sec, ts_usec, incl_len, orig_len
@@ -243,27 +262,43 @@ impl PcapPlainReader {
                 continue;
             }
             let base = self.off;
-            let ts_sec = u32::from_le_bytes(self.cur[base..base + 4].try_into().unwrap());
-            let ts_usec = u32::from_le_bytes(self.cur[base + 4..base + 8].try_into().unwrap());
-            let incl_len =
-                u32::from_le_bytes(self.cur[base + 8..base + 12].try_into().unwrap()) as usize;
+            let word = |offset: usize| {
+                let bytes = self.cur[offset..offset + 4].try_into().unwrap();
+                if self.little_endian {
+                    u32::from_le_bytes(bytes)
+                } else {
+                    u32::from_be_bytes(bytes)
+                }
+            };
+            let ts_sec = word(base);
+            let ts_usec = word(base + 4);
+            let incl_len = word(base + 8) as usize;
             let rec = base + 16;
-            if incl_len < 8 || rec + incl_len > self.cur.len() {
+            // rec <= len: the loop head checked off + 16. Subtracting cannot
+            // wrap where rec + incl_len could on a 32-bit target.
+            if incl_len < 8 || incl_len > self.cur.len() - rec {
                 // Truncated / non-CAN tail — abandon this buffer.
                 self.off = self.cur.len();
                 continue;
             }
 
+            self.off = rec + incl_len;
+            let raw_id = u32::from_be_bytes(self.cur[rec..rec + 4].try_into().unwrap());
+            let canid = raw_id & CAN_EFF_MASK;
+            // Match candump2analyzer: standard CAN identifiers and error
+            // frames are not NMEA 2000.
+            if canid <= 0x7ff || raw_id & CAN_ERR_FLAG != 0 {
+                continue;
+            }
             let frame = {
-                let canid =
-                    u32::from_be_bytes(self.cur[rec..rec + 4].try_into().unwrap()) & CAN_EFF_MASK;
                 let dlc = (self.cur[rec + 4] as usize).min(incl_len - 8).min(8);
                 let data = &self.cur[rec + 8..rec + 8 + dlc];
                 let (prio, pgn, src, dst) = iso11783_decompose(canid);
-                let ts = format_plain_ts(ts_sec as u64 * 1000 + (ts_usec as u64) / 1000);
+                let ts = format_plain_ts(
+                    ts_sec as u64 * 1000 + (f64::from(ts_usec) / 1000.0).round_ties_even() as u64,
+                );
                 RawFrame::new(Some(ts), prio, pgn, src, dst, data.iter().copied())
             };
-            self.off = rec + incl_len;
 
             self.line.clear();
             let _ = write_line(&mut self.line, &frame);
@@ -317,7 +352,8 @@ mod tests {
     fn one_record_pcap() -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(&PCAP_MAGIC_US.to_le_bytes());
-        b.extend_from_slice(&[0u8; 20]); // rest of global header
+        b.extend_from_slice(&[0u8; 16]); // version, timezone, accuracy, snaplen
+        b.extend_from_slice(&227u32.to_le_bytes()); // LINKTYPE_CAN_SOCKETCAN
         b.extend_from_slice(&1_502_984_881u32.to_le_bytes()); // ts_sec
         b.extend_from_slice(&664_000u32.to_le_bytes()); // ts_usec
         b.extend_from_slice(&16u32.to_le_bytes()); // incl_len
@@ -371,25 +407,49 @@ mod tests {
         assert_eq!(read_all(d).lines().count(), 2);
     }
 
-    #[test]
-    fn short_dlc_advances_by_incl_len_not_dlc() {
-        // First record dlc=3 but a full 16-byte SocketCAN payload; a
-        // dlc-based stride would desync the second record.
+    /// Two records whose first has dlc=3 but a full 16-byte SocketCAN
+    /// payload, with the pcap headers in little- or big-endian order.
+    fn two_record_pcap(little_endian: bool) -> Vec<u8> {
+        let word = |v: u32| {
+            if little_endian {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let half = |v: u16| {
+            if little_endian {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
         let mut b = Vec::new();
-        b.extend_from_slice(&PCAP_MAGIC_US.to_le_bytes());
-        b.extend_from_slice(&[0u8; 20]);
+        b.extend_from_slice(&word(PCAP_MAGIC_US));
+        b.extend_from_slice(&half(2)); // version 2.4
+        b.extend_from_slice(&half(4));
+        b.extend_from_slice(&word(0)); // thiszone
+        b.extend_from_slice(&word(0)); // sigfigs
+        b.extend_from_slice(&word(65_535)); // snaplen
+        b.extend_from_slice(&word(227)); // LINKTYPE_CAN_SOCKETCAN
         for dlc in [3u8, 8u8] {
-            b.extend_from_slice(&1_502_984_881u32.to_le_bytes());
-            b.extend_from_slice(&0u32.to_le_bytes());
-            b.extend_from_slice(&16u32.to_le_bytes());
-            b.extend_from_slice(&16u32.to_le_bytes());
+            b.extend_from_slice(&word(1_502_984_881));
+            b.extend_from_slice(&word(664_000));
+            b.extend_from_slice(&word(16));
+            b.extend_from_slice(&word(16));
             b.extend_from_slice(&0x89F50B23u32.to_be_bytes());
             b.push(dlc);
             b.extend_from_slice(&[0, 0, 0]);
             b.extend_from_slice(&[0xaa, 0xbb, 0xcc, 0, 0, 0, 0, 0]);
         }
+        b
+    }
+
+    #[test]
+    fn short_dlc_advances_by_incl_len_not_dlc() {
+        // A dlc-based stride would desync the second record.
         let mut d = VecDeque::new();
-        d.push_back(Source::Plain(b));
+        d.push_back(Source::Plain(two_record_pcap(true)));
         let lines: Vec<_> = read_all(d).lines().map(String::from).collect();
         assert_eq!(lines.len(), 2);
         assert!(lines[0].ends_with(",3,aa,bb,cc"));
@@ -413,5 +473,150 @@ mod tests {
         assert!(is_container(Path::new("FOO.PCAP")));
         assert!(!is_container(Path::new("foo.raw")));
         assert!(!is_container(Path::new("foo.json")));
+    }
+
+    #[test]
+    fn big_endian_pcap_matches_little_endian() {
+        let little = two_record_pcap(true);
+        let big = two_record_pcap(false);
+        let expected = read_all(VecDeque::from([Source::Plain(little.clone())]));
+        assert_eq!(expected.lines().count(), 2);
+        // A non-zero fraction differs between the byte orders.
+        assert!(
+            expected
+                .lines()
+                .all(|l| l.starts_with("2017-08-17T15:48:01.664Z,")),
+            "got {expected}"
+        );
+        assert_eq!(
+            read_all(VecDeque::from([Source::Plain(big.clone())])),
+            expected
+        );
+        // Each source sets its own byte order.
+        assert_eq!(
+            read_all(VecDeque::from([Source::Plain(big), Source::Plain(little)])),
+            expected.repeat(2)
+        );
+    }
+    #[test]
+    fn unsupported_link_types_are_skipped_before_reading_packets() {
+        for little_endian in [true, false] {
+            for link_type in [0u32, 1, 113, 228] {
+                let mut bad = two_record_pcap(little_endian);
+                let bytes = if little_endian {
+                    link_type.to_le_bytes()
+                } else {
+                    link_type.to_be_bytes()
+                };
+                bad[20..24].copy_from_slice(&bytes);
+                let good = two_record_pcap(!little_endian);
+                let expected = read_all(VecDeque::from([Source::Plain(good.clone())]));
+                assert_eq!(
+                    read_all(VecDeque::from([
+                        Source::Plain(bad.clone()),
+                        Source::Plain(good.clone())
+                    ])),
+                    expected
+                );
+                assert_eq!(
+                    read_all(VecDeque::from([
+                        Source::Gz(gzip(&bad)),
+                        Source::Gz(gzip(&good))
+                    ])),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn socketcan_link_type_ignores_additional_information_bits() {
+        for little_endian in [true, false] {
+            let mut capture = two_record_pcap(little_endian);
+            let expected = read_all(VecDeque::from([Source::Plain(capture.clone())]));
+            // FCS-length-present flag with a zero FCS length, outside LinkType.
+            let network = 227u32 | (1 << 26);
+            capture[20..24].copy_from_slice(&if little_endian {
+                network.to_le_bytes()
+            } else {
+                network.to_be_bytes()
+            });
+            assert_eq!(read_all(VecDeque::from([Source::Plain(capture)])), expected);
+        }
+    }
+
+    #[test]
+    fn standard_frames_are_skipped_without_losing_following_records() {
+        for little in [false, true] {
+            for id in [0u32, 0x123, 0x7ff, 0x8000_0123] {
+                let mut capture = two_record_pcap(little);
+                capture[40..44].copy_from_slice(&id.to_be_bytes());
+                let output = read_all(VecDeque::from([Source::Plain(capture.clone())]));
+                assert_eq!(output.lines().count(), 1, "{output}");
+                assert!(output.contains(",128267,35,255,8,"), "{output}");
+                capture[72..76].copy_from_slice(&id.to_be_bytes());
+                assert!(read_all(VecDeque::from([Source::Plain(capture)])).is_empty());
+            }
+            let mut capture = two_record_pcap(little);
+            capture[40..44].copy_from_slice(&0x800u32.to_be_bytes());
+            assert_eq!(
+                read_all(VecDeque::from([Source::Plain(capture)]))
+                    .lines()
+                    .count(),
+                2
+            );
+        }
+    }
+
+    #[test]
+    fn error_frames_are_skipped_whatever_their_class_bits() {
+        for little in [false, true] {
+            // 0x2000_0004: controller problem, masks to a standard id.
+            // 0x2000_0880: class bits that mask to 0x880, above 0x7ff.
+            for id in [0x2000_0004u32, 0xA000_0004, 0x2000_0880, 0x3FFF_FFFF] {
+                let mut capture = two_record_pcap(little);
+                capture[40..44].copy_from_slice(&id.to_be_bytes());
+                let output = read_all(VecDeque::from([Source::Plain(capture)]));
+                assert_eq!(output.lines().count(), 1, "{id:#x}: {output}");
+                assert!(output.contains(",128267,35,255,8,"), "{output}");
+            }
+        }
+    }
+
+    #[test]
+    fn timestamps_round_to_nearest_even_millisecond_and_carry() {
+        let cases = [
+            (499u32, "01.000"),
+            (500, "01.000"),
+            (501, "01.001"),
+            (1499, "01.001"),
+            (1500, "01.002"),
+            (1501, "01.002"),
+            (123499, "01.123"),
+            (123500, "01.124"),
+            (124500, "01.124"),
+            (999499, "01.999"),
+            (999500, "02.000"),
+            (999900, "02.000"),
+        ];
+        for little in [false, true] {
+            for (usec, expected) in cases {
+                let mut capture = two_record_pcap(little);
+                let word = if little {
+                    usec.to_le_bytes()
+                } else {
+                    usec.to_be_bytes()
+                };
+                capture[28..32].copy_from_slice(&word);
+                capture[60..64].copy_from_slice(&word);
+                let output = read_all(VecDeque::from([Source::Plain(capture)]));
+                assert_eq!(output.lines().count(), 2);
+                let prefix = format!("2017-08-17T15:48:{expected}Z,");
+                assert!(
+                    output.lines().all(|line| line.starts_with(&prefix)),
+                    "usec={usec}, little={little}: {output}"
+                );
+            }
+        }
     }
 }

@@ -2,7 +2,7 @@ pgn: 130851
 id: simnetApCommandReply
 description: 'Simnet: AP command Reply'
 type: Fast
-variantOrder: 2
+variantOrder: 3
 priority: 7
 missing:
 - Fields
