@@ -79,9 +79,9 @@ const TP_PRIORITY: u8 = 7;
 
 const CM_RTS: u8 = 16;
 const CM_CTS: u8 = 17;
-const CM_EOMA: u8 = 19;
+pub(crate) const CM_EOMA: u8 = 19;
 const CM_BAM: u8 = 32;
-const CM_ABORT: u8 = 255;
+pub(crate) const CM_ABORT: u8 = 255;
 
 /// Abort reason: the sender needed its resources for another task.
 const ABORT_RESOURCES: u8 = 2;
@@ -121,6 +121,8 @@ enum State {
     BamNext { at: u64, seq: u8 },
     /// RTS: waiting for a CTS (or an EOMA after the last window).
     AwaitCts { deadline: u64 },
+    /// RTS: the receiver asked to wait for its next CTS.
+    Held { deadline: u64 },
     /// RTS: a CTS asked for packets `from..=to`; they go out on the
     /// next poll.
     SendWindow { from: u8, to: u8 },
@@ -138,6 +140,11 @@ struct Transfer {
 }
 
 impl Transfer {
+    /// Whether it is for earlier frames to go out first, by `waits`.
+    fn waits(&self, waits: impl Fn(u8, u8) -> bool) -> bool {
+        !matches!(self.state, State::Held { .. }) && waits(self.src, self.dst)
+    }
+
     fn packets(&self) -> u8 {
         self.data.len().div_ceil(7) as u8
     }
@@ -288,6 +295,31 @@ impl TpSender {
             .position(|t| t.src == src && t.dst == dst)
     }
 
+    /// Whether `f` is about a running transfer: from its destination, for
+    /// its PGN.
+    pub(crate) fn concerns(&self, f: &RawFrame) -> bool {
+        self.answered(f).is_some()
+    }
+
+    /// The running transfer that `f` is about.
+    fn answered(&self, f: &RawFrame) -> Option<usize> {
+        if f.pgn != PGN_TP_CM || f.data.len() < 8 {
+            return None;
+        }
+        let pgn = u32::from_le_bytes([f.data[5], f.data[6], f.data[7], 0]);
+        // Our transfer from f.dst to f.src, for that PGN.
+        self.active
+            .iter()
+            .position(|t| t.src == f.dst && t.dst == f.src && t.pgn == pgn && !t.is_bam())
+    }
+
+    /// Drop all transfers from `src`, without telling their receivers: we
+    /// may not send from it any more.
+    pub(crate) fn forget(&mut self, src: u8) {
+        self.active.retain(|t| t.src != src);
+        self.queued.retain(|t| t.src != src);
+    }
+
     /// End transfer `i` and start the next one queued for its pair.
     fn finish(&mut self, now: u64, i: usize) -> Vec<RawFrame> {
         let done = self.active.swap_remove(i);
@@ -308,16 +340,7 @@ impl TpSender {
     /// transfer's source *by* its destination drive that transfer;
     /// everything else is ignored. Returns frames due now.
     pub fn on_frame(&mut self, now: u64, f: &RawFrame) -> Vec<RawFrame> {
-        if f.pgn != PGN_TP_CM || f.data.len() < 8 {
-            return Vec::new();
-        }
-        let pgn = u32::from_le_bytes([f.data[5], f.data[6], f.data[7], 0]);
-        // Our transfer from f.dst to f.src, for that PGN.
-        let Some(i) = self
-            .active
-            .iter()
-            .position(|t| t.src == f.dst && t.dst == f.src && t.pgn == pgn && !t.is_bam())
-        else {
+        let Some(i) = self.answered(f) else {
             return Vec::new();
         };
         let packets = self.active[i].packets();
@@ -327,7 +350,7 @@ impl TpSender {
                 let t = &mut self.active[i];
                 if count == 0 {
                     // Hold: the receiver will ask again.
-                    t.state = State::AwaitCts {
+                    t.state = State::Held {
                         deadline: now + T4_MS,
                     };
                 } else if next == 0 || next > packets {
@@ -367,9 +390,24 @@ impl TpSender {
     /// RTS window a CTS asked for, and Aborts for receivers that timed
     /// out.
     pub fn poll(&mut self, now: u64) -> Vec<RawFrame> {
+        self.poll_except(now, |_, _| false)
+    }
+
+    /// [`Self::poll`], but not for the transfers whose earlier frames still
+    /// wait to be written: `waits` tells by source and destination. A
+    /// receiver's hold runs out all the same.
+    pub(crate) fn poll_except(
+        &mut self,
+        now: u64,
+        waits: impl Fn(u8, u8) -> bool,
+    ) -> Vec<RawFrame> {
         let mut out = Vec::new();
         let mut i = 0;
         while i < self.active.len() {
+            if self.active[i].waits(&waits) {
+                i += 1;
+                continue;
+            }
             let packets = self.active[i].packets();
             let t = &mut self.active[i];
             match t.state {
@@ -400,7 +438,11 @@ impl TpSender {
                         }
                     };
                 }
-                State::AwaitCts { deadline } | State::AwaitEoma { deadline } if now >= deadline => {
+                State::AwaitCts { deadline }
+                | State::Held { deadline }
+                | State::AwaitEoma { deadline }
+                    if now >= deadline =>
+                {
                     out.push(t.abort(ABORT_TIMEOUT));
                     out.extend(self.finish(now, i));
                     continue;
@@ -415,14 +457,35 @@ impl TpSender {
     /// When [`Self::poll`] next has something to do; `None` when idle
     /// apart from frames the bus has to deliver first.
     pub fn next_deadline(&self) -> Option<u64> {
+        self.next_deadline_except(|_, _| false)
+    }
+
+    /// [`Self::next_deadline`] for [`Self::poll_except`].
+    pub(crate) fn next_deadline_except(&self, waits: impl Fn(u8, u8) -> bool) -> Option<u64> {
         self.active
             .iter()
+            .filter(|t| !t.waits(&waits))
             .map(|t| match t.state {
                 State::BamNext { at, .. } => at,
                 State::SendWindow { .. } => 0,
-                State::AwaitCts { deadline } | State::AwaitEoma { deadline } => deadline,
+                State::AwaitCts { deadline }
+                | State::Held { deadline }
+                | State::AwaitEoma { deadline } => deadline,
             })
             .min()
+    }
+
+    /// The last frame returned for the transfer from `src` to `dst` went out
+    /// at `now`, later than it was returned: the gap to the next packet and
+    /// the wait for the receiver begin only then.
+    pub(crate) fn sent(&mut self, now: u64, src: u8, dst: u8) {
+        let Some(i) = self.find(src, dst) else { return };
+        match &mut self.active[i].state {
+            State::BamNext { at, .. } => *at = now + BAM_GAP_MS,
+            State::AwaitCts { deadline } | State::AwaitEoma { deadline } => *deadline = now + T3_MS,
+            // The receiver counts from its own frame.
+            State::Held { .. } | State::SendWindow { .. } => {}
+        }
     }
 
     /// Whether any transfer is running or queued.
@@ -571,6 +634,9 @@ mod tests {
             [17, 0, 0, 0xFF, 0xFF, 0x00, 0xDA, 0x00],
         );
         tp.on_frame(100, &hold);
+        assert_eq!(tp.next_deadline(), Some(100 + T4_MS));
+        // Also when frames of ours go out after it.
+        tp.sent(5000, SRC, DST);
         assert_eq!(tp.next_deadline(), Some(100 + T4_MS));
     }
 

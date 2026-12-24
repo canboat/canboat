@@ -33,11 +33,8 @@ impl Link for Ebyte {
         Records::with_protocol(protocol)
     }
 
-    /// As for the USB-CAN-A: no faster than the bus takes the frames, so the
-    /// gateway's transmit buffer does not overflow.
-    fn write_gap(bitrate: u32) -> Duration {
-        crate::engine::codec::usb_can_a::write_gap(bitrate)
-    }
+    /// Its buffer held what a pause of 150 ms on Wi-Fi brought at once.
+    const AHEAD: Option<Duration> = Some(Duration::from_millis(2));
 
     /// The gateway answering "Sorry,Limited" instead of passing frames on
     /// is the end of the stream: it has no free client slot and will not
@@ -145,11 +142,5 @@ mod tests {
         );
         assert_eq!(out.len(), FRAME_LEN);
         assert_eq!(out[0] & 0x0f, 3);
-    }
-
-    #[test]
-    fn the_write_gap_grows_as_the_bit_rate_drops() {
-        assert!(Ebyte::write_gap(125_000) > Ebyte::write_gap(500_000));
-        assert_eq!(Ebyte::write_gap(1_000_000), Duration::from_micros(700));
     }
 }
