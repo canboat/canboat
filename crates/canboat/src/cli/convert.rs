@@ -705,7 +705,8 @@ struct Unfinished {
     all: u32,
 }
 
-/// Note in `unfinished` what the fast-packet frame `data` starts or ends.
+/// Note in `unfinished` what the fast-packet frame `data` starts or ends,
+/// by the rules of [`Reassembler::push`].
 fn follow(unfinished: &mut [Unfinished; 8], data: &[u8]) {
     let Some(&head) = data.first() else { return };
     let (slot, bit) = (
@@ -723,6 +724,10 @@ fn follow(unfinished: &mut [Unfinished; 8], data: &[u8]) {
             .get(1)
             .map_or(0, |&len| u32::from(len).saturating_sub(6).div_ceil(7));
         slot.all = u32::MAX >> (31 - more.min(31));
+        if more > 0 && slot.seen & slot.all == slot.all {
+            // The rest was of an older message, whose first frame was lost.
+            slot.seen = bit;
+        }
     }
     if slot.all != 0 && slot.seen & slot.all == slot.all {
         *slot = Unfinished::default();
@@ -777,7 +782,11 @@ impl<R: BufRead> FrameReader for BusFrames<'_, R> {
             let fast = self.protocol.packet_type(frame.pgn) == FramePacketType::Fast;
             if !whole {
                 if fast {
-                    follow(self.unfinished.entry(key).or_default(), &frame.data);
+                    let slots = self.unfinished.entry(key).or_default();
+                    follow(slots, &frame.data);
+                    if slots.iter().all(|s| s.seen == 0) {
+                        self.unfinished.remove(&key);
+                    }
                 }
                 return Ok(Some(frame));
             }

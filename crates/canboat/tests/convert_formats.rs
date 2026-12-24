@@ -969,6 +969,12 @@ fn a_split_message_does_not_break_an_unfinished_one() {
         + whole
         + &frame("01,05,06,07,08,09,0a,0b".into());
     assert_eq!(heads(swapped), ["00", "02", "20", "21", "01"]);
+    // The end of an older message is not that of the one that starts after.
+    let orphan = frame(format!("01,{last}"))
+        + &frame(format!("00,{first}"))
+        + whole
+        + &frame(format!("01,{last}"));
+    assert_eq!(heads(orphan), ["01", "00", "20", "21", "01"]);
 }
 
 /// The last bytes of the output, still in a buffer at the end of the input,
@@ -1026,18 +1032,22 @@ fn a_write_error_stops_the_conversion() {
             .expect("spawn canboat");
         drop(child.stdout.take());
         let mut stdin = child.stdin.take().unwrap();
+        // Apart, as a process that hangs without reading blocks it. Ends once
+        // the process has gone.
+        let input = input.to_vec();
+        let feeder = std::thread::spawn(move || while stdin.write_all(&input).is_ok() {});
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let status = loop {
             if let Some(status) = child.try_wait().expect("wait canboat") {
                 break status;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{args:?} still runs with its output gone"
-            );
-            // Fails once the process has gone; try_wait then says so.
-            let _ = stdin.write_all(input);
+            if std::time::Instant::now() >= deadline {
+                child.kill().expect("kill canboat");
+                panic!("{args:?} still runs with its output gone");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         };
+        feeder.join().unwrap();
         assert!(!status.success(), "{args:?} exited {status:?}");
     }
 }
