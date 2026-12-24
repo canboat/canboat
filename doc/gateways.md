@@ -243,7 +243,7 @@ A CANable, CANtact or other adapter with
 other that Linux's `gs_usb` driver knows (`1d50:606f` mostly), is opened
 directly over USB: `canboat interface --kind gs-usb usb`. When there are more,
 name one by its serial number, `usb:SERIAL`, or by its USB ids if it has none,
-`usb:1d50:606f`.
+`usb:1d50:606f`. If those are the same too, connect only one.
 
 - **Windows** gives the adapter the WinUSB driver by itself.
 - On **Linux** the kernel's `gs_usb` driver makes a SocketCAN interface of it,
