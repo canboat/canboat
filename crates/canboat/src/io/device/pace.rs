@@ -99,6 +99,8 @@ pub(crate) struct Pace {
     ahead: Duration,
     /// The least time a frame counts for.
     least: Duration,
+    /// The least that is added to its time on the bus.
+    own_time: Duration,
     holds: Option<Holds>,
 }
 
@@ -115,12 +117,23 @@ struct Holds {
 }
 
 impl Pace {
-    pub fn new(bitrate: u32, ahead: Duration, least: Duration) -> Self {
+    pub fn new(bitrate: u32, ahead: Duration) -> Self {
         Self {
             bitrate,
             ahead,
-            least,
+            least: Duration::ZERO,
+            own_time: Duration::ZERO,
             holds: None,
+        }
+    }
+
+    /// A frame counts for `least` at least, and for `own_time` more than its
+    /// time on the bus.
+    pub fn a_frame_takes(self, least: Duration, own_time: Duration) -> Self {
+        Self {
+            least,
+            own_time,
+            ..self
         }
     }
 
@@ -159,7 +172,10 @@ impl Pace {
         let time: Duration = frames
             .iter()
             .map(|f| nanos(f, self.bitrate))
-            .map(|n| Duration::from_nanos(n + n / MARGIN).max(self.least))
+            .map(|n| {
+                let more = Duration::from_nanos(n / MARGIN).max(self.own_time);
+                (Duration::from_nanos(n) + more).max(self.least)
+            })
             .sum();
         // `clear` passing does not end the burst: what others sent during it
         // may still be reported.
@@ -202,7 +218,7 @@ mod tests {
         let time = Duration::from_nanos(nanos(&frame[0], 250_000) * 11 / 10);
         let ahead = Duration::from_millis(2);
         let start = Instant::now();
-        let mut pace = Pace::new(250_000, ahead, Duration::ZERO);
+        let mut pace = Pace::new(250_000, ahead);
         let mut held = Duration::ZERO;
         while pace.wait(start).is_zero() {
             pace.wrote(&frame, start);
@@ -226,7 +242,7 @@ mod tests {
     #[test]
     fn a_short_frame_takes_the_least_time() {
         let least = Duration::from_micros(500);
-        let mut pace = Pace::new(1_000_000, Duration::ZERO, least);
+        let mut pace = Pace::new(1_000_000, Duration::ZERO).a_frame_takes(least, Duration::ZERO);
         let start = Instant::now();
         let frame = ext(0x18EF_C832, &[1]);
         pace.wrote(&[frame.clone(), frame], start);
@@ -234,10 +250,26 @@ mod tests {
     }
 
     #[test]
+    fn a_short_frame_takes_the_adapters_own_time_too() {
+        let own_time = Duration::from_micros(55);
+        for (len, more_than_own) in [(1, false), (8, true)] {
+            let mut pace =
+                Pace::new(200_000, Duration::ZERO).a_frame_takes(Duration::ZERO, own_time);
+            let start = Instant::now();
+            let frame = ext(0x18EF_C832, &[0x55; 8][..len]);
+            let on_bus = Duration::from_nanos(nanos(&frame, 200_000));
+            pace.wrote(&[frame], start);
+            let more = pace.wait(start) - on_bus;
+            assert_eq!(more > own_time, more_than_own, "{len}: {more:?}");
+            assert!(more >= own_time);
+        }
+    }
+
+    #[test]
     fn frames_of_others_delay_what_the_adapter_holds() {
         let frame = [ext(0x18EF_C832, &[0x55; 8])];
         let on_bus = Duration::from_nanos(nanos(&frame[0], 250_000));
-        let mut pace = Pace::new(250_000, Duration::ZERO, Duration::ZERO);
+        let mut pace = Pace::new(250_000, Duration::ZERO);
         let start = Instant::now();
         // It holds nothing.
         pace.others(&frame, start);
@@ -259,7 +291,7 @@ mod tests {
     #[test]
     fn frames_sent_before_the_write_delay_little() {
         let frame = ext(0x18EF_C832, &[0x55; 8]);
-        let mut pace = Pace::new(250_000, Duration::ZERO, Duration::ZERO);
+        let mut pace = Pace::new(250_000, Duration::ZERO);
         let start = Instant::now();
         pace.wrote(std::slice::from_ref(&frame), start);
         let alone = pace.wait(start);
@@ -273,7 +305,7 @@ mod tests {
     fn a_full_bus_does_not_hold_up_a_write_for_good() {
         let frame = [ext(0x18EF_C832, &[0x55; 8])];
         let on_bus = Duration::from_nanos(nanos(&frame[0], 250_000));
-        let mut pace = Pace::new(250_000, Duration::ZERO, Duration::ZERO);
+        let mut pace = Pace::new(250_000, Duration::ZERO);
         let start = Instant::now();
         pace.wrote(&frame, start);
         let mut now = start;
@@ -293,7 +325,7 @@ mod tests {
         let frame = ext(0x18EF_C832, &[0x55; 8]);
         let on_bus = nanos(&frame, 250_000) as f64 / 1e9;
         for ahead in [0, 2] {
-            let mut pace = Pace::new(250_000, Duration::from_millis(ahead), Duration::ZERO);
+            let mut pace = Pace::new(250_000, Duration::from_millis(ahead));
             let start = Instant::now();
             let (mut now, mut report, mut wrote) = (start, start, 0);
             while now < start + Duration::from_secs(1) {

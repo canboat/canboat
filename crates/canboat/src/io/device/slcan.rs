@@ -35,6 +35,9 @@ impl Link for Slcan {
     /// A CANUSB holds eight frames. A CANable holds a few dozen, and drops
     /// what does not fit without saying so.
     const AHEAD: Option<Duration> = Some(Duration::from_millis(2));
+    /// A CANUSB sends at most 2,335 frames of 3 bytes a second at 250 kbit/s,
+    /// 40 us apart, and refuses what comes faster.
+    const OWN_TIME: Duration = Duration::from_micros(55);
 
     fn refused(decoder: &Lines) -> Option<String> {
         decoder.open_failed.then(|| OPEN_FAILED.into())

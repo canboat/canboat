@@ -46,6 +46,8 @@ pub(crate) trait Link: Send + 'static {
     /// The least time such an adapter needs for a frame, however short its
     /// time on the bus.
     const LEAST: Duration = Duration::ZERO;
+    /// The time the adapter needs for a frame besides that on the bus.
+    const OWN_TIME: Duration = Duration::ZERO;
     /// Bytes read at once.
     const READ_LEN: usize;
 
@@ -402,7 +404,8 @@ impl<L: Link> Worker<L> {
         };
         Self {
             writer,
-            pace: Pace::new(config.bitrate, L::AHEAD.unwrap_or_default(), L::LEAST),
+            pace: Pace::new(config.bitrate, L::AHEAD.unwrap_or_default())
+                .a_frame_takes(L::LEAST, L::OWN_TIME),
             node: NmeaDevice::new(config, Box::new(stats)),
             tx_buf: TxBuffer::with_protocol(config.protocol),
             pending: VecDeque::new(),
