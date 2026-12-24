@@ -66,6 +66,10 @@ const REOPEN_AFTER: u32 = 3;
 /// How long the writer waits for the reader to let go of the adapter, so it
 /// can open it again. The reader looks at least every [`READ_TIMEOUT`].
 const RELEASE_WAIT: Duration = Duration::from_secs(2);
+/// How long opening the adapter again is tried, and the pause between two
+/// attempts. Windows refused a CANable for 1.8 s after it was let go of.
+const REOPEN_WAIT: Duration = Duration::from_secs(5);
+const REOPEN_PAUSE: Duration = Duration::from_millis(50);
 
 /// Restarts of the channel a frame's number tells apart: number `n` is
 /// frame `n % IN_FLIGHT` since restart `n / IN_FLIGHT`. An adapter answers
@@ -763,7 +767,19 @@ impl RecordWriter {
                 "gs-usb: the reader did not let go of the adapter, to open it again",
             ));
         }
-        match connect(&self.target, self.channel, self.bitrate) {
+        // The system may be a while closing what was let go of, and refuses
+        // the adapter until then.
+        let since = std::time::Instant::now();
+        let opened = loop {
+            match connect(&self.target, self.channel, self.bitrate) {
+                Err(e) if since.elapsed() < REOPEN_WAIT => {
+                    log::debug!("gs-usb: not open yet: {e}");
+                    std::thread::sleep(REOPEN_PAUSE);
+                }
+                result => break result,
+            }
+        };
+        match opened {
             Ok(opened) => {
                 log::info!(
                     "{}: opened {} {} again",
