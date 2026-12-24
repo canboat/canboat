@@ -378,6 +378,8 @@ struct Worker<L: Link> {
     /// Commands that wait until `tx_buf`, which drops what does not fit, is
     /// empty.
     pending: VecDeque<WriterCmd>,
+    /// Who else asked to close while the last frames were written.
+    closers: Vec<mpsc::Sender<bool>>,
     reasm: Reassembler,
     frames_tx: mpsc::Sender<RawFrame>,
     counters: Arc<Counters>,
@@ -402,6 +404,7 @@ impl<L: Link> Worker<L> {
             node: NmeaDevice::new(config, Box::new(stats)),
             tx_buf: TxBuffer::with_protocol(config.protocol),
             pending: VecDeque::new(),
+            closers: Vec::new(),
             reasm: Reassembler::new(),
             frames_tx,
             counters,
@@ -464,7 +467,7 @@ impl<L: Link> Worker<L> {
                     }
                     Ok(Input::Cmd(WriterCmd::Shutdown(done))) => {
                         let flushed = self.shutdown(input);
-                        if let Some(done) = done {
+                        for done in done.into_iter().chain(self.closers.drain(..)) {
                             let _ = done.send(flushed);
                         }
                         return Ok(());
@@ -608,6 +611,7 @@ impl<L: Link> Worker<L> {
             match next_or_sleep(input, due) {
                 Ok(Input::Rx(frames, _)) => self.pace.others(&frames, Instant::now()),
                 Ok(Input::Gone(e)) => return Err(e),
+                Ok(Input::Cmd(WriterCmd::Shutdown(done))) => self.closers.extend(done),
                 Err(mpsc::RecvTimeoutError::Disconnected) => thread::sleep(due),
                 _ => {}
             }

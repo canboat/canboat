@@ -287,6 +287,52 @@ mod tests {
         assert!(order.is_sorted());
     }
 
+    /// Who closes while another close still writes the last frames hears of
+    /// it when they are written, not before.
+    #[test]
+    fn a_second_close_waits_for_the_first() {
+        const COUNT: usize = 400;
+        let adapter = Adapter::default();
+        let claim = Arc::new(AtomicU8::new(CLAIM_UNCLAIMED));
+        let config = Config {
+            address: 77,
+            unique: 1234,
+            heartbeat_ms: 0,
+            ..Config::default()
+        };
+        let handle = run(
+            Box::new(Feed(Default::default())),
+            Box::new(adapter.clone()),
+            config,
+            claim.clone(),
+        )
+        .unwrap();
+        wait_for_claim(&claim, 77);
+        for _ in 0..COUNT {
+            handle
+                .send_frame(RawFrame::new(None, 6, 61184, 0, 200, [1; 8]))
+                .unwrap();
+        }
+        let closers: Vec<_> = (0..2)
+            .map(|i| {
+                let (closer, adapter) = (handle.closer(), adapter.clone());
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(50 * i));
+                    let closed = closer.close(Duration::from_secs(5));
+                    let mut sent = adapter.written().1;
+                    sent.retain(|f| f.1 == 61184);
+                    (closed, sent.len())
+                })
+            })
+            .collect();
+        for closer in closers {
+            assert_eq!(
+                closer.join().unwrap(),
+                (super::super::Closed::Confirmed, COUNT)
+            );
+        }
+    }
+
     /// A long message still waiting for its turn at the close is not taken
     /// for sent.
     #[test]
