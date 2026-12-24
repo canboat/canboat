@@ -62,6 +62,7 @@ nav { font-size: .9em; margin-bottom: 1rem; }
 <tr><td>Actisense EBL</td><td>Actisense <code>.ebl</code> log files</td><td><em>(binary)</em></td><td><code>actisense-serial -r &lt;file.ebl&gt; | analyzer</code></td></tr>
 <tr><td>Actisense W2K-1</td><td>W2K-1 gateway capture</td><td><code>{&quot;pgn&quot;:60928,&quot;payload&quot;:[147,19,6,0,238,…]}</code></td><td><code>actisense-serial -r &lt;file&gt; | analyzer</code></td></tr>
 <tr><td>Waveshare USB-CAN-A</td><td>The 20-byte frames the adapter sends on its serial port</td><td><em>(binary)</em></td><td><code>canboat convert --from usb-can-a &lt;file&gt;</code></td></tr>
+<tr><td>EByte ECAN-E01, ECAN-W01</td><td>The 13-byte records the gateway sends over TCP</td><td><em>(binary)</em></td><td><code>canboat convert --from ebyte &lt;file&gt;</code></td></tr>
 <tr><td>candump (Angstrom)</td><td>Linux can-utils</td><td><code>&lt;0x18eeff01&gt; [8] 05 a0 be 1c 00 a0 a0 c0</code></td><td><code>candump2analyzer &lt;file&gt; | analyzer</code></td></tr>
 <tr><td>candump (Debian)</td><td>Linux can-utils</td><td><code>can0  09F8027F  [8]  00 FC FF FF 00 00 FF FF</code></td><td><code>candump2analyzer &lt;file&gt; | analyzer</code></td></tr>
 <tr><td>candump with time (Debian)</td><td>Linux can-utils (<code>candump -ta</code>, <code>-tA</code>, <code>-td</code>, <code>-tz</code>); <code>-tA</code>'s local time is read in the host's zone (<code>TZ</code> on Unix)</td><td><code>(1502979132.106111)  can0  09F8027F  [8]  00 FC FF FF 00 00 FF FF</code></td><td><code>candump2analyzer &lt;file&gt; | analyzer</code></td></tr>

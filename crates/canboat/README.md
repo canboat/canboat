@@ -18,7 +18,7 @@ scatter of CANboat utilities:
 | subcommand | |
 | --- | --- |
 | `convert` | decode any capture (PLAIN/FAST, Actisense, YDWG-02, iKonvert, `.pcap`, `.nif`, …) to PLAIN, JSON or text; the successor of `analyzer` |
-| `interface` | bridge a live gateway — Actisense NGT-1, Digital Yacht iKonvert, Maretron IPG, Linux SocketCAN, a CANalyst-II USB adapter (Waveshare USB-CAN-B), a Waveshare USB-CAN-A — to and from stdout |
+| `interface` | bridge a live gateway — Actisense NGT-1, Digital Yacht iKonvert, Maretron IPG, Linux SocketCAN, a CANalyst-II USB adapter (Waveshare USB-CAN-B), a Waveshare USB-CAN-A, a candleLight adapter — to and from stdout |
 | `server` | one process that reads a device, decodes, applies quirks and serves snapshot / analyzer-JSON / NMEA 0183 / AIS / raw ports over TCP |
 | `tui` | a `top`-like terminal browser for a live bus or a capture |
 | `format-message` | build one frame from `FIELD=VALUE` pairs, for any PGN |
@@ -71,7 +71,7 @@ Features enable you to choose what you want to do and not pay for (in terms of b
 | --- | --- |
 | `decode` | the baseline: schema, decode, encode, JSON output, and `codec` — the NGT-1 / iKonvert / Maretron wire protocols for a transport you bring (WebSerial, async, embedded). No threads, no sockets, no I/O; builds for `wasm32-unknown-unknown` |
 | `io` | readers for capture files, and `bus::Device` to open any gateway canboat drives for a live link |
-| `raw` | `bus::Device::open_raw` alone: single CAN frames to and from the gateways that pass them, for a bus that is not NMEA 2000 (`raw-usb` adds the CANalyst-II) |
+| `raw` | `bus::Device::open_raw` alone: single CAN frames to and from the gateways that pass them, for a bus that is not NMEA 2000 (`raw-usb` adds the CANalyst-II and candleLight adapters) |
 | `node` | be a compliant NMEA 2000 node without owning a transport: ISO NAME, address claim, the standard responses |
 | `bridge` | the whole `canboat server` pipeline as a library: `Bridge` owns the bus, hands you a `Receiver<DecodedPgn>`, and optionally re-serves the TCP ports |
 | `nmea0183`, `ais`, `json-input` | output and input formatter sub-features |

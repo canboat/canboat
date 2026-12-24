@@ -115,6 +115,8 @@ struct Node {
     model_version: Option<&'static str>,
     state_dir: Option<PathBuf>,
     timeout: Duration,
+    #[cfg(feature = "io")]
+    on_name: Option<super::iso11783_node::NameHook>,
 }
 
 impl Default for Node {
@@ -130,6 +132,8 @@ impl Default for Node {
             model_version: None,
             state_dir: None,
             timeout: Duration::ZERO,
+            #[cfg(feature = "io")]
+            on_name: None,
         }
     }
 }
@@ -231,7 +235,8 @@ impl Device {
         }
     }
 
-    /// The CAN channel of a CANalyst-II, 0 or 1. Defaults to 0.
+    /// The CAN channel of an adapter that has more than one, a CANalyst-II
+    /// among them, from 0. Defaults to 0.
     pub fn channel(mut self, channel: u8) -> Self {
         self.channel = channel;
         self.with(Setting::Channel)
@@ -316,7 +321,11 @@ impl Device {
     }
 
     /// The ISO NAME unique number. Defaults to one derived from the
-    /// machine id, stable across restarts.
+    /// machine id, stable across restarts. When another node on the bus
+    /// already has the NAME that gives, as a second canboat node on the
+    /// same computer finds, the node takes another number, and keeps it if
+    /// there is a [`state_dir`](Self::state_dir). One given here is never
+    /// changed; 0 stands for the default.
     pub fn unique(mut self, unique: u32) -> Self {
         self.node.unique = unique;
         self.with(Setting::Node)
@@ -383,8 +392,9 @@ impl Device {
         self
     }
 
-    /// Where canboat's node keeps a random unique number, on a machine
-    /// that cannot be identified, where it runs one.
+    /// Where canboat's node, where it runs one, keeps its unique number, so
+    /// that several nodes on one computer each have the same one after a
+    /// restart; also a random one, on a machine that cannot be identified.
     pub fn state_dir(mut self, dir: PathBuf) -> Self {
         self.node.state_dir = Some(dir);
         self
@@ -523,6 +533,39 @@ impl Device {
                 self.address,
                 describe_transports(transports)
             )));
+        }
+        self.check_usb_selector()
+    }
+
+    /// Refuse a `usb` spelling that is malformed, or that names a device the
+    /// kind cannot drive, here and not on every retry of a supervised open.
+    #[cfg(feature = "raw-usb")]
+    fn check_usb_selector(&self) -> io::Result<()> {
+        let Some(selector) = crate::io::usb::Selector::parse(&self.address) else {
+            return Ok(());
+        };
+        let selector =
+            selector.map_err(|e| invalid(format!("{}: {}: {e}", self.kind, self.address)))?;
+        if self.kind == Kind::UsbCanA {
+            crate::io::ch34x::check(&selector)
+                .and_then(|()| crate::io::ch34x::check_baud(self.serial_baud()))
+                .map_err(|e| invalid(format!("{}: {}: {e}", self.kind, self.address)))?;
+        }
+        Ok(())
+    }
+
+    /// Without `raw-usb` nothing opens a `usb` address: say so here, and
+    /// not on every retry of a supervised open.
+    #[cfg(not(feature = "raw-usb"))]
+    fn check_usb_selector(&self) -> io::Result<()> {
+        if self.address == "usb" || self.address.starts_with("usb:") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "{}: opening it over USB needs canboat built with the raw-usb feature",
+                    self.kind
+                ),
+            ));
         }
         Ok(())
     }
@@ -673,6 +716,9 @@ impl Device {
             Kind::Aos => Some("canboat-aos"),
             Kind::Canalyst => Some("canboat-canalyst"),
             Kind::UsbCanA => Some("canboat-usb-can-a"),
+            Kind::Slcan => Some("canboat-slcan"),
+            Kind::GsUsb => Some("canboat-gs-usb"),
+            Kind::Ebyte => Some("canboat-ebyte"),
             Kind::Candump => Some("canboat-candump"),
             _ => None,
         });
@@ -691,15 +737,39 @@ impl Device {
             protocol,
             bitrate: self.bitrate.unwrap_or(NMEA_2000_BITRATE),
             state_dir: self.node.state_dir.clone(),
+            node: Some(self.node_id()),
+            on_name: self.node.on_name.clone(),
         }
     }
 
-    /// The ISO NAME canboat's node claims on this gateway; `None` when it
-    /// claims none (`no_claim`). Only meaningful where canboat runs the
-    /// node, see [`capabilities`](Self::capabilities).
+    /// What tells canboat's node here from the computer's others.
+    #[cfg(feature = "io")]
+    fn node_id(&self) -> String {
+        let channel = if self.kind.takes(Setting::Channel) {
+            format!(" channel {}", self.channel)
+        } else {
+            String::new()
+        };
+        format!(
+            "{} {}{channel} address {}",
+            self.kind, self.address, self.node.address
+        )
+    }
+
+    /// The ISO NAME canboat's node starts out with on this gateway; `None`
+    /// when it claims none (`no_claim`). Only meaningful where canboat runs
+    /// the node, see [`capabilities`](Self::capabilities). What it ends up
+    /// with goes to [`on_node_name`](Self::on_node_name).
     #[cfg(feature = "io")]
     pub(crate) fn node_name(&self, protocol: BusProtocol) -> Option<u64> {
         (!self.node.no_claim).then(|| super::iso11783_node::build_name(&self.node_config(protocol)))
+    }
+
+    /// Call `hook` with the node's NAME each time it owns an address.
+    #[cfg(all(feature = "io", feature = "bridge"))]
+    pub(crate) fn on_node_name(mut self, hook: impl Fn(u64) + Send + Sync + 'static) -> Self {
+        self.node.on_name = Some(super::iso11783_node::NameHook(Arc::new(hook)));
+        self
     }
 
     /// One session of [`open`](Self::open).
@@ -849,13 +919,64 @@ impl Device {
                     "a CANalyst-II needs canboat built with the raw-usb feature",
                 ));
             }
+            Kind::GsUsb => {
+                #[cfg(feature = "raw-usb")]
+                {
+                    let config = self.node_config(protocol);
+                    let (reader, writer) = self.gs_usb_rw(config.bitrate)?;
+                    super::gs_usb::run(reader, writer, config, claim())?
+                }
+                #[cfg(not(feature = "raw-usb"))]
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a gs_usb adapter needs canboat built with the raw-usb feature",
+                ));
+            }
             Kind::UsbCanA => {
-                let (reader, writer) = super::usb_can_a::open_rw(&self.address, self.baud)
-                    .map_err(|e| {
-                        io::Error::new(e.kind(), format!("opening USB-CAN-A {}: {e}", self.address))
-                    })?;
+                let (reader, writer) = self.usb_can_a_rw()?;
                 super::usb_can_a::run(reader, writer, self.node_config(protocol), claim())?
             }
+            Kind::Slcan => {
+                let (reader, writer) = self.slcan_rw().map_err(|e| {
+                    io::Error::new(
+                        e.kind(),
+                        format!("opening SLCAN adapter {}: {e}", self.address),
+                    )
+                })?;
+                super::slcan::run(reader, writer, self.node_config(protocol), claim())?
+            }
+            Kind::Ebyte => {
+                let (reader, writer) =
+                    crate::io::net::open_tcp_node(&self.address, self.tcp_port()).map_err(|e| {
+                        io::Error::new(
+                            e.kind(),
+                            format!("opening EByte gateway {}: {e}", self.address),
+                        )
+                    })?;
+                super::ebyte::run(reader, writer, self.node_config(protocol), claim())?
+            }
+        })
+    }
+
+    /// An SLCAN adapter's serial port, or a CANUSB's FTDI chip over USB.
+    fn slcan_rw(&self) -> io::Result<crate::io::net::Pair> {
+        crate::io::open_serial_rw(&slcan_address(&self.address), self.serial_baud())
+    }
+
+    /// A `gs_usb` adapter's records, its channel started at `bitrate`.
+    #[cfg(feature = "raw-usb")]
+    fn gs_usb_rw(&self, bitrate: u32) -> io::Result<crate::io::net::Pair> {
+        let selector = crate::io::usb::Selector::parse(&self.address).unwrap_or_else(|| {
+            Err(invalid(format!(
+                "{}: a gs_usb adapter is usb or usb:SERIAL",
+                self.address
+            )))
+        })?;
+        crate::io::gs_usb::open_rw(&selector, self.channel, bitrate).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("opening gs_usb adapter {}: {e}", self.address),
+            )
         })
     }
 
@@ -876,6 +997,24 @@ impl Device {
         })
     }
 
+    /// A USB-CAN-A's serial port, or its serial chip over USB.
+    fn usb_can_a_rw(&self) -> io::Result<crate::io::net::Pair> {
+        #[cfg(feature = "raw-usb")]
+        let usb = crate::io::usb::Selector::parse(&self.address)
+            .map(|selector| crate::io::ch34x::open_rw(&selector?, self.serial_baud()));
+        #[cfg(not(feature = "raw-usb"))]
+        let usb = (self.address == "usb" || self.address.starts_with("usb:")).then(|| {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "opening it over USB needs canboat built with the raw-usb feature",
+            ))
+        });
+        usb.unwrap_or_else(|| crate::io::open_serial_rw(&self.address, self.serial_baud()))
+            .map_err(|e| {
+                io::Error::new(e.kind(), format!("opening USB-CAN-A {}: {e}", self.address))
+            })
+    }
+
     /// The codec [`open_raw`](Self::open_raw) runs: `None` for SocketCAN,
     /// which needs none, and for a kind that passes no single frames.
     pub(crate) fn raw_codec(&self) -> Option<Box<dyn RawCodec + Send>> {
@@ -888,9 +1027,16 @@ impl Device {
             Kind::Actisense(ActisenseFormat::RawActisense) => Box::new(raw_codec::Bst95::new()),
             Kind::Canalyst => Box::new(raw_codec::Canalyst::new()),
             Kind::Candump => Box::new(raw_codec::Candump::with_clock(super::now_ms)),
+            Kind::GsUsb => Box::new(raw_codec::GsUsb::new()),
             Kind::UsbCanA => Box::new(raw_codec::UsbCanA::new(
                 self.bitrate.unwrap_or(NMEA_2000_BITRATE),
             )?),
+            Kind::Slcan => Box::new(raw_codec::Slcan::new(
+                self.bitrate.unwrap_or(NMEA_2000_BITRATE),
+            )?),
+            Kind::Ebyte => Box::new(raw_codec::Ebyte::new(
+                self.bitrate.unwrap_or(NMEA_2000_BITRATE),
+            )),
             _ => return None,
         })
     }
@@ -927,7 +1073,23 @@ impl Device {
                     "a CANalyst-II needs canboat built with the raw-usb feature",
                 ));
             }
-            Kind::UsbCanA => crate::io::open_serial_rw(&self.address, self.serial_baud())?,
+            Kind::Slcan => self.slcan_rw()?,
+            Kind::GsUsb => {
+                #[cfg(feature = "raw-usb")]
+                {
+                    let pair = self.gs_usb_rw(self.bitrate.unwrap_or(NMEA_2000_BITRATE))?;
+                    // Close the channel before the close is confirmed.
+                    let codec = Box::new(crate::io::gs_usb::Closing(codec));
+                    return Ok(super::raw::run(codec, pair.0, pair.1));
+                }
+                #[cfg(not(feature = "raw-usb"))]
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a gs_usb adapter needs canboat built with the raw-usb feature",
+                ));
+            }
+            Kind::UsbCanA => self.usb_can_a_rw()?,
+            Kind::Ebyte => crate::io::net::open_tcp(&self.address, self.tcp_port())?,
             Kind::Actisense(ActisenseFormat::RawActisense) if !self.is_network() => {
                 crate::io::open_serial_rw(&self.address, self.serial_baud())?
             }
@@ -937,6 +1099,19 @@ impl Device {
             _ => self.line_endpoint()?.0,
         };
         Ok(super::raw::run(codec, reader, writer))
+    }
+}
+
+/// `address`, with a `usb` that names no ids made to mean a CANUSB: LAWICEL's
+/// product id on FTDI's vendor id, for which macOS has no driver.
+fn slcan_address(address: &str) -> std::borrow::Cow<'_, str> {
+    const CANUSB: &str = "usb:0403:ffa8";
+    match address.strip_prefix("usb") {
+        Some("") => CANUSB.into(),
+        Some(serial) if serial.starts_with(':') && !serial[1..].contains(':') => {
+            format!("{CANUSB}{serial}").into()
+        }
+        _ => address.into(),
     }
 }
 
@@ -968,6 +1143,19 @@ fn describe_transports(transports: &[Transport]) -> String {
 mod tests {
     use super::*;
     use crate::engine::codec::Refused;
+
+    #[test]
+    fn a_plain_usb_is_a_canusb_to_slcan() {
+        for (address, opened) in [
+            ("usb", "usb:0403:ffa8"),
+            ("usb:LWRZ3KK0", "usb:0403:ffa8:LWRZ3KK0"),
+            ("usb:0403:6001", "usb:0403:6001"),
+            ("/dev/ttyUSB0", "/dev/ttyUSB0"),
+            ("COM5", "COM5"),
+        ] {
+            assert_eq!(slcan_address(address), opened);
+        }
+    }
 
     /// An address `kind` is reached at.
     fn reachable(kind: Kind) -> &'static str {
@@ -1079,6 +1267,47 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "raw-usb")]
+    #[test]
+    fn a_usb_selector_that_cannot_work_is_refused_up_front() {
+        let check = |kind, address| Device::new(kind, address).check(None);
+        let why = check(Kind::UsbCanA, "usb:0403:6001").expect_err("not a CH340");
+        assert_eq!(why.kind(), io::ErrorKind::InvalidInput);
+        assert!(why.to_string().contains("0403:6001"), "{why}");
+        assert!(check(Kind::UsbCanA, "usb:zz:7523").is_err());
+        assert!(check(Kind::UsbCanA, "usb:1a86:7523:x:y").is_err());
+        assert!(check(Kind::Canalyst, "usb:zz:0053").is_err());
+        // Whether one is attached is left to the open, which may retry.
+        assert!(check(Kind::UsbCanA, "usb").is_ok());
+        assert!(check(Kind::UsbCanA, "usb:1a86:7523").is_ok());
+        assert!(check(Kind::UsbCanA, "/dev/ttyUSB0").is_ok());
+        assert!(check(Kind::Canalyst, "usb:04d8:0053").is_ok());
+        // A speed the chip has none near would fail on every retry too.
+        let baud = |address, baud| Device::new(Kind::UsbCanA, address).baud(baud).check(None);
+        let why = baud("usb", 3_000_001).expect_err("too fast for a CH340");
+        assert_eq!(why.kind(), io::ErrorKind::InvalidInput);
+        assert!(why.to_string().contains("3000001"), "{why}");
+        assert!(baud("usb:1a86:7523", 45).is_err());
+        assert!(baud("usb", 2_000_000).is_ok());
+        assert!(baud("usb", 3_000_000).is_ok());
+        // A serial port's speed is its driver's business.
+        assert!(baud("/dev/ttyUSB0", 4_000_000).is_ok());
+    }
+
+    #[cfg(not(feature = "raw-usb"))]
+    #[test]
+    fn a_usb_address_without_raw_usb_is_refused_up_front() {
+        let check = |kind, address| Device::new(kind, address).check(None);
+        for address in ["usb", "usb:1a86:7523"] {
+            let why = check(Kind::UsbCanA, address).expect_err(address);
+            assert_eq!(why.kind(), io::ErrorKind::Unsupported, "{address}");
+            assert!(why.to_string().contains("raw-usb"), "{why}");
+        }
+        assert!(check(Kind::UsbCanA, "/dev/ttyUSB0").is_ok());
+        assert!(check(Kind::UsbCanA, "COM3").is_ok());
+        assert!(check(Kind::UsbCanA, "usb-can-a").is_ok());
+    }
+
     #[test]
     fn a_bit_rate_the_adapter_lacks_is_refused() {
         let why = Device::new(Kind::UsbCanA, "/dev/ttyUSB0")
@@ -1087,18 +1316,24 @@ mod tests {
             .expect_err("refused")
             .to_string();
         assert!(why.contains("300000") && why.contains("250000"), "{why}");
-        assert!(
-            Device::new(Kind::Canalyst, "usb")
-                .bitrate(500_000)
-                .check(None)
-                .is_ok()
+        // A rate it runs at passes the bit-rate check; without raw-usb the
+        // usb address is then refused, which is a different error.
+        let runs_at = Device::new(Kind::Canalyst, "usb")
+            .bitrate(500_000)
+            .check(None);
+        #[cfg(feature = "raw-usb")]
+        assert!(runs_at.is_ok(), "{runs_at:?}");
+        #[cfg(not(feature = "raw-usb"))]
+        assert_eq!(
+            runs_at.expect_err("usb needs raw-usb").kind(),
+            io::ErrorKind::Unsupported
         );
-        assert!(
-            Device::new(Kind::Canalyst, "usb")
-                .bitrate(300_000)
-                .check(None)
-                .is_err()
-        );
+        let why = Device::new(Kind::Canalyst, "usb")
+            .bitrate(300_000)
+            .check(None)
+            .expect_err("refused")
+            .to_string();
+        assert!(why.contains("300000"), "{why}");
         assert!(
             Device::new(Kind::SocketCan, "can0")
                 .bitrate(300_000)

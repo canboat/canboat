@@ -1098,6 +1098,35 @@ limitations under the License.
       <EnumPair Value="113" Name="Fax/data" />
       <EnumPair Value="126" Name="No information" />
     </LookupEnumeration>
+    <LookupEnumeration Name="EES_BATTERY_ERROR" MaxValue="3">
+      <EnumPair Value="0" Name="Normal operation" />
+      <EnumPair Value="1" Name="Error" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="EES_BATTERY_STATUS" MaxValue="15">
+      <EnumPair Value="0" Name="Normal operation" />
+      <EnumPair Value="1" Name="Pre-charge" />
+      <EnumPair Value="2" Name="Connected" />
+      <EnumPair Value="3" Name="Storage" />
+      <EnumPair Value="4" Name="Balancing" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="EES_CHEMISTRY" MaxValue="4095">
+      <EnumPair Value="64" Name="Lithium" />
+      <EnumPair Value="65" Name="Lithium Iron Phosphate (LiFePO4)" />
+      <EnumPair Value="68" Name="Lithium Nickel Manganese Cobalt Oxide (LiNiMnCoO2)" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="EES_EMPTY_STATUS" MaxValue="3">
+      <EnumPair Value="0" Name="Discharge allowed" />
+      <EnumPair Value="1" Name="No discharge allowed" />
+      <EnumPair Value="2" Name="Error" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="EES_FULL_STATUS" MaxValue="3">
+      <EnumPair Value="0" Name="Charge allowed" />
+      <EnumPair Value="1" Name="No charge allowed" />
+      <EnumPair Value="2" Name="Error" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="EES_STORAGE_MODE" MaxValue="3">
+      <EnumPair Value="0" Name="Normal operation" />
+    </LookupEnumeration>
     <LookupEnumeration Name="ENGINE_INSTANCE" MaxValue="255">
       <EnumPair Value="0" Name="Single Engine or Dual Engine Port" />
       <EnumPair Value="1" Name="Dual Engine Starboard" />
@@ -34461,17 +34490,18 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
       <PGN>127491</PGN>
       <Id>electricEnergyStorageStatusDynamic</Id>
       <Description>Electric Energy Storage Status, Dynamic</Description>
-      <Explanation>This PGN is used to provide electric propulsion motor status and relevant data.</Explanation>
+      <Priority>7</Priority>
+      <Explanation>This PGN is used to provide the state of charge, temperatures and current limits of an electric energy storage such as a propulsion battery.</Explanation>
+      <URL>https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en</URL>
       <Type>Fast</Type>
       <Complete>false</Complete>
       <Missing>
-        <MissingAttribute>Fields</MissingAttribute>
-        <MissingAttribute>FieldLengths</MissingAttribute>
-        <MissingAttribute>Resolution</MissingAttribute>
-        <MissingAttribute>Interval</MissingAttribute>
+        <MissingAttribute>Lookups</MissingAttribute>
+        <MissingAttribute>SampleData</MissingAttribute>
       </Missing>
       <FieldCount>10</FieldCount>
       <Length>15</Length>
+      <TransmissionInterval>1500</TransmissionInterval>
       <Fields>
         <Field>
           <Order>1</Order>
@@ -34494,14 +34524,15 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>2</Order>
           <Id>stateOfCharge</Id>
           <Name>State of Charge</Name>
+          <Description>Usable state of charge, not the physical state of charge</Description>
           <BitLength>8</BitLength>
           <BitOffset>8</BitOffset>
           <BitStart>0</BitStart>
           <Unit>%</Unit>
-          <Resolution>1</Resolution>
+          <Resolution>0.5</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
-          <RangeMax>252</RangeMax>
+          <RangeMax>126</RangeMax>
           <UnknownValue>255</UnknownValue>
           <OutOfRangeValue>254</OutOfRangeValue>
           <ReservedValue>253</ReservedValue>
@@ -34512,18 +34543,18 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>3</Order>
           <Id>timeRemaining</Id>
           <Name>Time Remaining</Name>
-          <Description>Time remaining at current rate of discharge</Description>
+          <Description>Positive is the time until empty at the current rate of discharge, negative the time until full</Description>
           <BitLength>16</BitLength>
           <BitOffset>16</BitOffset>
           <BitStart>0</BitStart>
           <Unit>s</Unit>
           <Resolution>60</Resolution>
-          <Signed>false</Signed>
-          <RangeMin>0</RangeMin>
-          <RangeMax>3931920</RangeMax>
-          <UnknownValue>65535</UnknownValue>
-          <OutOfRangeValue>65534</OutOfRangeValue>
-          <ReservedValue>65533</ReservedValue>
+          <Signed>true</Signed>
+          <RangeMin>-1966080</RangeMin>
+          <RangeMax>1965840</RangeMax>
+          <UnknownValue>32767</UnknownValue>
+          <OutOfRangeValue>32766</OutOfRangeValue>
+          <ReservedValue>32765</ReservedValue>
           <FieldType>DURATION</FieldType>
           <PhysicalQuantity>DURATION</PhysicalQuantity>
         </Field>
@@ -34590,12 +34621,12 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <BitStart>0</BitStart>
           <Unit>A</Unit>
           <Resolution>0.1</Resolution>
-          <Signed>true</Signed>
-          <RangeMin>-3276.8</RangeMin>
-          <RangeMax>3276.4</RangeMax>
-          <UnknownValue>32767</UnknownValue>
-          <OutOfRangeValue>32766</OutOfRangeValue>
-          <ReservedValue>32765</ReservedValue>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>6553.2</RangeMax>
+          <UnknownValue>65535</UnknownValue>
+          <OutOfRangeValue>65534</OutOfRangeValue>
+          <ReservedValue>65533</ReservedValue>
           <FieldType>NUMBER</FieldType>
           <PhysicalQuantity>ELECTRICAL_CURRENT</PhysicalQuantity>
         </Field>
@@ -34608,12 +34639,12 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <BitStart>0</BitStart>
           <Unit>A</Unit>
           <Resolution>0.1</Resolution>
-          <Signed>true</Signed>
-          <RangeMin>-3276.8</RangeMin>
-          <RangeMax>3276.4</RangeMax>
-          <UnknownValue>32767</UnknownValue>
-          <OutOfRangeValue>32766</OutOfRangeValue>
-          <ReservedValue>32765</ReservedValue>
+          <Signed>false</Signed>
+          <RangeMin>0</RangeMin>
+          <RangeMax>6553.2</RangeMax>
+          <UnknownValue>65535</UnknownValue>
+          <OutOfRangeValue>65534</OutOfRangeValue>
+          <ReservedValue>65533</ReservedValue>
           <FieldType>NUMBER</FieldType>
           <PhysicalQuantity>ELECTRICAL_CURRENT</PhysicalQuantity>
         </Field>
@@ -35006,17 +35037,18 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
       <PGN>127495</PGN>
       <Id>electricEnergyStorageInformation</Id>
       <Description>Electric Energy Storage Information</Description>
-      <Explanation>This PGN is used to provide the status on power storage sources such as batteries.This PGN is new in v3.0 and has not been observed yet; field lengths and precisions are guesses.</Explanation>
+      <Priority>6</Priority>
+      <Explanation>This PGN is used to provide the status on power storage sources such as batteries.</Explanation>
+      <URL>https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en</URL>
       <Type>Fast</Type>
       <Complete>false</Complete>
       <Missing>
-        <MissingAttribute>Fields</MissingAttribute>
-        <MissingAttribute>FieldLengths</MissingAttribute>
-        <MissingAttribute>Resolution</MissingAttribute>
-        <MissingAttribute>Interval</MissingAttribute>
+        <MissingAttribute>Lookups</MissingAttribute>
+        <MissingAttribute>SampleData</MissingAttribute>
       </Missing>
       <FieldCount>16</FieldCount>
-      <Length>21</Length>
+      <Length>19</Length>
+      <TransmissionInterval>3000</TransmissionInterval>
       <Fields>
         <Field>
           <Order>1</Order>
@@ -35037,26 +35069,26 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
         </Field>
         <Field>
           <Order>2</Order>
-          <Id>motorType</Id>
-          <Name>Motor Type</Name>
-          <BitLength>4</BitLength>
+          <Id>energyStorageMode</Id>
+          <Name>Energy Storage Mode</Name>
+          <BitLength>2</BitLength>
           <BitOffset>8</BitOffset>
           <BitStart>0</BitStart>
           <Resolution>1</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
-          <RangeMax>13</RangeMax>
-          <UnknownValue>15</UnknownValue>
-          <OutOfRangeValue>14</OutOfRangeValue>
-          <FieldType>NUMBER</FieldType>
+          <RangeMax>2</RangeMax>
+          <UnknownValue>3</UnknownValue>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>EES_STORAGE_MODE</LookupEnumeration>
         </Field>
         <Field>
           <Order>3</Order>
           <Id>reserved</Id>
           <Name>Reserved</Name>
-          <BitLength>4</BitLength>
-          <BitOffset>12</BitOffset>
-          <BitStart>4</BitStart>
+          <BitLength>2</BitLength>
+          <BitOffset>10</BitOffset>
+          <BitStart>2</BitStart>
           <Resolution>1</Resolution>
           <FieldType>RESERVED</FieldType>
         </Field>
@@ -35064,22 +35096,24 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>4</Order>
           <Id>storageChemistryConversion</Id>
           <Name>Storage Chemistry/Conversion</Name>
-          <BitLength>8</BitLength>
-          <BitOffset>16</BitOffset>
-          <BitStart>0</BitStart>
+          <BitLength>12</BitLength>
+          <BitOffset>12</BitOffset>
+          <BitStart>4</BitStart>
           <Resolution>1</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
-          <RangeMax>252</RangeMax>
-          <UnknownValue>255</UnknownValue>
-          <OutOfRangeValue>254</OutOfRangeValue>
-          <ReservedValue>253</ReservedValue>
-          <FieldType>NUMBER</FieldType>
+          <RangeMax>4092</RangeMax>
+          <UnknownValue>4095</UnknownValue>
+          <OutOfRangeValue>4094</OutOfRangeValue>
+          <ReservedValue>4093</ReservedValue>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>EES_CHEMISTRY</LookupEnumeration>
         </Field>
         <Field>
           <Order>5</Order>
           <Id>maximumTemperatureDerating</Id>
           <Name>Maximum Temperature Derating</Name>
+          <Description>Temperature above which performance is reduced</Description>
           <BitLength>16</BitLength>
           <BitOffset>24</BitOffset>
           <BitStart>0</BitStart>
@@ -35098,6 +35132,7 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>6</Order>
           <Id>maximumTemperatureShutOff</Id>
           <Name>Maximum Temperature Shut Off</Name>
+          <Description>Temperature above which the storage is disabled</Description>
           <BitLength>16</BitLength>
           <BitOffset>40</BitOffset>
           <BitStart>0</BitStart>
@@ -35116,6 +35151,7 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>7</Order>
           <Id>minimumTemperatureDerating</Id>
           <Name>Minimum Temperature Derating</Name>
+          <Description>Temperature below which performance is reduced</Description>
           <BitLength>16</BitLength>
           <BitOffset>56</BitOffset>
           <BitStart>0</BitStart>
@@ -35134,6 +35170,7 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>8</Order>
           <Id>minimumTemperatureShutOff</Id>
           <Name>Minimum Temperature Shut Off</Name>
+          <Description>Temperature below which the storage is disabled</Description>
           <BitLength>16</BitLength>
           <BitOffset>72</BitOffset>
           <BitStart>0</BitStart>
@@ -35152,17 +35189,18 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>9</Order>
           <Id>usableBatteryEnergy</Id>
           <Name>Usable Battery Energy</Name>
-          <BitLength>32</BitLength>
+          <Description>Usable energy at full charge; may decrease over the life of the battery</Description>
+          <BitLength>16</BitLength>
           <BitOffset>88</BitOffset>
           <BitStart>0</BitStart>
           <Unit>kWh</Unit>
-          <Resolution>1</Resolution>
+          <Resolution>0.1</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
-          <RangeMax>4294967292</RangeMax>
-          <UnknownValue>4294967295</UnknownValue>
-          <OutOfRangeValue>4294967294</OutOfRangeValue>
-          <ReservedValue>4294967293</ReservedValue>
+          <RangeMax>6553.2</RangeMax>
+          <UnknownValue>65535</UnknownValue>
+          <OutOfRangeValue>65534</OutOfRangeValue>
+          <ReservedValue>65533</ReservedValue>
           <FieldType>NUMBER</FieldType>
           <PhysicalQuantity>ELECTRICAL_ENERGY</PhysicalQuantity>
         </Field>
@@ -35170,24 +35208,28 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>10</Order>
           <Id>stateOfHealth</Id>
           <Name>State of Health</Name>
+          <Description>Remaining service life; 0% means replacement is recommended</Description>
           <BitLength>8</BitLength>
-          <BitOffset>120</BitOffset>
+          <BitOffset>104</BitOffset>
           <BitStart>0</BitStart>
-          <Resolution>1</Resolution>
+          <Unit>%</Unit>
+          <Resolution>0.5</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
-          <RangeMax>252</RangeMax>
+          <RangeMax>126</RangeMax>
           <UnknownValue>255</UnknownValue>
           <OutOfRangeValue>254</OutOfRangeValue>
           <ReservedValue>253</ReservedValue>
           <FieldType>NUMBER</FieldType>
+          <PhysicalQuantity>DIMENSIONLESS_RATIO</PhysicalQuantity>
         </Field>
         <Field>
           <Order>11</Order>
           <Id>batteryCycleCounter</Id>
           <Name>Battery Cycle Counter</Name>
+          <Description>The number of discharge cycles</Description>
           <BitLength>16</BitLength>
-          <BitOffset>128</BitOffset>
+          <BitOffset>112</BitOffset>
           <BitStart>0</BitStart>
           <Resolution>1</Resolution>
           <Signed>false</Signed>
@@ -35203,35 +35245,37 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Id>batteryFullStatus</Id>
           <Name>Battery Full Status</Name>
           <BitLength>2</BitLength>
-          <BitOffset>144</BitOffset>
+          <BitOffset>128</BitOffset>
           <BitStart>0</BitStart>
           <Resolution>1</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
           <RangeMax>2</RangeMax>
           <UnknownValue>3</UnknownValue>
-          <FieldType>NUMBER</FieldType>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>EES_FULL_STATUS</LookupEnumeration>
         </Field>
         <Field>
           <Order>13</Order>
           <Id>batteryEmptyStatus</Id>
           <Name>Battery Empty Status</Name>
           <BitLength>2</BitLength>
-          <BitOffset>146</BitOffset>
+          <BitOffset>130</BitOffset>
           <BitStart>2</BitStart>
           <Resolution>1</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
           <RangeMax>2</RangeMax>
           <UnknownValue>3</UnknownValue>
-          <FieldType>NUMBER</FieldType>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>EES_EMPTY_STATUS</LookupEnumeration>
         </Field>
         <Field>
           <Order>14</Order>
           <Id>reserved14</Id>
           <Name>Reserved</Name>
           <BitLength>4</BitLength>
-          <BitOffset>148</BitOffset>
+          <BitOffset>132</BitOffset>
           <BitStart>4</BitStart>
           <Resolution>1</Resolution>
           <FieldType>RESERVED</FieldType>
@@ -35240,33 +35284,39 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>15</Order>
           <Id>maximumChargeSoc</Id>
           <Name>Maximum Charge (SOC)</Name>
+          <Description>State of charge above which the BMS prevents further charging</Description>
           <BitLength>8</BitLength>
-          <BitOffset>152</BitOffset>
+          <BitOffset>136</BitOffset>
           <BitStart>0</BitStart>
-          <Resolution>1</Resolution>
+          <Unit>%</Unit>
+          <Resolution>0.5</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
-          <RangeMax>252</RangeMax>
+          <RangeMax>126</RangeMax>
           <UnknownValue>255</UnknownValue>
           <OutOfRangeValue>254</OutOfRangeValue>
           <ReservedValue>253</ReservedValue>
           <FieldType>NUMBER</FieldType>
+          <PhysicalQuantity>DIMENSIONLESS_RATIO</PhysicalQuantity>
         </Field>
         <Field>
           <Order>16</Order>
           <Id>minimumChargeSoc</Id>
           <Name>Minimum Charge (SOC)</Name>
+          <Description>State of charge below which the BMS prevents further discharge</Description>
           <BitLength>8</BitLength>
-          <BitOffset>160</BitOffset>
+          <BitOffset>144</BitOffset>
           <BitStart>0</BitStart>
-          <Resolution>1</Resolution>
+          <Unit>%</Unit>
+          <Resolution>0.5</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
-          <RangeMax>252</RangeMax>
+          <RangeMax>126</RangeMax>
           <UnknownValue>255</UnknownValue>
           <OutOfRangeValue>254</OutOfRangeValue>
           <ReservedValue>253</ReservedValue>
           <FieldType>NUMBER</FieldType>
+          <PhysicalQuantity>DIMENSIONLESS_RATIO</PhysicalQuantity>
         </Field>
       </Fields>
     </PGNInfo>
@@ -39310,17 +39360,18 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
       <PGN>128003</PGN>
       <Id>electricEnergyStorageStatusRapidUpdate</Id>
       <Description>Electric Energy Storage Status, Rapid Update</Description>
+      <Priority>5</Priority>
       <Explanation>Electric Energy Storage Status message provides important energy storage information global at a rapid update rate.</Explanation>
+      <URL>https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en</URL>
       <Type>Single</Type>
       <Complete>false</Complete>
       <Missing>
-        <MissingAttribute>Fields</MissingAttribute>
-        <MissingAttribute>FieldLengths</MissingAttribute>
-        <MissingAttribute>Resolution</MissingAttribute>
-        <MissingAttribute>Interval</MissingAttribute>
+        <MissingAttribute>Lookups</MissingAttribute>
+        <MissingAttribute>SampleData</MissingAttribute>
       </Missing>
       <FieldCount>7</FieldCount>
       <Length>8</Length>
+      <TransmissionInterval>500</TransmissionInterval>
       <Fields>
         <Field>
           <Order>1</Order>
@@ -39337,28 +39388,31 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <OutOfRangeValue>254</OutOfRangeValue>
           <ReservedValue>253</ReservedValue>
           <FieldType>NUMBER</FieldType>
+          <PartOfPrimaryKey>true</PartOfPrimaryKey>
         </Field>
         <Field>
           <Order>2</Order>
           <Id>batteryStatus</Id>
           <Name>Battery Status</Name>
-          <BitLength>2</BitLength>
+          <BitLength>4</BitLength>
           <BitOffset>8</BitOffset>
           <BitStart>0</BitStart>
           <Resolution>1</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
-          <RangeMax>2</RangeMax>
-          <UnknownValue>3</UnknownValue>
-          <FieldType>NUMBER</FieldType>
+          <RangeMax>13</RangeMax>
+          <UnknownValue>15</UnknownValue>
+          <OutOfRangeValue>14</OutOfRangeValue>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>EES_BATTERY_STATUS</LookupEnumeration>
         </Field>
         <Field>
           <Order>3</Order>
           <Id>isolationStatus</Id>
           <Name>Isolation Status</Name>
           <BitLength>2</BitLength>
-          <BitOffset>10</BitOffset>
-          <BitStart>2</BitStart>
+          <BitOffset>12</BitOffset>
+          <BitStart>4</BitStart>
           <Resolution>1</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
@@ -39370,16 +39424,16 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
           <Order>4</Order>
           <Id>batteryError</Id>
           <Name>Battery Error</Name>
-          <BitLength>4</BitLength>
-          <BitOffset>12</BitOffset>
-          <BitStart>4</BitStart>
+          <BitLength>2</BitLength>
+          <BitOffset>14</BitOffset>
+          <BitStart>6</BitStart>
           <Resolution>1</Resolution>
           <Signed>false</Signed>
           <RangeMin>0</RangeMin>
-          <RangeMax>13</RangeMax>
-          <UnknownValue>15</UnknownValue>
-          <OutOfRangeValue>14</OutOfRangeValue>
-          <FieldType>NUMBER</FieldType>
+          <RangeMax>2</RangeMax>
+          <UnknownValue>3</UnknownValue>
+          <FieldType>LOOKUP</FieldType>
+          <LookupEnumeration>EES_BATTERY_ERROR</LookupEnumeration>
         </Field>
         <Field>
           <Order>5</Order>

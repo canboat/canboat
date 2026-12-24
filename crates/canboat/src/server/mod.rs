@@ -103,7 +103,7 @@ use crate::io::device::{self, DeviceHandle, FrameSender};
 pub struct Args {
     /// The kind of gateway; without one, frames are read from stdin.
     ///
-    /// With socketcan, canalyst or usb-can-a canboat becomes a full NMEA 2000 bus
+    /// With socketcan, canalyst, usb-can-a, slcan, gs-usb or ebyte canboat becomes a full NMEA 2000 bus
     /// participant: it claims an address, answers ISO Requests and Group
     /// Functions, and sends Heartbeats.
     #[arg(long, value_enum, value_name = "KIND", requires = "device", help_heading = device_args::GATEWAY)]
@@ -175,7 +175,7 @@ pub struct Args {
     /// Apply a quirk to the bus; repeatable (see the possible values).
     ///
     /// `scx20`, `motion` and `mcu006` impersonate or claim a device and need
-    /// `--kind socketcan`, `canalyst` or `usb-can-a`; `wmm` emits canboat's own PGN and
+    /// `--kind socketcan`, `canalyst`, `usb-can-a`, `slcan`, `gs-usb` or `ebyte`; `wmm` emits canboat's own PGN and
     /// works with any gateway that can send; `gps-rollover` only rewrites
     /// decoded dates and needs no gateway at all.
     /// `gps-rollover=<device>[,<device>...]` also corrects every date the
@@ -440,7 +440,7 @@ pub struct BridgeConfig {
 
 impl BridgeConfig {
     /// Whether the backend runs canboat's own node on a raw CAN link
-    /// (`socketcan`, `canalyst` or `usb-can-a`): it claims an address and
+    /// (`socketcan`, `canalyst`, `usb-can-a`, `slcan`, `gs-usb` or `ebyte`): it claims an address and
     /// sends a frame from the source it names.
     pub(crate) fn is_node(&self) -> bool {
         self.device.as_ref().is_some_and(|dev| {
@@ -622,7 +622,7 @@ struct OpenedSource {
 // lives in the `canboat` bin's `server` handler. The library takes an
 // explicit `BridgeConfig.config_dir` (or `None` to disable persistence).
 
-fn open_source(config: &BridgeConfig) -> Result<OpenedSource> {
+fn open_source(config: &BridgeConfig, txt: &mdns::Txt) -> Result<OpenedSource> {
     if let Some(dev) = &config.device {
         let dev = dev
             .clone()
@@ -635,6 +635,18 @@ fn open_source(config: &BridgeConfig) -> Result<OpenedSource> {
             .is_node()
             .then(|| dev.node_name(config.protocol))
             .flatten();
+        // The node takes another NAME when a second one on this computer
+        // already has it: keep the advert right.
+        let dev = match node_name {
+            Some(first) => {
+                let (txt, nmea2000) = (
+                    txt.clone(),
+                    config.protocol == crate::engine::BusProtocol::Nmea2000,
+                );
+                dev.on_node_name(move |name| txt.set_node_name(first, name, nmea2000))
+            }
+            None => dev,
+        };
         // What the gateway lacks says which, already; and the bridge
         // reconnects, so nothing else fails here.
         let handle = dev.open(config.protocol)?;

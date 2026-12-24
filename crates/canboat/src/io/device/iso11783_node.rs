@@ -29,6 +29,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use smallvec::SmallVec;
 
+use super::node_numbers::NodeNumbers;
 use crate::engine::fastpacket;
 use crate::engine::format::ikonvert::{NetworkStatus, build_network_status};
 use crate::engine::format::{days_to_ymd, iso11783_compose, iso11783_decompose};
@@ -109,9 +110,25 @@ pub struct Config {
     /// is always 250 kbit/s; J1939 is 250 kbit/s (J1939-11/-15) or
     /// 500 kbit/s (J1939-14).
     pub bitrate: u32,
-    /// Where a random unique number is stored when `unique` is 0 and
-    /// the machine can't be identified. `None`: it holds for this run.
+    /// Where the node's unique number is stored when `unique` is 0: a
+    /// random one if the machine can't be identified, and which one this
+    /// `node` has. `None`: it holds for this run.
     pub state_dir: Option<std::path::PathBuf>,
+    /// What tells this node from the computer's others, in the file in
+    /// `state_dir`. `None`: not stored there.
+    pub node: Option<String>,
+    /// Told the NAME each time the node owns an address.
+    pub on_name: Option<NameHook>,
+}
+
+/// What to call with the node's NAME, see [`Config::on_name`].
+#[derive(Clone)]
+pub struct NameHook(pub std::sync::Arc<dyn Fn(u64) + Send + Sync>);
+
+impl std::fmt::Debug for NameHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NameHook")
+    }
 }
 
 impl Default for Config {
@@ -131,6 +148,8 @@ impl Default for Config {
             protocol: BusProtocol::Nmea2000,
             bitrate: 250_000,
             state_dir: None,
+            node: None,
+            on_name: None,
         }
     }
 }
@@ -272,16 +291,29 @@ fn advertised_pgns(builtin: &[u32], extra: &[u32], which: &str) -> Vec<u32> {
     list
 }
 
-/// Build the 64-bit ISO NAME from a [`Config`].
+/// Build the 64-bit ISO NAME from a [`Config`]. A derived one can still
+/// change when another node has it, see [`AddressClaim::renaming`].
 pub(super) fn build_name(config: &Config) -> u64 {
-    let unique = if config.unique != 0 {
-        config.unique
-    } else {
-        // Per-machine, stable across restarts. Two CANboat gateways
-        // on the same host would collide; pass `--unique N` (or
-        // `Config.unique`) to disambiguate.
-        crate::engine::os::unique_number(config.state_dir.as_deref())
-    };
+    name_with(config, derived_unique(config).0)
+}
+
+/// The unique number to start with, and what is stored about it: the
+/// chosen one, else the one stored for this node, else the machine's.
+fn derived_unique(config: &Config) -> (u32, Option<NodeNumbers>) {
+    if config.unique != 0 {
+        return (config.unique, None);
+    }
+    let dir = config.state_dir.as_deref();
+    // Per-machine, stable across restarts.
+    let machine = crate::engine::os::unique_number(dir);
+    let numbers = dir
+        .zip(config.node.as_deref())
+        .map(|(dir, node)| NodeNumbers::load(dir, machine, node));
+    let own = numbers.as_ref().and_then(|n| n.own);
+    (own.unwrap_or(machine), numbers)
+}
+
+fn name_with(config: &Config, unique: u32) -> u64 {
     // PC Gateway (130) / Inter-Intranetwork Device (25); arbitrary-
     // address-capable is the builder's default. Marine industry group
     // on NMEA 2000, Global on J1939.
@@ -585,6 +617,10 @@ pub(super) struct NmeaDevice {
     /// Frames [`dispatch_cmd`] dropped because we had no address to
     /// send them from, since we last had one. Logged once per spell.
     dropped_unclaimed: u64,
+    /// `Config::on_name`.
+    on_name: Option<NameHook>,
+    /// The stored unique numbers, until ours has been dealt with.
+    numbers: Option<NodeNumbers>,
 }
 
 /// Send each frame the address-claim state machine produced onto the
@@ -597,7 +633,8 @@ fn emit(bus: &mut Bus<'_>, frames: Vec<RawFrame>) {
 
 impl NmeaDevice {
     pub(super) fn new(config: &Config, stats: Box<dyn LinkStats>) -> Self {
-        let name = build_name(config);
+        let (unique, numbers) = derived_unique(config);
+        let name = name_with(config, unique);
         // A Quick bus has no addresses to claim: the gateway only
         // relays its 11-bit frames.
         let claim = if config.no_claim || config.protocol == BusProtocol::Quick {
@@ -605,7 +642,19 @@ impl NmeaDevice {
         } else {
             // Our NAME is arbitrary-address-capable (`build_name` sets
             // the bit), so we yield and move on a lost conflict.
-            AddressClaim::new(name, config.address, true)
+            let claim = AddressClaim::new(name, config.address, true);
+            // Every node on this computer derives the same NAME: the one
+            // that comes second takes another. A chosen one stays.
+            if config.unique == 0 {
+                claim.renaming(
+                    numbers
+                        .as_ref()
+                        .map(|n| n.others.clone())
+                        .unwrap_or_default(),
+                )
+            } else {
+                claim
+            }
         };
         let nmea2000 = config.protocol == BusProtocol::Nmea2000;
         Self {
@@ -627,6 +676,8 @@ impl NmeaDevice {
             stats,
             prev_load_sample: None,
             dropped_unclaimed: 0,
+            on_name: config.on_name.clone(),
+            numbers,
         }
     }
 
@@ -641,6 +692,38 @@ impl NmeaDevice {
     /// Our 64-bit ISO NAME.
     fn name(&self) -> u64 {
         self.claim.name()
+    }
+
+    /// We own an address, so the NAME holds from here on: store its unique
+    /// number for the next time, unless one is stored already.
+    fn store_number(&mut self) {
+        let Some(mut numbers) = self.numbers.take() else {
+            return;
+        };
+        let number = (self.name() & 0x1f_ffff) as u32;
+        match numbers.store(number) {
+            Ok(true) => log::info!(
+                "stored unique number {number} for {:?} in {}",
+                numbers.node(),
+                numbers.path().display()
+            ),
+            Ok(false) => {
+                if let Some(own) = numbers.own.filter(|&own| own != number) {
+                    log::warn!(
+                        "{:?} has unique number {own}, which another node on this bus uses; \
+                         {number} is for this run only. If that is a canboat node with the \
+                         same device and --address, give each its own --unique <N>",
+                        numbers.node()
+                    );
+                }
+            }
+            Err(e) => log::info!(
+                "cannot store unique number {number} in {}: {e}; with another canboat node on \
+                 this computer and bus, which gets which number depends on which starts first, \
+                 unless each has its own --unique <N>",
+                numbers.path().display()
+            ),
+        }
     }
 
     /// Kick off the claim handshake (scan → claim).
@@ -825,6 +908,10 @@ impl NmeaDevice {
         // arm the heartbeat / network-status timers.
         if !was_claimed && self.claim.is_claimed() {
             log::info!("Address {} claimed", self.addr());
+            if let Some(NameHook(hook)) = &self.on_name {
+                hook(self.name());
+            }
+            self.store_number();
             if self.protocol == BusProtocol::Nmea2000 {
                 self.send_product_info(bus);
             }
@@ -1465,6 +1552,90 @@ mod tests {
         });
         assert_eq!(explicit & 0x1F_FFFF, 7);
         assert_ne!(derived, explicit);
+    }
+
+    /// A second node on this computer takes another NAME, and reports it;
+    /// one with a chosen unique number keeps it.
+    #[test]
+    fn only_a_derived_name_gives_way() {
+        for unique in [0, 7] {
+            let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let hook = told.clone();
+            let config = Config {
+                unique,
+                on_name: Some(NameHook(std::sync::Arc::new(move |name| {
+                    hook.lock().unwrap().push(name)
+                }))),
+                ..Default::default()
+            };
+            let name = build_name(&config);
+            let mut dev = NmeaDevice::new(&config, Box::new(NoStats));
+            let mut tx_buf = TxBuffer::new();
+            let (frames_tx, _frames_rx) = mpsc::channel();
+            let mut bus = Bus {
+                tx_buf: &mut tx_buf,
+                frames_tx: &frames_tx,
+            };
+            dev.start(&mut bus);
+            dev.on_claim(&mut bus, 40, &name.to_le_bytes());
+            for _ in 0..2 {
+                let deadline = dev.claim.deadline();
+                dev.tick(&mut bus, deadline);
+            }
+            assert_eq!(*told.lock().unwrap(), [dev.name()]);
+            assert_eq!(dev.name() == name, unique != 0);
+            assert_eq!(dev.name() & !0x1f_ffff, name & !0x1f_ffff);
+        }
+    }
+
+    /// Two nodes on one computer keep the numbers they got the first time,
+    /// whichever starts first after that; and a stand-in on the bus changes
+    /// a node's number for one run only.
+    #[test]
+    fn nodes_keep_their_numbers_across_restarts() {
+        let dir = std::env::temp_dir().join(format!("canboat-restart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Run a node that hears `other` during its scan; the NAME it takes.
+        let run = |node: &str, other: Option<u64>| {
+            let config = Config {
+                state_dir: Some(dir.clone()),
+                node: Some(node.to_string()),
+                ..Default::default()
+            };
+            let mut dev = NmeaDevice::new(&config, Box::new(NoStats));
+            let mut tx_buf = TxBuffer::new();
+            let (frames_tx, _frames_rx) = mpsc::channel();
+            let mut bus = Bus {
+                tx_buf: &mut tx_buf,
+                frames_tx: &frames_tx,
+            };
+            dev.start(&mut bus);
+            if let Some(name) = other {
+                dev.on_claim(&mut bus, 40, &name.to_le_bytes());
+            }
+            for _ in 0..2 {
+                let deadline = dev.claim.deadline();
+                dev.tick(&mut bus, deadline);
+            }
+            assert!(dev.claim.is_claimed());
+            dev.name()
+        };
+        let derived = build_name(&Config::default());
+        let first = run("a", None);
+        assert_eq!(first, derived, "an existing node keeps its NAME");
+        let second = run("b", Some(first));
+        assert_ne!(second, first);
+        // The other way round.
+        assert_eq!(run("b", None), second);
+        assert_eq!(run("a", Some(second)), first);
+        // Something else has the first node's NAME, once.
+        let standin = run("a", Some(first));
+        assert!(standin != first && standin != second);
+        assert_eq!(run("a", None), first);
+        // A new node leaves the second's number alone though it is away.
+        let third = run("c", Some(first));
+        assert!(third != first && third != second);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A payload at the fast-packet ceiling chunks into 32 frames:

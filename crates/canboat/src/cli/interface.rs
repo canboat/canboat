@@ -52,6 +52,9 @@ fn producer(kind: Kind) -> &'static str {
         Kind::Plain => "plain-gateway",
         Kind::Canalyst => "canalyst",
         Kind::UsbCanA => "usb-can-a",
+        Kind::Slcan => "slcan",
+        Kind::GsUsb => "gs-usb",
+        Kind::Ebyte => "ebyte",
     }
 }
 
@@ -409,7 +412,7 @@ fn open_device(args: &Args) -> Result<DeviceHandle> {
         }
         dev = dev.timeout(Duration::from_secs(args.timeout));
         // Probing creates the dir, so only when it may be needed.
-        if gateway.unique.is_none() {
+        if gateway.unique.unwrap_or(0) == 0 {
             dev = dev.state_dir(super::app::resolve_config_dir());
         }
     }

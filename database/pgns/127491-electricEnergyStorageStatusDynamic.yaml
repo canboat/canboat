@@ -2,11 +2,13 @@ pgn: 127491
 id: electricEnergyStorageStatusDynamic
 description: Electric Energy Storage Status, Dynamic
 type: Fast
+priority: 7
+interval: 1500
 missing:
-- Fields
-- FieldLengths
-- Resolution
-explanation: This PGN is used to provide electric propulsion motor status and relevant data.
+- Lookups
+- SampleData
+explanation: This PGN is used to provide the state of charge, temperatures and current limits of an electric energy storage such as a propulsion battery.
+url: https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en
 fields:
 - id: energyStorageIdentifier
   name: Energy Storage Identifier
@@ -15,10 +17,12 @@ fields:
 - id: stateOfCharge
   name: State of Charge
   type: PERCENTAGE_UINT8
+  resolution: 0.5
+  description: Usable state of charge, not the physical state of charge
 - id: timeRemaining
   name: Time Remaining
-  type: DURATION_UFIX16_MIN
-  description: Time remaining at current rate of discharge
+  type: DURATION_FIX16_MIN
+  description: Positive is the time until empty at the current rate of discharge, negative the time until full
 - id: highestCellTemperature
   name: Highest Cell Temperature
   type: TEMPERATURE
@@ -30,10 +34,10 @@ fields:
   type: TEMPERATURE
 - id: maxDischargeCurrent
   name: Max Discharge Current
-  type: CURRENT_FIX16_DA
+  type: CURRENT_UFIX16_DA
 - id: maxChargeCurrent
   name: Max Charge Current
-  type: CURRENT_FIX16_DA
+  type: CURRENT_UFIX16_DA
 - id: coolingSystemStatus
   name: Cooling System Status
   type: UNSIGNED_INTEGER
@@ -42,3 +46,7 @@ fields:
   name: Heating System Status
   type: UNSIGNED_INTEGER
   bits: 4
+notes: |-
+  Layout from the MG Energy Systems Master LV Communication Guide v1.42.0.0 (2026-08-27), section 3.3.6. That BMS sends this
+  PGN since firmware 1.41. It leaves Cooling System Status and Heating System Status at "not
+  available", so the values of those fields are not known. No capture of this PGN has been seen yet.

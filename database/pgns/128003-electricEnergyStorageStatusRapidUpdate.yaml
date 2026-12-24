@@ -2,27 +2,32 @@ pgn: 128003
 id: electricEnergyStorageStatusRapidUpdate
 description: Electric Energy Storage Status, Rapid Update
 type: Single
+priority: 5
+interval: 500
 missing:
-- Fields
-- FieldLengths
-- Resolution
+- Lookups
+- SampleData
 explanation: Electric Energy Storage Status message provides important energy storage information global at a rapid update rate.
+url: https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en
 fields:
 - id: energyStorageIdentifier
   name: Energy Storage Identifier
   type: UINT8
+  primaryKey: true
 - id: batteryStatus
   name: Battery Status
-  type: UNSIGNED_INTEGER
-  bits: 2
+  type: LOOKUP
+  bits: 4
+  lookup: EES_BATTERY_STATUS
 - id: isolationStatus
   name: Isolation Status
   type: UNSIGNED_INTEGER
   bits: 2
 - id: batteryError
   name: Battery Error
-  type: UNSIGNED_INTEGER
-  bits: 4
+  type: LOOKUP
+  bits: 2
+  lookup: EES_BATTERY_ERROR
 - id: batteryVoltage
   name: Battery Voltage
   type: VOLTAGE_UFIX16_100MV
@@ -33,3 +38,7 @@ fields:
   name: Reserved
   type: RESERVED
   bits: 16
+notes: |-
+  Layout from the MG Energy Systems Master LV Communication Guide v1.42.0.0 (2026-08-27), section 3.3.5. That BMS sends this
+  PGN since firmware 1.41. It leaves Isolation Status at "not available", so the values of that field
+  are not known. No capture of this PGN has been seen yet.

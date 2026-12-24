@@ -502,7 +502,14 @@ mod imp {
                 worker(sock, fd, iface_owned, config, frames_tx, cmd_rx, shared)
             })?;
 
-        Ok(from_parts(frames_rx, cmd_tx, vec![join], progress, lost))
+        Ok(from_parts(
+            frames_rx,
+            cmd_tx,
+            vec![join],
+            progress,
+            DeviceFailure::default(),
+            lost,
+        ))
     }
 
     /// The error pending on socket `fd`, which reading it clears.

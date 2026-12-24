@@ -536,6 +536,24 @@ fn usb_can_a_decodes_as_pgn_test() {
     assert_eq!(got, want);
 }
 
+/// The frames of the USB-CAN-A capture above as the 13-byte records an EByte
+/// ECAN gateway sends, made apart from canboat's encoder from the layout in
+/// EByte's manuals.
+#[test]
+fn ebyte_decodes_as_pgn_test() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../analyzer/tests");
+    let plain = std::fs::read(dir.join("pgn-test.in")).expect("read pgn-test.in");
+    let capture = std::fs::read(dir.join("pgn-test-ebyte.bin")).expect("read fixture");
+    assert_eq!(capture.len(), 115 * 13);
+    let want = without_timestamps(&run(&["convert", "--no-banner"], &plain));
+    let got = without_timestamps(&run(
+        &["convert", "--no-banner", "--from", "ebyte"],
+        &capture,
+    ));
+    assert_eq!(got.lines().count(), 31);
+    assert_eq!(got, want);
+}
+
 /// `canboat convert --to plain` on `candump2analyzer/tests/<name>.in`, with
 /// the timestamp column taken off each line, against `<name>.out` there.
 /// The candump styles in these files carry no time and candump2analyzer

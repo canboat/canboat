@@ -16,7 +16,8 @@
 //!   (`analyzer=2598`, `nmea0183-filter=2605`, …);
 //! * `quirks`: the quirks that are on, by name, comma-separated;
 //! * whatever the quirks set themselves (`mcu006.name`, `mcu006.host`,
-//!   `motion.name`), through [`Txt::set`]. A change is announced again.
+//!   `motion.name`), through [`Txt::set`]. A change is announced again;
+//!   so is another `name` and `serial`, when the node had to take one.
 //!
 //! [`Txt`] exists whether or not the advert runs, so a quirk sets its keys
 //! the same way either way; without the `mdns` feature it only keeps them.
@@ -29,7 +30,7 @@ use crate::server::quirks::QuirkKind;
 /// The DNS-SD service type.
 pub const SERVICE_TYPE: &str = "_canboat._tcp.local.";
 
-/// The TXT keys the quirks set at runtime, shared between the quirks and
+/// The TXT keys the quirks and the node set at runtime, shared between the quirks and
 /// the advert. Cloning shares.
 #[derive(Clone, Default)]
 pub struct Txt(Arc<Mutex<TxtState>>);
@@ -45,11 +46,19 @@ impl Txt {
     /// Set `key` to `value`, or remove it with `None`. A running advert
     /// announces the change.
     pub fn set(&self, key: &str, value: Option<String>) {
+        self.set_all(vec![(key, value)]);
+    }
+
+    /// [`set`](Self::set) several keys, with one announcement for all.
+    fn set_all(&self, values: Vec<(&str, Option<String>)>) {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = match value {
-            Some(v) => state.keys.insert(key.to_string(), v.clone()) != Some(v),
-            None => state.keys.remove(key).is_some(),
-        };
+        let mut changed = false;
+        for (key, value) in values {
+            changed |= match value {
+                Some(v) => state.keys.insert(key.to_string(), v.clone()) != Some(v),
+                None => state.keys.remove(key).is_some(),
+            };
+        }
         #[cfg(feature = "mdns")]
         if changed {
             let state = &mut *state;
@@ -61,8 +70,20 @@ impl Txt {
         let _ = changed;
     }
 
+    /// The node owns an address under `name`. It started out with `first`,
+    /// which is what the advert's own keys say.
+    pub fn set_node_name(&self, first: u64, name: u64, nmea2000: bool) {
+        let keys = if name == first {
+            Vec::new()
+        } else {
+            node_keys(&Identity { name, nmea2000 })
+        };
+        let value = |key| keys.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        self.set_all(vec![("name", value("name")), ("serial", value("serial"))]);
+    }
+
     /// Start advertising `base` (see [`txt_record`]) on `port`, plus the
-    /// quirks' keys. `bind` limits it to that interface unless it is
+    /// keys set at runtime, which go before those in `base`. `bind` limits it to that interface unless it is
     /// `0.0.0.0`. Replaces an advert already running.
     #[cfg(feature = "mdns")]
     pub fn start(
@@ -115,6 +136,16 @@ pub fn name_hex(name: u64) -> String {
     format!("{name:016x}")
 }
 
+/// The TXT keys that carry the node's identity.
+fn node_keys(id: &Identity) -> Vec<(String, String)> {
+    let mut keys = vec![("name".to_string(), name_hex(id.name))];
+    if id.nmea2000 {
+        // As `iso11783_node` sends it: the NAME's 21-bit unique number.
+        keys.push(("serial".into(), (id.name & 0x1f_ffff).to_string()));
+    }
+    keys
+}
+
 /// The TXT record's fixed keys, in order: `version`, the identity, a key
 /// per open port, then `quirks`.
 pub fn txt_record(
@@ -124,11 +155,7 @@ pub fn txt_record(
 ) -> Vec<(String, String)> {
     let mut txt = vec![("version".to_string(), env!("CARGO_PKG_VERSION").to_string())];
     if let Some(id) = identity {
-        txt.push(("name".into(), name_hex(id.name)));
-        if id.nmea2000 {
-            // As `iso11783_node` sends it: the NAME's 21-bit unique number.
-            txt.push(("serial".into(), (id.name & 0x1f_ffff).to_string()));
-        }
+        txt.extend(node_keys(&id));
     }
     txt.extend(
         ports
@@ -193,6 +220,7 @@ impl Advert {
         let properties: Vec<(&str, &str)> = self
             .base
             .iter()
+            .filter(|(k, _)| !quirk_keys.contains_key(k))
             .map(|(k, v)| (k, v))
             .chain(quirk_keys)
             .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -344,6 +372,21 @@ mod tests {
         let txt = txt_record(Some(j1939), &[], &[]);
         let keys: Vec<&str> = txt.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["version", "name"]);
+    }
+
+    #[test]
+    fn another_node_name_replaces_the_first() {
+        let txt = Txt::default();
+        let keys = || txt.0.lock().unwrap().keys.clone();
+        txt.set_node_name(5, 5, true);
+        assert!(keys().is_empty(), "the advert's own keys are right");
+        txt.set_node_name(5, 7, true);
+        assert_eq!(keys()["name"], "0000000000000007");
+        assert_eq!(keys()["serial"], "7");
+        txt.set_node_name(5, 5, true);
+        assert!(keys().is_empty());
+        txt.set_node_name(5, 7, false);
+        assert_eq!(keys().len(), 1, "J1939 has no serial");
     }
 
     #[test]

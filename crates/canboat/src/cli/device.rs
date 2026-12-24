@@ -198,11 +198,11 @@ pub struct DeviceArgs {
     )]
     pub bitrate: Option<u32>,
 
-    /// The CAN channel of a two-channel adapter.
+    /// The CAN channel of an adapter that has more than one.
     #[arg(
         long,
         value_name = "N",
-        help = help::only_help(Setting::Channel, "the CAN channel, 0 or 1 [default: 0]."),
+        help = help::only_help(Setting::Channel, "the CAN channel, from 0 [default: 0]."),
         help_heading = help::can_heading()
     )]
     pub channel: Option<u8>,
@@ -338,8 +338,13 @@ pub struct DeviceArgs {
     /// ISO NAME unique number, 0..2097151 [default: derived from the machine id].
     ///
     /// The default is stable across restarts; on a machine that can't be
-    /// identified it is a random one, stored with the state files. The
-    /// NAME holds 21 bits, so a larger number is refused, not truncated.
+    /// identified it is a random one, stored with the state files. Two
+    /// nodes on one computer start with the same number. If they are on the
+    /// same bus, the second takes another by itself, and each keeps its own
+    /// from then on (`node-numbers` in the state files). Only nodes with
+    /// the same device and address need a --unique each. The NAME holds 21
+    /// bits, so a larger number is refused, not truncated; 0 stands for the
+    /// default.
     #[arg(
         short = 'u',
         long,
@@ -637,7 +642,15 @@ mod tests {
         // The node options: the CAN controllers and the AOS simulator.
         let err = parse(&["-a", "9"]).check(Some(Kind::NGT1)).unwrap_err();
         assert!(err.to_string().contains("--kind aos"), "{err}");
-        for kind in [Kind::SocketCan, Kind::Canalyst, Kind::UsbCanA, Kind::Aos] {
+        for kind in [
+            Kind::SocketCan,
+            Kind::Canalyst,
+            Kind::UsbCanA,
+            Kind::Slcan,
+            Kind::GsUsb,
+            Kind::Ebyte,
+            Kind::Aos,
+        ] {
             assert!(
                 parse(&["-a", "9", "-u", "1", "-n"])
                     .check(Some(kind))
@@ -775,6 +788,9 @@ mod tests {
                 "socketcan",
                 "canalyst",
                 "usb-can-a",
+                "slcan",
+                "gs-usb",
+                "ebyte",
             ]
         );
     }

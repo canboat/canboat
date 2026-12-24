@@ -298,12 +298,12 @@ fn baud_divisor(baud: u32) -> io::Result<(u16, u16, u32)> {
     Ok(((encoded & 0xFFFF) as u16, (encoded >> 16) as u16, actual))
 }
 
-/// Remove the two status bytes that head every `packet_size` packet of an
-/// IN transfer, appending the payload to `out`.
-fn strip_status(data: &[u8], packet_size: usize, out: &mut Vec<u8>) {
+/// Remove the `status_len` status bytes that head every `packet_size`
+/// packet of an IN transfer, appending the payload to `out`.
+fn strip_status(data: &[u8], packet_size: usize, status_len: usize, out: &mut Vec<u8>) {
     for packet in data.chunks(packet_size) {
-        if packet.len() > STATUS_LEN {
-            out.extend_from_slice(&packet[STATUS_LEN..]);
+        if packet.len() > status_len {
+            out.extend_from_slice(&packet[status_len..]);
         }
     }
 }
@@ -367,20 +367,67 @@ pub fn open_rw(
     control(SIO_RESET, SIO_RESET_PURGE_RX, 0)?;
     control(SIO_RESET, SIO_RESET_PURGE_TX, 0)?;
 
+    let pair = streams(interface, STATUS_LEN, READ_TRANSFERS)?;
+    log::info!(
+        "{selector}: opened {} {} at {baud} baud",
+        info.product_string().unwrap_or("FTDI device"),
+        info.serial_number().unwrap_or("")
+    );
+    Ok(pair)
+}
+
+/// The byte streams of a USB serial chip's bulk endpoints. Every IN packet
+/// starts with `status_len` bytes to drop; `transfers` are kept queued.
+pub(super) fn streams(
+    interface: Interface,
+    status_len: usize,
+    transfers: usize,
+) -> io::Result<(Box<dyn Read + Send>, Box<dyn Write + Send>)> {
     let (in_addr, out_addr) = bulk_endpoints(&interface)?;
-    let reader = UsbReader::new(&interface, in_addr)?;
+    let reader = UsbReader::new(&interface, in_addr, status_len, transfers)?;
     let writer = UsbWriter {
         endpoint: interface
             .endpoint::<Bulk, Out>(out_addr)
             .map_err(io::Error::other)?,
         _interface: interface,
     };
-    log::info!(
-        "{selector}: opened {} {} at {baud} baud",
-        info.product_string().unwrap_or("FTDI device"),
-        info.serial_number().unwrap_or("")
-    );
     Ok((Box::new(reader), Box::new(writer)))
+}
+
+/// Ends the message that an adapter is not attached: Windows does not list
+/// one that has no driver at all.
+pub(super) const NO_DRIVER_HINT: &str = if cfg!(target_os = "windows") {
+    ", or it has no driver: give it WinUSB in Device Manager"
+} else {
+    ""
+};
+
+/// On Windows canboat can only open an adapter bound to Microsoft's WinUSB
+/// driver, which few get by themselves; say how to bind it rather than fail
+/// at the claim. `name` is what to call the adapter.
+#[cfg(target_os = "windows")]
+pub(super) fn check_winusb(info: &nusb::DeviceInfo, name: &str) -> io::Result<()> {
+    match info.driver() {
+        Some(driver) if driver.eq_ignore_ascii_case("winusb") => Ok(()),
+        driver => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "{name} uses the {} driver, and canboat needs WinUSB: \
+                 choose \"WinUsb Device\" for the {:04X} {:04X} device in Device \
+                 Manager, or install it with Zadig (https://zadig.akeo.ie); \
+                 other programs then no longer see the adapter until its \
+                 driver is restored",
+                driver.map_or("unknown".to_string(), |d| format!("'{d}'")),
+                info.vendor_id(),
+                info.product_id()
+            ),
+        )),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(super) fn check_winusb(_info: &nusb::DeviceInfo, _name: &str) -> io::Result<()> {
+    Ok(())
 }
 
 /// A failed FTDI control request. A stall here is the device's state, not
@@ -401,7 +448,7 @@ fn control_error(request: u8, e: TransferError) -> io::Error {
 }
 
 /// The bulk IN and OUT endpoint addresses of interface 0.
-fn bulk_endpoints(interface: &Interface) -> io::Result<(u8, u8)> {
+pub(super) fn bulk_endpoints(interface: &Interface) -> io::Result<(u8, u8)> {
     let desc = interface
         .descriptor()
         .ok_or_else(|| io::Error::other("USB interface has no descriptor"))?;
@@ -430,6 +477,7 @@ pub(super) fn transfer_error(e: TransferError) -> io::Error {
 struct UsbReader {
     endpoint: Endpoint<Bulk, In>,
     packet_size: usize,
+    status_len: usize,
     /// Payload received but not yet handed out, from `pos`.
     pending: Vec<u8>,
     pos: usize,
@@ -437,18 +485,24 @@ struct UsbReader {
 }
 
 impl UsbReader {
-    fn new(interface: &Interface, address: u8) -> io::Result<Self> {
+    fn new(
+        interface: &Interface,
+        address: u8,
+        status_len: usize,
+        transfers: usize,
+    ) -> io::Result<Self> {
         let mut endpoint = interface
             .endpoint::<Bulk, In>(address)
             .map_err(io::Error::other)?;
         let packet_size = endpoint.max_packet_size();
-        for _ in 0..READ_TRANSFERS {
+        for _ in 0..transfers {
             let buf = endpoint.allocate(packet_size * PACKETS_PER_TRANSFER);
             endpoint.submit(buf);
         }
         Ok(Self {
             endpoint,
             packet_size,
+            status_len,
             pending: Vec::with_capacity(packet_size * PACKETS_PER_TRANSFER),
             pos: 0,
             _interface: interface.clone(),
@@ -471,7 +525,7 @@ impl Read for UsbReader {
             self.pending.clear();
             self.pos = 0;
             if status.is_ok() {
-                strip_status(&buf, self.packet_size, &mut self.pending);
+                strip_status(&buf, self.packet_size, self.status_len, &mut self.pending);
             }
             buf.clear();
             buf.set_requested_len(self.packet_size * PACKETS_PER_TRANSFER);
@@ -555,14 +609,17 @@ mod tests {
         data.extend(0..62u8);
         data.extend([0x01, 0x60, 0xAA, 0xBB]);
         let mut out = Vec::new();
-        strip_status(&data, 64, &mut out);
+        strip_status(&data, 64, STATUS_LEN, &mut out);
         let mut want: Vec<u8> = (0..62u8).collect();
         want.extend([0xAA, 0xBB]);
         assert_eq!(out, want);
 
         out.clear();
-        strip_status(&[0x01, 0x60], 64, &mut out);
+        strip_status(&[0x01, 0x60], 64, STATUS_LEN, &mut out);
         assert!(out.is_empty());
+
+        strip_status(&data, 64, 0, &mut out);
+        assert_eq!(out, data);
     }
 
     fn dev(pid: u16, product: &str, serial: Option<&str>) -> Candidate {

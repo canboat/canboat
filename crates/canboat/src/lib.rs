@@ -291,6 +291,10 @@ pub mod read {
     /// A [`FrameSource`] over an Actisense `.ebl` binary log.
     #[cfg(feature = "io")]
     pub use crate::io::EblReader;
+    /// A [`FrameSource`] over the bytes an EByte ECAN-E01/W01 sends over
+    /// TCP, with their fast-packets joined.
+    #[cfg(feature = "io")]
+    pub use crate::io::EbyteReader;
     /// A [`FrameSource`] over any canboat ASCII line format (PLAIN / FAST /
     /// Actisense / YDWG-02 / iKonvert): honours `# format=` headers, otherwise
     /// autodetects. Wrap a file, a stdin lock, or [`open_capture`].
@@ -372,7 +376,8 @@ pub mod read {
 ///
 /// `open` needs the `io` feature;
 /// [`open_raw`](bus::Device::open_raw), single CAN frames with nothing of
-/// NMEA 2000 in between, only `raw` (and `raw-usb` for the CANalyst-II).
+/// NMEA 2000 in between, only `raw` (and `raw-usb` for the CANalyst-II
+/// and `gs_usb` adapters).
 #[cfg(feature = "raw")]
 pub mod bus {
     pub use crate::engine::{BusProtocol, UnknownBusProtocol};
@@ -394,7 +399,7 @@ pub mod bus {
     /// between: no fast-packets joined or split, no address claim, nothing
     /// sent but what the application sends. For a CAN bus that is not
     /// NMEA 2000 or J1939, such as Mastervolt MasterBus. Needs only the
-    /// `raw` feature (`raw-usb` for the CANalyst-II).
+    /// `raw` feature (`raw-usb` for the CANalyst-II and `gs_usb` adapters).
     ///
     /// [`Device::open_raw`](crate::bus::Device::open_raw) runs the gateway's
     /// [`RawCodec`](crate::codec::raw::RawCodec) on a reader and a writer
@@ -490,7 +495,8 @@ pub mod codec {
     /// `bus::raw`, with the `raw` feature, runs these on threads.
     pub mod raw {
         pub use crate::engine::codec::raw::{
-            Bst95, CanFrame, Canalyst, Candump, Capabilities, Event, Mxpgn, RawCodec, UsbCanA, Ydwg,
+            Bst95, CanFrame, Canalyst, Candump, Capabilities, Ebyte, Event, GsUsb, Mxpgn, RawCodec,
+            Slcan, UsbCanA, Ydwg,
         };
     }
     /// The PGNs a gateway is told the application sends and reads.
