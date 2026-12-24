@@ -821,13 +821,13 @@ mod tests {
             protocol: BusProtocol::J1939,
             ..Config::default()
         };
-        let other = || CanFrame {
+        let other = CanFrame {
             id: 1,
             extended: true,
             data: SmallVec::from_slice(&[0x55; 8]),
         };
         // A full frame takes some 14 ms at this bit rate.
-        let shut = |then: fn(&mpsc::Sender<Input>, CanFrame)| {
+        let wait = |meanwhile: Option<Input>| {
             let (frames_tx, _frames_rx) = mpsc::channel();
             let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
             let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
@@ -836,27 +836,20 @@ mod tests {
                 .push_frame(&RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
             let (tx, rx) = mpsc::channel();
             let begin = Instant::now();
-            let feeder = thread::spawn(move || {
-                thread::sleep(Duration::from_millis(5));
-                then(&tx, other());
-                // Held open for the whole close.
-                tx
-            });
-            let sent = worker.shutdown(&rx);
-            drop(feeder.join());
-            (sent, begin.elapsed())
+            worker.write_all_queued(&rx).unwrap();
+            thread::sleep(Duration::from_millis(5));
+            if let Some(input) = meanwhile {
+                tx.send(input).unwrap();
+            }
+            (worker.wait_until_sent(&rx).is_ok(), begin.elapsed())
         };
-        let (sent, alone) = shut(|_, _| ());
+        let (sent, alone) = wait(None);
         assert!(sent && alone >= Duration::from_millis(12), "{alone:?}");
-        let (sent, shared) = shut(|tx, other| {
-            let _ = tx.send(Input::Rx(vec![other], 0));
-        });
-        // As much as has passed since the write is the other's at most.
+        // The other's frame counts for the time since the write, at most.
+        let (sent, shared) = wait(Some(Input::Rx(vec![other], 0)));
         assert!(sent && shared >= Duration::from_millis(17), "{shared:?}");
-        let (sent, _) = shut(|tx, _| {
-            let _ = tx.send(Input::Gone(io::ErrorKind::BrokenPipe.into()));
-        });
-        assert!(!sent);
+        let gone = Input::Gone(io::ErrorKind::BrokenPipe.into());
+        assert!(!wait(Some(gone)).0);
     }
 
     fn rx_data(input: &Input) -> Option<Vec<u8>> {
