@@ -24,7 +24,8 @@
 //! frames (an identifier of 0, or of the next record's first byte) as well as
 //! the real records do, so while not in line a standard record gives way to an
 //! extended one that starts inside it: NMEA 2000 and J1939 only use extended
-//! frames, and a standard one still counts when nothing else lines up.
+//! frames, and a standard one still counts when nothing else lines up. On a
+//! Quick bus, which only uses standard frames, it is not so.
 //!
 //! A live reader calls [`Records::flush`] when the gateway goes quiet, so a
 //! record still waiting on what follows it comes out then rather than with the
@@ -43,6 +44,7 @@
 //! and splits a message into frames on the way out, as [`super::usb_can_a`] does.
 //! Frames are stamped with the time they are received.
 
+use crate::engine::BusProtocol;
 use smallvec::SmallVec;
 
 use super::raw_can::CanFrame;
@@ -189,6 +191,9 @@ pub struct Records {
     /// Whether the last record was followed by another, so that the next one
     /// starts where that ended.
     aligned: bool,
+    /// Whether the bus only carries standard frames, so that one does not
+    /// give way to an extended one inside it.
+    standard_only: bool,
     /// Bytes skipped to find the next record.
     pub skipped: u64,
     /// Set when the gateway answered that it is out of TCP client slots.
@@ -197,6 +202,14 @@ pub struct Records {
 }
 
 impl Records {
+    /// The records of a bus that carries `protocol`.
+    pub fn with_protocol(protocol: BusProtocol) -> Self {
+        Self {
+            standard_only: protocol.standard_frames(),
+            ..Self::default()
+        }
+    }
+
     /// Call `each` for every data record `bytes` completes.
     pub fn push(&mut self, bytes: &[u8], each: impl FnMut(CanFrame)) {
         if self.saturated {
@@ -255,6 +268,7 @@ impl Records {
         let mut at = 0;
         while data.len() - at >= FRAME_LEN {
             let (r, rest) = data[at..].split_at(FRAME_LEN);
+            let gives_way = !self.standard_only && standard(r);
             let r: &[u8; FRAME_LEN] = r.try_into().expect("13 bytes");
             // With no sync word, data bytes can look like a record (eight
             // zeros do). Until two records are found in a row, one counts
@@ -266,10 +280,10 @@ impl Records {
                 // Data zeros look like empty standard records. Not in line,
                 // an extended record that starts inside one wins, which
                 // needs the bytes that may hold it.
-                Some(_) if standard(r) && data.len() - at < INSIDE_WINDOW && !last => break,
-                Some(_) if standard(r) && extended_inside(&data[at..], last) => None,
+                Some(_) if gives_way && data.len() - at < INSIDE_WINDOW && !last => break,
+                Some(_) if gives_way && extended_inside(&data[at..], last) => None,
                 // A pause in the middle of an extended record.
-                Some(_) if standard(r) && until == Until::Pause && cut_inside(&data[at..]) => {
+                Some(_) if gives_way && until == Until::Pause && cut_inside(&data[at..]) => {
                     break;
                 }
                 Some(found) => follows(rest, last).then_some(found),
@@ -535,6 +549,25 @@ mod tests {
         assert_eq!(got.len(), 2, "{got:?}");
         assert!(got.iter().all(|f| f.id == 0x1cff0009));
         assert_eq!(split_anywhere(&wire).0, got);
+    }
+
+    /// On a Quick bus data that looks like an extended record is data.
+    #[test]
+    fn standard_frames_keep_their_data_on_a_quick_bus() {
+        let wire = hex("08 00 00 01 23 88 01 00 00 01 00 00 00 \
+                        08 00 00 00 02 00 00 00 00 00 00 00 00");
+        for pause in [false, true] {
+            let mut records = Records::with_protocol(BusProtocol::Quick);
+            let mut got = Vec::new();
+            records.push(&wire, |f| got.push(f));
+            if pause {
+                records.flush(|f| got.push(f));
+            }
+            records.finish(|f| got.push(f));
+            let ids: Vec<_> = got.iter().map(|f| (f.id, f.extended)).collect();
+            assert_eq!(ids, [(0x123, false), (2, false)]);
+            assert_eq!(got[0].data.as_slice(), &wire[5..13]);
+        }
     }
 
     /// A pause in the middle of the first record in line does not make a

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
 use std::time::Duration;
 
+use crate::engine::BusProtocol;
 use crate::engine::codec::ebyte::{FRAME_LEN, Records, SATURATED, encode_frame};
 use crate::engine::codec::raw_can::CanFrame;
 
@@ -27,6 +28,10 @@ impl Link for Ebyte {
     const FRAMES_PER_WRITE: usize = 1;
     const READ_LEN: usize = 64 * FRAME_LEN;
     type Decoder = Records;
+
+    fn decoder(protocol: BusProtocol) -> Records {
+        Records::with_protocol(protocol)
+    }
 
     /// As for the USB-CAN-A: no faster than the bus takes the frames, so the
     /// gateway's transmit buffer does not overflow.

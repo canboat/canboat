@@ -790,7 +790,7 @@ impl<R: Read> EbyteReader<R> {
     pub fn with_protocol(inner: R, protocol: BusProtocol) -> Self {
         Self {
             inner,
-            records: Default::default(),
+            records: crate::engine::codec::ebyte::Records::with_protocol(protocol),
             protocol,
             reassembler: crate::engine::Reassembler::new(),
             queue: VecDeque::new(),
