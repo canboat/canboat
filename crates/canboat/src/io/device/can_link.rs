@@ -459,7 +459,7 @@ impl<L: Link> Worker<L> {
         }
         loop {
             let now = now_ms();
-            self.follow_broadcast(now);
+            self.follow_broadcast(now, Instant::now());
             self.tx_buf.poll_tp(now);
             let due = self.write_due().map_err(Self::write_failed)?;
             let claim = &self.node.claim;
@@ -579,7 +579,13 @@ impl<L: Link> Worker<L> {
     }
 
     /// Let `cmd` wait for its turn, if there is room.
-    fn hold(&mut self, cmd: WriterCmd) {
+    fn hold(&mut self, mut cmd: WriterCmd) {
+        // From our address is from us, whatever that is when it goes out.
+        if let WriterCmd::Frame(f) = &mut cmd
+            && self.node.claim.send_address() == Some(f.src)
+        {
+            f.src = 0;
+        }
         if self.refused > 0 && self.pending.len() <= MAX_PENDING / 2 {
             log::warn!(
                 "{}: sending all again; {} messages were dropped",
@@ -659,9 +665,10 @@ impl<L: Link> Worker<L> {
 
     /// Frames of others may hold up the last packet of an ISO TP broadcast
     /// in the adapter: the gap to the next one runs from when it is out.
-    fn follow_broadcast(&mut self, now: u64) {
+    /// `at` is `now`, on the clock of the pace.
+    fn follow_broadcast(&mut self, now: u64, at: Instant) {
         let Some(src) = self.broadcast else { return };
-        let left = self.pace.left(Instant::now());
+        let left = self.pace.left(at);
         if left.is_zero() {
             self.broadcast = None;
         } else {
@@ -827,27 +834,64 @@ mod tests {
         let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
         let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
         let long = RawFrame::new(None, 6, 65280, 7, ADDR_GLOBAL, [1; 20]);
-        worker.hold(WriterCmd::Frame(long));
-        worker.write_due().unwrap();
-        let before = worker.tx_buf.next_tp_deadline().unwrap();
-        let other = CanFrame {
+        let (mut bus, node) = worker.bus();
+        dispatch_cmd(&mut bus, node, WriterCmd::Frame(long));
+        // Some 14 ms each.
+        let frame = CanFrame {
             id: 1,
             extended: true,
             data: SmallVec::from_slice(&[0x55; 8]),
         };
-        // Some 14 ms each, but no longer than since the write.
-        thread::sleep(Duration::from_millis(12));
-        worker.pace.others(&[other.clone(), other], Instant::now());
-        worker.follow_broadcast(now_ms());
+        let (begin, now) = (Instant::now(), now_ms());
+        worker.pace.wrote(std::slice::from_ref(&frame), begin);
+        worker.tx_buf.pop_sent(now);
+        worker.broadcast = Some(7);
+        let before = worker.tx_buf.next_tp_deadline().unwrap();
+        let later = begin + Duration::from_millis(12);
+        worker.pace.others(&[frame], later);
+        worker.follow_broadcast(now + 12, later);
         let after = worker.tx_buf.next_tp_deadline().unwrap();
-        assert!(after >= before + 8, "{before} {after}");
-        // Not for ever: another frame has gone out since.
-        let single = RawFrame::new(None, 6, 65280, 7, ADDR_GLOBAL, [1; 8]);
-        worker.tx_buf.push_frame(&single);
-        while worker.write_due().unwrap().is_some_and(|d| !d.is_zero()) {
-            thread::sleep(Duration::from_millis(5));
-        }
+        assert!(after >= before + 20, "{before} {after}");
+        // Once it is out the gap stays as it is.
+        worker.follow_broadcast(now + 1000, begin + Duration::from_secs(1));
         assert_eq!(worker.broadcast, None);
+        assert_eq!(worker.tx_buf.next_tp_deadline(), Some(after));
+    }
+
+    /// The application may name the node's address as the source: a message
+    /// that waits goes out as the node, wherever that has moved to.
+    #[test]
+    fn a_waiting_message_of_the_node_moves_with_it() {
+        let config = Config::default();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let (mut bus, node) = worker.bus();
+        node.start(&mut bus);
+        for _ in 0..2 {
+            while !bus.tx_buf.is_empty() {
+                bus.tx_buf.pop_sent(now_ms());
+            }
+            // The claim's time starts with the first of these.
+            node.tick(&mut bus, now_ms());
+            let deadline = node.claim.deadline();
+            node.tick(&mut bus, deadline);
+        }
+        let own = worker.node.claim.send_address().unwrap();
+        for src in [own, own + 1] {
+            worker.hold(WriterCmd::Frame(RawFrame::new(
+                None, 6, 61184, src, 40, [1; 8],
+            )));
+        }
+        let sources: Vec<u8> = worker
+            .pending
+            .iter()
+            .map(|cmd| match cmd {
+                WriterCmd::Frame(f) => f.src,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(sources, [0, own + 1]);
     }
 
     /// More than the bus takes does not pile up for ever, and sending starts

@@ -233,6 +233,12 @@ impl AddressClaim {
         }
     }
 
+    /// Our claim was lost on its way out: make it again.
+    pub(crate) fn claim_again(&mut self, now: u64) -> Vec<RawFrame> {
+        self.settle(now);
+        vec![self.claim_frame()]
+    }
+
     /// Wait whether anyone contests the claim that we return next.
     fn settle(&mut self, now: u64) {
         self.state = ClaimState::Pending;

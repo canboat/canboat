@@ -1040,10 +1040,14 @@ impl NmeaDevice {
         // frames it produced on the wire.
         let was_claimed = self.claim.is_claimed();
         self.note_claims_sent(bus);
-        // Nobody can contest a claim that is still queued.
+        // Nobody can contest a claim that is still queued, or that was lost.
+        // A gateway of whole messages does not tell when one goes out.
         let unsent = self.claim.unsent_claim();
-        if !unsent.is_some_and(|claim| bus.tx_buf.claim_waits(claim)) {
-            emit(bus, self.claim.tick(now));
+        match unsent.filter(|_| bus.tx_buf.messages.is_none()) {
+            Some(claim) if bus.tx_buf.claim_waits(claim) => {}
+            Some(_) if now < self.claim.deadline() => {}
+            Some(_) => emit(bus, self.claim.claim_again(now)),
+            None => emit(bus, self.claim.tick(now)),
         }
         // The moment we take ownership: announce ourselves once and
         // arm the heartbeat / network-status timers.
@@ -1971,11 +1975,11 @@ mod tests {
         };
         let frame = |src| WriterCmd::Frame(RawFrame::new(None, 2, 127250, src, 255, [0; 8]));
         let sources = |bus: &mut Bus<'_>| -> Vec<u8> {
-            bus.tx_buf
-                .queue
-                .drain(..)
-                .map(|f| (f.id & 0xff) as u8)
-                .collect()
+            let written = bus.tx_buf.queue.iter().map(|f| f.id as u8).collect();
+            while !bus.tx_buf.is_empty() {
+                bus.tx_buf.pop_sent(now_ms());
+            }
+            written
         };
 
         dev.start(&mut bus);
@@ -2122,6 +2126,32 @@ mod tests {
         }
         assert_eq!(tx_buf.queue.len(), TX_BUFFER_CAPACITY + CLAIM_ROOM);
         assert!(tx_buf.claim_waits((7, u64::from_le_bytes([1; 8]))));
+    }
+
+    /// A claim that did not go out does not count: it is made again.
+    #[test]
+    fn a_lost_claim_is_made_again() {
+        let mut dev = NmeaDevice::new(&Config::default(), Box::new(NoStats));
+        let mut tx_buf = TxBuffer::new();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let mut bus = Bus {
+            tx_buf: &mut tx_buf,
+            frames_tx: &frames_tx,
+        };
+        dev.start(&mut bus);
+        run_to_deadline(&mut dev, &mut bus);
+        let claim = dev.claim.unsent_claim().unwrap();
+        for _ in 0..3 {
+            assert!(bus.tx_buf.claim_waits(claim));
+            bus.tx_buf.queue.clear();
+            let deadline = dev.claim.deadline();
+            dev.tick(&mut bus, deadline - 1);
+            assert!(bus.tx_buf.is_empty(), "not at once");
+            dev.tick(&mut bus, deadline);
+            assert_eq!(dev.claim.state(), ClaimState::Pending);
+        }
+        run_to_deadline(&mut dev, &mut bus);
+        assert!(dev.claim.is_claimed());
     }
 
     /// What is queued from an address does not go out once that is another
