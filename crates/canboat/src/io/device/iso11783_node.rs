@@ -395,6 +395,11 @@ impl TxBuffer {
             .tp
             .poll_except(now, |src, dst| tp_waits(queue, src, dst));
         for f in due {
+            // A receiver held us too long: what is still queued for it is
+            // of no use.
+            if f.pgn == PGN_TP_CM && f.data[0] == CM_ABORT {
+                self.queue.retain(|q| !is_tp(q, f.src, f.dst));
+            }
             self.push_frame(&f);
         }
     }
@@ -2137,6 +2142,7 @@ mod tests {
     /// for another receiver go out, and so does the next message.
     #[test]
     fn an_aborted_transfer_takes_its_queued_packets_along() {
+        use crate::engine::iso_tp::T4_MS;
         let (frames_tx, _frames_rx) = mpsc::channel();
         let mut tx_buf = TxBuffer::with_protocol(BusProtocol::J1939);
         let answer = |from: u8, data: [u8; 5]| {
@@ -2172,6 +2178,14 @@ mod tests {
             .collect();
         let packet = (PGN_TP_DT, 50);
         assert_eq!(queued, [packet, packet, packet, (PGN_TP_CM, 40)]);
+        // One that asks us to wait, and then never comes back.
+        tx_buf.on_tp_frame(now, &answer(50, [17, 0, 0xFF, 0xFF, 0xFF]));
+        tx_buf.poll_tp(now + T4_MS - 1);
+        assert_eq!(tx_buf.queue.len(), 4);
+        assert_eq!(tx_buf.next_tp_deadline(), Some(now + T4_MS));
+        tx_buf.poll_tp(now + T4_MS);
+        let last = tx_buf.queue.back().unwrap();
+        assert_eq!((tx_buf.queue.len(), last.data[0]), (2, CM_ABORT));
     }
 
     /// The gap between the packets of a broadcast runs from when one went

@@ -140,6 +140,11 @@ struct Transfer {
 }
 
 impl Transfer {
+    /// Whether it is for earlier frames to go out first, by `waits`.
+    fn waits(&self, waits: impl Fn(u8, u8) -> bool) -> bool {
+        !matches!(self.state, State::Held { .. }) && waits(self.src, self.dst)
+    }
+
     fn packets(&self) -> u8 {
         self.data.len().div_ceil(7) as u8
     }
@@ -364,7 +369,8 @@ impl TpSender {
     }
 
     /// [`Self::poll`], but not for the transfers whose earlier frames still
-    /// wait to be written: `waits` tells by source and destination.
+    /// wait to be written: `waits` tells by source and destination. A
+    /// receiver's hold runs out all the same.
     pub(crate) fn poll_except(
         &mut self,
         now: u64,
@@ -373,7 +379,7 @@ impl TpSender {
         let mut out = Vec::new();
         let mut i = 0;
         while i < self.active.len() {
-            if waits(self.active[i].src, self.active[i].dst) {
+            if self.active[i].waits(&waits) {
                 i += 1;
                 continue;
             }
@@ -433,7 +439,7 @@ impl TpSender {
     pub(crate) fn next_deadline_except(&self, waits: impl Fn(u8, u8) -> bool) -> Option<u64> {
         self.active
             .iter()
-            .filter(|t| !waits(t.src, t.dst))
+            .filter(|t| !t.waits(&waits))
             .map(|t| match t.state {
                 State::BamNext { at, .. } => at,
                 State::SendWindow { .. } => 0,
