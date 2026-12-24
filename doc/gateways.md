@@ -261,9 +261,9 @@ name one by its serial number, `usb:SERIAL`, or by its USB ids if it has none,
 
 These gateways put a CAN bus on Ethernet (E01, E01S) or WiFi (W01, W01S), and
 canboat is the node on them too: `canboat interface --kind ebyte
-tcp://192.168.4.101`. Set the gateway up first, with EByte's Windows tool or
-without it: [EByte ECAN gateways](ebyte-ecan.md) has the wiring, the settings
-and the configuration protocol.
+tcp://192.168.4.101`. Set the gateway up first, with EByte's Windows tool
+or, for a W01, without it: [EByte ECAN gateways](ebyte-ecan.md) has the wiring,
+the settings and the configuration protocol.
 
 - **Bit rate: 250 kbit/s.** They are *not* shipped set to NMEA 2000's rate: an
   E01 comes at 1000 kbit/s, a W01 at 100. At the wrong rate nothing is

@@ -150,7 +150,7 @@ SUBSYSTEM==&quot;tty&quot;, ACTION==&quot;add&quot;, ENV{ID_SERIAL}==&quot;Actis
 <li>The candleLight project linked above does not support the <strong>CANable 2</strong> (STM32G431). We tested that board with <a href="https://github.com/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight">another developer's build</a>, which has no license.</li>
 </ul>
 <h3 id="ebyte-ecan-e01-and-ecan-w01">EByte ECAN-E01 and ECAN-W01</h3>
-<p>These gateways put a CAN bus on Ethernet (E01, E01S) or WiFi (W01, W01S), and canboat is the node on them too: <code>canboat interface --kind ebyte tcp://192.168.4.101</code>. Set the gateway up first, with EByte's Windows tool or without it: <a href="ebyte-ecan.html">EByte ECAN gateways</a> has the wiring, the settings and the configuration protocol.</p>
+<p>These gateways put a CAN bus on Ethernet (E01, E01S) or WiFi (W01, W01S), and canboat is the node on them too: <code>canboat interface --kind ebyte tcp://192.168.4.101</code>. Set the gateway up first, with EByte's Windows tool or, for a W01, without it: <a href="ebyte-ecan.html">EByte ECAN gateways</a> has the wiring, the settings and the configuration protocol.</p>
 <ul>
 <li><strong>Bit rate: 250 kbit/s.</strong> They are <em>not</em> shipped set to NMEA 2000's rate: an E01 comes at 1000 kbit/s, a W01 at 100. At the wrong rate nothing is received. canboat does not set or read the gateway's rate; <code>--bitrate</code> only tells canboat what the bus runs at.</li>
 <li><strong>Mode: TCP Server</strong> on the CAN port, 8881 for CAN1, as shipped. canboat is the client.</li>

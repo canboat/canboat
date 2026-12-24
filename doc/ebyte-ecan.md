@@ -14,7 +14,8 @@ December 2026: how to wire it, what to set, and how to set it **without
 EByte's tool**, over the gateway's UDP configuration protocol. The protocol
 was first worked out for the E01 by
 [pmarches/ecan-bridge](https://github.com/pmarches/ecan-bridge); the W01 speaks
-the same protocol with a different page layout.
+the same protocol with a different page layout. The script below is for the
+W01 only; for an E01, use EByte's tool.
 
 ## What canboat needs
 

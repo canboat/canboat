@@ -36,7 +36,7 @@ nav { font-size: .9em; margin-bottom: 1rem; }
 <h1 id="ebyte-ecan-gateways">EByte ECAN gateways</h1>
 <p>The EByte ECAN-E01 (Ethernet) and ECAN-W01 (Wi-Fi) put a CAN bus on a TCP socket, and canboat runs its NMEA 2000 node on them: <code>canboat interface --kind ebyte tcp://&lt;address&gt;</code>. They are cheap and work well once set up, but they are not shipped ready for NMEA 2000, and EByte's set-up tool runs only on Windows.</p>
 <p><strong>Caveat: the ECAN-W01 passes CAN data over Wi-Fi only.</strong> It has an Ethernet port, but that port is only for configuring it and updating its firmware, and no setting changes that. If you want a wired connection, use the ECAN-E01.</p>
-<p>This page is what we learned setting up an ECAN-W01 in the CANboat lab in December 2026: how to wire it, what to set, and how to set it <strong>without EByte's tool</strong>, over the gateway's UDP configuration protocol. The protocol was first worked out for the E01 by <a href="https://github.com/pmarches/ecan-bridge">pmarches/ecan-bridge</a>; the W01 speaks the same protocol with a different page layout.</p>
+<p>This page is what we learned setting up an ECAN-W01 in the CANboat lab in December 2026: how to wire it, what to set, and how to set it <strong>without EByte's tool</strong>, over the gateway's UDP configuration protocol. The protocol was first worked out for the E01 by <a href="https://github.com/pmarches/ecan-bridge">pmarches/ecan-bridge</a>; the W01 speaks the same protocol with a different page layout. The script below is for the W01 only; for an E01, use EByte's tool.</p>
 <h2 id="what-canboat-needs">What canboat needs</h2>
 <table>
 <thead><tr>
