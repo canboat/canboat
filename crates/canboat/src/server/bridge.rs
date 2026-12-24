@@ -138,7 +138,7 @@ impl Bridge {
             );
         }
         // The scx20, motion and mcu006 quirks impersonate a device (motion and
-        // mcu006 claim a whole new virtual node), so they need --kind socketcan, canalyst or usb-can-a —
+        // mcu006 claim a whole new virtual node), so they need --kind socketcan, canalyst, usb-can-a or slcan —
         // the backends that preserve a frame's src on outbound. The wmm quirk emits
         // canboat's own PGN 127258, so it only needs *some* writable backend
         // — that check happens below once one is known.
@@ -150,7 +150,7 @@ impl Bridge {
             if config.quirk.contains(&kind) && !config.is_node() {
                 let name = kind.name();
                 anyhow::bail!(
-                    "--quirk {name} only works with --kind socketcan, canalyst or usb-can-a; it claims/impersonates \
+                    "--quirk {name} only works with --kind socketcan, canalyst, usb-can-a or slcan; it claims/impersonates \
                      a device, and other backends rewrite src on outbound writes so the \
                      frame cannot reach the bus with the claimed source address"
                 );

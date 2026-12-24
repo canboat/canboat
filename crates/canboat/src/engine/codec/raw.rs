@@ -16,6 +16,7 @@
 //! | [`Bst95`] | Actisense BST-95 "CAN Actisense": W2K-1, PRO-NDC-1E2K, NGX | 29-bit | 29-bit |
 //! | [`Canalyst`] | CANalyst-II, Waveshare USB-CAN-B | both | both |
 //! | [`UsbCanA`] | Waveshare USB-CAN-A | both | both |
+//! | [`Slcan`] | SLCAN adapters: CANable, CANtact, USBtin, Lawicel | both | both |
 //! | [`Ydwg`] | Yacht Devices RAW: YDWG-02, YDEN-02, YDNR-02, YDNU-02 | 29-bit | no |
 //! | [`Mxpgn`] | ShipModul MiniPlex `$MXPGN`, and Actisense's | 29-bit | no |
 //!
@@ -41,6 +42,7 @@ use crate::engine::format::ydwg02::YDNU_RAW_MODE;
 
 use super::Refused;
 use super::canalyst::{Message, PACKET_LEN, Packets, encode_packets, messages};
+use super::slcan;
 use super::usb_can_a::{self, Frames, bitrates, config_packet, encode_frame};
 
 pub use super::raw_can::CanFrame;
@@ -91,6 +93,12 @@ pub trait RawCodec {
         Duration::ZERO
     }
 
+    /// Why the link cannot be used, once the gateway has refused to open;
+    /// the device then ends. `None` as long as all is well.
+    fn failed(&self) -> Option<String> {
+        None
+    }
+
     /// Bytes to write when the application closes the link on purpose.
     /// Empty when the gateway needs nothing.
     fn close(&mut self) -> Vec<u8> {
@@ -118,6 +126,10 @@ impl<C: RawCodec + ?Sized> RawCodec for Box<C> {
 
     fn write_gap(&self) -> Duration {
         (**self).write_gap()
+    }
+
+    fn failed(&self) -> Option<String> {
+        (**self).failed()
     }
 
     fn close(&mut self) -> Vec<u8> {
@@ -312,6 +324,84 @@ impl RawCodec for UsbCanA {
 
     fn write_gap(&self) -> Duration {
         usb_can_a::write_gap(self.bitrate)
+    }
+}
+
+/// SLCAN adapters (CANable, CANtact, WeAct, USBtin, Lawicel): raw CAN frames
+/// as ASCII lines over the adapter's serial port. [`RawCodec::open`] sets the
+/// bit rate and opens the CAN channel, [`RawCodec::close`] closes it. Remote
+/// frames are skipped.
+#[derive(Debug)]
+pub struct Slcan {
+    commands: Vec<u8>,
+    bitrate: u32,
+    lines: slcan::Lines,
+}
+
+impl Slcan {
+    /// A codec for a bus at `bitrate`, or `None` for a bit rate the adapters
+    /// do not agree on (see [`Slcan::bitrates`]).
+    pub fn new(bitrate: u32) -> Option<Self> {
+        Some(Self {
+            commands: slcan::open_commands(bitrate)?,
+            bitrate,
+            lines: slcan::Lines::default(),
+        })
+    }
+
+    /// The CAN bit rates the adapters run at.
+    pub fn bitrates() -> impl Iterator<Item = u32> {
+        slcan::bitrates()
+    }
+}
+
+impl RawCodec for Slcan {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            sends: true,
+            standard_frames: true,
+        }
+    }
+
+    fn open(&mut self) -> Vec<u8> {
+        self.lines = slcan::Lines::default();
+        self.commands.clone()
+    }
+
+    fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
+        let (skipped, refused) = (self.lines.skipped, self.lines.refused);
+        self.lines.push(bytes, |f| events.push(Event::Frame(f)));
+        if self.lines.skipped != skipped {
+            events.push(Event::Error(format!(
+                "dropped {} damaged SLCAN lines",
+                self.lines.skipped - skipped
+            )));
+        }
+        if !self.lines.open_failed && self.lines.refused != refused {
+            events.push(Event::Error(format!(
+                "the SLCAN adapter refused {} frames",
+                self.lines.refused - refused
+            )));
+        }
+    }
+
+    fn send(&mut self, frame: &CanFrame) -> Result<Vec<u8>, Refused> {
+        check(frame, true)?;
+        let mut out = Vec::new();
+        slcan::encode_frame(frame, &mut out);
+        Ok(out)
+    }
+
+    fn write_gap(&self) -> Duration {
+        usb_can_a::write_gap(self.bitrate)
+    }
+
+    fn failed(&self) -> Option<String> {
+        self.lines.open_failed.then(|| slcan::OPEN_FAILED.into())
+    }
+
+    fn close(&mut self) -> Vec<u8> {
+        slcan::CLOSE.to_vec()
     }
 }
 
@@ -678,11 +768,12 @@ mod tests {
     fn what_a_codec_refuses_matches_its_capabilities() {
         let standard = CanFrame::standard(0x123, &[1]).unwrap();
         let extended = ext(MASTERBUS_ID, &[1]);
-        let codecs: [Box<dyn RawCodec>; 7] = [
+        let codecs: [Box<dyn RawCodec>; 8] = [
             Box::new(Candump::new()),
             Box::new(Bst95::new()),
             Box::new(Canalyst::new()),
             Box::new(UsbCanA::new(250_000).unwrap()),
+            Box::new(Slcan::new(250_000).unwrap()),
             Box::new(Ydwg::new()),
             Box::new(Mxpgn::miniplex()),
             Box::new(Mxpgn::actisense()),
@@ -727,6 +818,29 @@ mod tests {
         let frame = ext(MASTERBUS_ID, &[1, 2, 3, 4, 5, 6, 7, 8]);
         let wire = codec.send(&frame).unwrap();
         assert_eq!(receive(&mut codec, &wire), [frame]);
+    }
+
+    #[test]
+    fn slcan_round_trips_opens_and_closes() {
+        assert!(Slcan::new(800_000).is_none());
+        let mut codec = Slcan::new(250_000).unwrap();
+        assert_eq!(codec.open(), b"C\rC\rV\rS5\rO\r");
+        assert_eq!(codec.close(), b"C\r");
+        for f in [
+            ext(MASTERBUS_ID, &[0; 8]),
+            CanFrame::standard(0x7e6, &[9]).unwrap(),
+        ] {
+            let wire = codec.send(&f).unwrap();
+            assert_eq!(receive(&mut codec, &wire), [f]);
+        }
+        assert_eq!(codec.failed(), None);
+        let mut events = Vec::new();
+        codec.receive(b"\r\x07V1011\r\x07", &mut events);
+        assert_eq!(events, []);
+        assert_eq!(codec.failed().as_deref(), Some(slcan::OPEN_FAILED));
+        // Opening again starts afresh.
+        codec.open();
+        assert_eq!(codec.failed(), None);
     }
 
     #[test]

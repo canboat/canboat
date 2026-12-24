@@ -17,7 +17,7 @@ use crate::engine::BusProtocol;
 /// `canboat interface --kind` takes: `actisense` (the NGT-1),
 /// `actisense:raw-ascii` and the other data formats of an Actisense
 /// gateway, `yachtd`, `miniplex`, `seasmart`, `ikonvert`, `maretron`,
-/// `aos`, `socketcan`, `canalyst` and `usb-can-a`, as well as canboat
+/// `aos`, `socketcan`, `canalyst`, `usb-can-a` and `slcan`, as well as canboat
 /// 8.3.0's `ngt1`, `w2k-ascii` and `ydwg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -51,6 +51,9 @@ pub enum Kind {
     Canalyst,
     /// A Waveshare USB-CAN-A on its serial port. canboat is the node.
     UsbCanA,
+    /// An SLCAN adapter (CANable, CANtact, USBtin, Lawicel) on its serial
+    /// port. canboat is the node.
+    Slcan,
 }
 
 /// The data formats of an Actisense gateway, by Actisense's names.
@@ -398,6 +401,7 @@ impl Kind {
         Kind::SocketCan,
         Kind::Canalyst,
         Kind::UsbCanA,
+        Kind::Slcan,
     ];
 
     /// canboat 8.3.0's names for three kinds, which still parse.
@@ -423,6 +427,7 @@ impl Kind {
             Kind::SocketCan => "socketcan",
             Kind::Canalyst => "canalyst",
             Kind::UsbCanA => "usb-can-a",
+            Kind::Slcan => "slcan",
         }
     }
 
@@ -489,6 +494,7 @@ impl Kind {
             Kind::SocketCan => "Linux SocketCAN interface",
             Kind::Canalyst => "CANalyst-II, Waveshare USB-CAN-B",
             Kind::UsbCanA => "Waveshare USB-CAN-A",
+            Kind::Slcan => "SLCAN adapters: CANable, CANtact, USBtin, Lawicel",
         }
     }
 
@@ -534,6 +540,12 @@ impl Kind {
             Kind::UsbCanA => &[Serial {
                 baud: crate::engine::codec::usb_can_a::BAUD,
             }],
+            Kind::Slcan => &[
+                Serial {
+                    baud: crate::engine::codec::slcan::BAUD,
+                },
+                Usb,
+            ],
         }
     }
 
@@ -560,7 +572,7 @@ impl Kind {
             Kind::Candump => &[RunNode, Node, NoClaim],
             Kind::SocketCan => &[Bitrate, ConfigureLink, Node, NoClaim],
             Kind::Canalyst => &[Bitrate, Channel, Node, NoClaim],
-            Kind::UsbCanA => &[Baud, Bitrate, Node, NoClaim],
+            Kind::UsbCanA | Kind::Slcan => &[Baud, Bitrate, Node, NoClaim],
         }
     }
 
@@ -574,9 +586,12 @@ impl Kind {
         let (rx, tx) = match self {
             Kind::Ikonvert => (ListUse::Stored, ListUse::StoredExclusive),
             Kind::NGT1 => (ListUse::Ignored, ListUse::TransmitEnable),
-            Kind::Aos | Kind::SocketCan | Kind::Canalyst | Kind::UsbCanA | Kind::Candump => {
-                (ListUse::Advertised, ListUse::Advertised)
-            }
+            Kind::Aos
+            | Kind::SocketCan
+            | Kind::Canalyst
+            | Kind::UsbCanA
+            | Kind::Slcan
+            | Kind::Candump => (ListUse::Advertised, ListUse::Advertised),
             _ => (ListUse::Ignored, ListUse::Ignored),
         };
         PgnListUse { rx, tx }
@@ -645,6 +660,10 @@ impl Kind {
             },
             Kind::UsbCanA => Capabilities {
                 bitrates: Bitrates::Only(&crate::engine::codec::usb_can_a::RATES),
+                ..CONTROLLER
+            },
+            Kind::Slcan => Capabilities {
+                bitrates: Bitrates::Only(&crate::engine::codec::slcan::RATES),
                 ..CONTROLLER
             },
         }

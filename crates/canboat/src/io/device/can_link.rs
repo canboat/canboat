@@ -5,7 +5,8 @@
 //! Requests, sends the Heartbeat and Product Information, and frames what
 //! the application sends. The node itself is [`super::iso11783_node`];
 //! this module moves its frames over the adapter's [`Link`]: the CANalyst-II
-//! ([`super::canalyst`]) and the Waveshare USB-CAN-A ([`super::usb_can_a`]).
+//! ([`super::canalyst`]), the Waveshare USB-CAN-A ([`super::usb_can_a`])
+//! and the SLCAN adapters ([`super::slcan`]).
 //!
 //! A reader thread turns packets into CAN frames; a worker thread owns
 //! the node and the writer, and takes both the received frames and the
@@ -50,6 +51,20 @@ pub(crate) trait Link: Send + 'static {
     /// Add the frames `bytes` complete to `frames`.
     fn decode(decoder: &mut Self::Decoder, bytes: &[u8], frames: &mut Vec<CanFrame>);
 
+    /// Why the decoder has given up on the stream, if it has: an adapter
+    /// that refused to start. Reading stops with that.
+    fn ended(_decoder: &Self::Decoder) -> Option<String> {
+        None
+    }
+
+    /// Written when the device stops, whatever stops it.
+    const CLOSE: &'static [u8] = &[];
+
+    /// Written before [`CLOSE`](Self::CLOSE), at once with it, after a write
+    /// that may have stopped in the middle of a frame: ends that frame
+    /// without completing it to another one.
+    const END_TORN: &'static [u8] = &[];
+
     /// Append the bytes that carry `frames`.
     fn encode(frames: &[CanFrame], out: &mut Vec<u8>);
 }
@@ -63,6 +78,17 @@ enum Input {
     CmdClosed,
     /// The adapter went away.
     Gone(io::Error),
+    /// The adapter refused to start ([`Link::ended`]): opening it again
+    /// would only be refused again.
+    Ended(String),
+}
+
+/// Why the worker stopped, when it was not closed.
+enum Stop {
+    /// The adapter went away, or went quiet; reconnecting may mend it.
+    Lost(String),
+    /// The adapter refused to start: the device is given up on.
+    Failed(String),
 }
 
 /// Frames and data bytes each way, counted as they pass, for the load
@@ -119,6 +145,10 @@ pub(crate) fn run<L: Link>(
     let stop = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(AtomicU64::new(0));
     let lost = DeviceFailure::default();
+    let failure = DeviceFailure::default();
+    // From here on, whatever fails, the adapter is closed and the reader
+    // stops.
+    let writer = Output::<L>::new(writer, stop.clone());
 
     let reader_join = {
         let (input_tx, stop) = (input_tx.clone(), stop.clone());
@@ -139,16 +169,22 @@ pub(crate) fn run<L: Link>(
             let _ = input_tx.send(Input::CmdClosed);
         })?;
     let worker_join = {
-        let (progress, lost) = (progress.clone(), lost.clone());
+        let (progress, lost, failure) = (progress.clone(), lost.clone(), failure.clone());
         thread::Builder::new()
             .name(format!("{}-worker", L::NAME))
             .spawn(move || {
                 let mut worker = Worker::<L>::new(writer, &config, frames_tx, progress);
-                if let Err(why) = worker.run(&config, &input_rx, &claim_addr) {
-                    log::error!("{why}");
-                    lost.set(&why);
+                match worker.run(&config, &input_rx, &claim_addr) {
+                    Ok(()) => {}
+                    Err(Stop::Lost(why)) => {
+                        log::error!("{why}");
+                        lost.set(&why);
+                    }
+                    Err(Stop::Failed(why)) => {
+                        log::error!("{why}");
+                        failure.set(&why);
+                    }
                 }
-                stop.store(true, Ordering::Relaxed);
             })?
     };
     Ok(from_parts(
@@ -156,6 +192,7 @@ pub(crate) fn run<L: Link>(
         cmd_tx,
         vec![worker_join, reader_join],
         progress,
+        failure,
         lost,
     ))
 }
@@ -195,14 +232,68 @@ fn read_frames<L: Link>(
         let when = now_ms();
         let mut frames = Vec::new();
         L::decode(&mut decoder, &buf[..n], &mut frames);
+        // First: nothing that came with a refusal is worth passing on.
+        if let Some(why) = L::ended(&decoder) {
+            let _ = input.send(Input::Ended(why));
+            return;
+        }
         if !frames.is_empty() && input.send(Input::Rx(frames, when)).is_err() {
             return;
         }
     }
 }
 
-struct Worker<L> {
+/// The writing side of an adapter that runs. Dropping it closes the
+/// adapter, unless that was done, and stops the reader.
+struct Output<L: Link> {
     writer: Box<dyn Write + Send>,
+    /// A write failed, and may have stopped in the middle of a frame.
+    torn: bool,
+    closed: bool,
+    stop: Arc<AtomicBool>,
+    link: std::marker::PhantomData<L>,
+}
+
+impl<L: Link> Output<L> {
+    fn new(writer: Box<dyn Write + Send>, stop: Arc<AtomicBool>) -> Self {
+        Self {
+            writer,
+            torn: false,
+            closed: false,
+            stop,
+            link: std::marker::PhantomData,
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let written = self.writer.write_all(bytes);
+        self.torn |= written.is_err();
+        written
+    }
+
+    /// Write [`Link::CLOSE`], once.
+    fn close(&mut self) -> io::Result<()> {
+        if self.closed || L::CLOSE.is_empty() {
+            return Ok(());
+        }
+        let end: &[u8] = if self.torn { L::END_TORN } else { &[] };
+        self.writer.write_all(&[end, L::CLOSE].concat())?;
+        self.writer.flush()?;
+        self.closed = true;
+        Ok(())
+    }
+}
+
+impl<L: Link> Drop for Output<L> {
+    fn drop(&mut self) {
+        // The adapter may be gone.
+        let _ = self.close();
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+struct Worker<L: Link> {
+    writer: Output<L>,
     /// When the last write was, and the least time to the next one
     /// ([`Link::write_gap`]).
     last_write: Option<Instant>,
@@ -213,12 +304,11 @@ struct Worker<L> {
     frames_tx: mpsc::Sender<RawFrame>,
     counters: Arc<Counters>,
     progress: Arc<AtomicU64>,
-    link: std::marker::PhantomData<L>,
 }
 
 impl<L: Link> Worker<L> {
     fn new(
-        writer: Box<dyn Write + Send>,
+        writer: Output<L>,
         config: &Config,
         frames_tx: mpsc::Sender<RawFrame>,
         progress: Arc<AtomicU64>,
@@ -238,7 +328,6 @@ impl<L: Link> Worker<L> {
             frames_tx,
             counters,
             progress,
-            link: std::marker::PhantomData,
         }
     }
 
@@ -253,13 +342,13 @@ impl<L: Link> Worker<L> {
     }
 
     /// Run until closed or until every sender is gone; `Err` with why when
-    /// the adapter went away instead.
+    /// the adapter went away or refused to start instead.
     fn run(
         &mut self,
         config: &Config,
         input: &mpsc::Receiver<Input>,
         claim_addr: &AtomicU8,
-    ) -> Result<(), String> {
+    ) -> Result<(), Stop> {
         claim_addr.store(CLAIM_UNCLAIMED, Ordering::Relaxed);
         let mut published = CLAIM_UNCLAIMED;
         let timeout_ms = config.timeout_secs.saturating_mul(1000);
@@ -272,7 +361,10 @@ impl<L: Link> Worker<L> {
             let now = now_ms();
             self.tx_buf.poll_tp(now);
             if let Err(e) = self.write_queued() {
-                return Err(format!("{}: writing to the adapter: {e}", L::NAME));
+                return Err(Stop::Lost(format!(
+                    "{}: writing to the adapter: {e}",
+                    L::NAME
+                )));
             }
             let claim = &self.node.claim;
             let mut wait = if claim.is_timing() && claim.deadline() > now {
@@ -302,16 +394,20 @@ impl<L: Link> Worker<L> {
                     dispatch_cmd(&mut bus, node, cmd);
                 }
                 Ok(Input::Gone(e)) => {
-                    return Err(format!("{}: the adapter went away: {e}", L::NAME));
+                    return Err(Stop::Lost(format!(
+                        "{}: the adapter went away: {e}",
+                        L::NAME
+                    )));
                 }
+                Ok(Input::Ended(why)) => return Err(Stop::Failed(format!("{}: {why}", L::NAME))),
                 Ok(Input::CmdClosed) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if timeout_ms > 0 && now_ms().saturating_sub(last_frame) >= timeout_ms {
-                return Err(format!(
+                return Err(Stop::Lost(format!(
                     "no data received for {} seconds",
                     config.timeout_secs
-                ));
+                )));
             }
             let (mut bus, node) = self.bus();
             node.tick(&mut bus, now_ms());
@@ -388,7 +484,7 @@ impl<L: Link> Worker<L> {
                     thread::sleep(next - now);
                 }
             }
-            self.writer.write_all(&out)?;
+            self.writer.write(&out)?;
             self.last_write = Some(Instant::now());
             for _ in 0..n {
                 let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
@@ -412,6 +508,7 @@ impl<L: Link> Worker<L> {
                 self.tx_buf.push_frame(&f);
             }
         }
-        self.write_queued().is_ok() && !tp_unfinished
+        let flushed = self.write_queued().is_ok();
+        self.writer.close().is_ok() && flushed && !tp_unfinished
     }
 }
