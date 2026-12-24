@@ -85,8 +85,8 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
     use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, mpsc};
 
     use crate::engine::format::{iso11783_compose, iso11783_decompose};
     use crate::engine::frame::RawFrame;
@@ -308,35 +308,36 @@ mod tests {
         )
         .unwrap();
         wait_for_claim(&claim, 77);
+        // No write gets through until everything is queued.
+        let held = adapter.written.lock().unwrap();
         for _ in 0..COUNT {
             handle
                 .send_frame(RawFrame::new(None, 6, 61184, 0, 200, [1; 8]))
                 .unwrap();
         }
-        let closers: Vec<_> = (0..2)
-            .map(|i| {
-                let (closer, adapter) = (handle.closer(), adapter.clone());
-                thread::spawn(move || {
-                    thread::sleep(Duration::from_millis(50 * i));
-                    let closed = closer.close(Duration::from_secs(5));
-                    let mut sent = adapter.written().1;
-                    sent.retain(|f| f.1 == 61184);
-                    (closed, sent.len())
-                })
-            })
-            .collect();
-        for closer in closers {
-            assert_eq!(
-                closer.join().unwrap(),
-                (super::super::Closed::Confirmed, COUNT)
-            );
+        let closes = [(); 2].map(|()| ask_to_close(&handle));
+        drop(held);
+        for done in closes {
+            assert_eq!(done.recv_timeout(Duration::from_secs(20)), Ok(true));
+            let mut sent = adapter.written().1;
+            sent.retain(|f| f.1 == 61184);
+            assert_eq!(sent.len(), COUNT);
         }
+    }
+
+    /// Queue a close; what it returns gets the outcome.
+    fn ask_to_close(handle: &DeviceHandle) -> mpsc::Receiver<bool> {
+        let (done, outcome) = mpsc::channel();
+        let close = super::super::WriterCmd::Shutdown(Some(done));
+        handle.cmd_tx.send(close).unwrap();
+        outcome
     }
 
     /// A long message still waiting for its turn at the close is not taken
     /// for sent.
     #[test]
     fn a_close_that_cuts_off_a_long_message_is_not_confirmed() {
+        let adapter = Adapter::default();
         let claim = Arc::new(AtomicU8::new(CLAIM_UNCLAIMED));
         let config = Config {
             address: 77,
@@ -347,13 +348,15 @@ mod tests {
         };
         let handle = run(
             Box::new(Feed(Default::default())),
-            Box::new(Adapter::default()),
+            Box::new(adapter.clone()),
             config,
             claim.clone(),
         )
         .unwrap();
         wait_for_claim(&claim, 77);
-        // Short ones first, so the long one waits when the close comes.
+        // Short ones first, and no write gets through until all is queued: the
+        // long one waits when the close comes.
+        let held = adapter.written.lock().unwrap();
         for _ in 0..50 {
             handle
                 .send_frame(RawFrame::new(None, 6, 61184, 0, 200, [1; 8]))
@@ -362,7 +365,9 @@ mod tests {
         handle
             .send_frame(RawFrame::new(None, 6, 65260, 0, 255, [2; 20]))
             .unwrap();
-        assert_eq!(handle.close(), super::super::Closed::Unconfirmed);
+        let done = ask_to_close(&handle);
+        drop(held);
+        assert_eq!(done.recv_timeout(Duration::from_secs(20)), Ok(false));
     }
 
     /// A J1939-14 bus at 500 kbit/s: a long message goes out over ISO TP.
