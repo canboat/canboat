@@ -260,12 +260,7 @@ fn read_frames<L: Link>(
             }
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                ) =>
-            {
+            Err(e) if super::is_read_timeout(&e) => {
                 if !idle(&mut decoder) {
                     return;
                 }
@@ -648,6 +643,18 @@ mod tests {
         assert_eq!(rx_data(&got), Some(vec![7, 8]));
         stop.store(true, Ordering::Relaxed);
         thread.join().unwrap();
+    }
+
+    /// A TCP connection given up on is no quiet bus (canboat#1039).
+    #[cfg(unix)]
+    #[test]
+    fn a_dead_connection_is_not_a_read_timeout() {
+        let (tx, rx) = mpsc::channel();
+        let dead = Err(io::Error::from_raw_os_error(libc::ETIMEDOUT));
+        let reader = Script(vec![dead].into(), io::ErrorKind::ConnectionReset);
+        read_frames::<Held>(Box::new(reader), &tx, &AtomicBool::new(false));
+        let got = rx.try_recv().unwrap();
+        assert!(matches!(got, Input::Gone(e) if e.raw_os_error() == Some(libc::ETIMEDOUT)));
     }
 
     /// And when the stream ends or fails: before the adapter is gone.

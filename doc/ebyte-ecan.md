@@ -228,8 +228,11 @@ for page, data in pages.items():
         sys.exit(f"page {page}: other time segments than 13 and 2")
     copy = f"ecan-{mac.hex()}-page{page}.bin"  # to put back
     if not os.path.exists(copy):  # from an earlier run: that is the original
-        with open(copy, "wb") as f:
+        with open(copy + ".tmp", "wb") as f:
             f.write(data)
+        os.replace(copy + ".tmp", copy)  # only once it is all there
+    if os.path.getsize(copy) != len(data):
+        sys.exit(f"{copy} is not a whole page")
 
 for page, data in pages.items():
     print(f"page {page}: {struct.unpack_from('<H', data, 4)[0]} kbit/s")
