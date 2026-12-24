@@ -945,6 +945,12 @@ fn a_split_message_does_not_break_an_unfinished_one() {
         + whole
         + &frame(format!("21,{last}"));
     assert_eq!(heads(two), ["20", "00", "40", "41", "01", "60", "61", "21"]);
+    // Three frames, the last before the second.
+    let swapped = frame("00,14,7d,99,01,02,03,04".into())
+        + &frame("02,0c,0d,0e,0f,10,11,12".into())
+        + whole
+        + &frame("01,05,06,07,08,09,0a,0b".into());
+    assert_eq!(heads(swapped), ["00", "02", "20", "21", "01"]);
 }
 
 /// The last bytes of the output, still in a buffer at the end of the input,

@@ -678,25 +678,42 @@ struct BusFrames<'a, R: BufRead> {
     protocol: BusProtocol,
     /// Per-(pgn, src) fast-packet sequence counters, mod 8.
     seq: HashMap<(u32, u8), u8>,
-    /// The last frame's number of each fast-packet in the capture's own
-    /// frames that is not complete, by its sequence number.
-    unfinished: HashMap<(u32, u8), [Option<u8>; 8]>,
+    /// The fast-packets in the capture's own frames that are not complete,
+    /// by their sequence number.
+    unfinished: HashMap<(u32, u8), [Unfinished; 8]>,
     /// The frames of the last message not yet read.
     pending: VecDeque<RawFrame>,
 }
 
+/// Which frames of a fast-packet were seen, in whatever order, one bit each,
+/// and which it has, once its first frame said so. Both 0 when there is none.
+#[derive(Clone, Copy, Default)]
+struct Unfinished {
+    seen: u32,
+    all: u32,
+}
+
 /// Note in `unfinished` what the fast-packet frame `data` starts or ends.
-fn follow(unfinished: &mut [Option<u8>; 8], data: &[u8]) {
+fn follow(unfinished: &mut [Unfinished; 8], data: &[u8]) {
     let Some(&head) = data.first() else { return };
-    let (slot, number) = (&mut unfinished[usize::from(head >> 5)], head & 0x1f);
-    if number == 0 {
+    let (slot, bit) = (
+        &mut unfinished[usize::from(head >> 5)],
+        1u32 << (head & 0x1f),
+    );
+    if slot.seen & bit != 0 {
+        // Seen before: the next message with this number.
+        *slot = Unfinished::default();
+    }
+    slot.seen |= bit;
+    if bit == 1 {
         // 6 bytes in the first frame, 7 in each of the others.
-        let last = data
+        let more = data
             .get(1)
-            .map_or(0, |&len| len.saturating_sub(6).div_ceil(7));
-        *slot = (last > 0).then_some(last);
-    } else if *slot == Some(number) {
-        *slot = None;
+            .map_or(0, |&len| u32::from(len).saturating_sub(6).div_ceil(7));
+        slot.all = u32::MAX >> (31 - more.min(31));
+    }
+    if slot.all != 0 && slot.seen & slot.all == slot.all {
+        *slot = Unfinished::default();
     }
 }
 
@@ -758,7 +775,7 @@ impl<R: BufRead> FrameReader for BusFrames<'_, R> {
                 let next = self.seq.entry(key).or_insert(0);
                 if let Some(free) = (0..8)
                     .map(|n| (*next + n) & 7)
-                    .find(|&n| taken[usize::from(n)].is_none())
+                    .find(|&n| taken[usize::from(n)].seen == 0)
                 {
                     *next = free;
                 }
