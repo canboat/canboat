@@ -60,9 +60,9 @@ pub(crate) trait Link: Send + 'static {
     /// Written when the device stops, whatever stops it.
     const CLOSE: &'static [u8] = &[];
 
-    /// Written before [`CLOSE`](Self::CLOSE) after a write that may have
-    /// stopped in the middle of a frame: ends that frame without
-    /// completing it to another one.
+    /// Written before [`CLOSE`](Self::CLOSE), at once with it, after a write
+    /// that may have stopped in the middle of a frame: ends that frame
+    /// without completing it to another one.
     const END_TORN: &'static [u8] = &[];
 
     /// Append the bytes that carry `frames`.
@@ -276,10 +276,8 @@ impl<L: Link> Output<L> {
         if self.closed || L::CLOSE.is_empty() {
             return Ok(());
         }
-        if self.torn {
-            self.writer.write_all(L::END_TORN)?;
-        }
-        self.writer.write_all(L::CLOSE)?;
+        let end: &[u8] = if self.torn { L::END_TORN } else { &[] };
+        self.writer.write_all(&[end, L::CLOSE].concat())?;
         self.writer.flush()?;
         self.closed = true;
         Ok(())

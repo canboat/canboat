@@ -25,8 +25,11 @@ impl Link for Slcan {
     const FRAMES_PER_WRITE: usize = 1;
     const READ_LEN: usize = 4096;
     const CLOSE: &'static [u8] = CLOSE;
-    /// A close alone could complete the frame: its `C` is a hex digit.
-    const END_TORN: &'static [u8] = b"\r";
+    /// The `C` of a close alone could complete the frame, being a hex digit,
+    /// and a CANable repeats its last frame on an empty line. It sends any
+    /// line that starts as a frame, though, whatever is in it or missing;
+    /// what stops it is the close that follows at once.
+    const END_TORN: &'static [u8] = b"~\r";
     type Decoder = Lines;
 
     /// As for the USB-CAN-A. A CANable holds a few dozen frames and drops
@@ -381,13 +384,13 @@ mod tests {
         assert!(!s.open);
     }
 
-    /// A frame write cut short, right after its `T` or one digit before its
-    /// end, still leaves the channel closed, and puts no other frame on the
+    /// A frame write cut short, before its first byte, right after its `T` or
+    /// one digit before its end, still leaves the channel closed, and puts no other frame on the
     /// bus: the `C` of the close is a hex digit.
     #[test]
     fn a_frame_write_cut_short_still_closes_the_channel() {
         // `T`, 8 digits of identifier, the length and 16 of data.
-        for taken in [1, 25] {
+        for taken in [0, 1, 25] {
             let adapter = Adapter::new(true, &[]);
             let config = Config {
                 no_claim: true,
