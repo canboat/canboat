@@ -27,7 +27,7 @@ use crate::engine::format::{
     actisense_ascii, candump, iso11783_compose, iso11783_decompose, mxpgn, seasmart, ydwg02,
 };
 use crate::engine::frame::FASTPACKET_MAX_SIZE;
-use crate::engine::iso_tp::{PGN_TP_CM, PGN_TP_DT, TP_MAX_SIZE, TpSender};
+use crate::engine::iso_tp::{CM_ABORT, CM_EOMA, PGN_TP_CM, PGN_TP_DT, TP_MAX_SIZE, TpSender};
 use crate::engine::reassembly::{Reassembled, Reassembler};
 use crate::engine::startup::format_iso_ms;
 use crate::engine::{BusProtocol, FramePacketType, RawFrame};
@@ -310,6 +310,8 @@ struct IsoTp {
     gateway: Option<u8>,
     /// The source and destination of each frame that is still to be written.
     unwritten: Vec<(u8, u8)>,
+    /// Likewise, of those that are not to be written any more.
+    cancelled: Vec<(u8, u8)>,
 }
 
 /// The source the transfers through a gateway that rewrites it are kept
@@ -367,28 +369,43 @@ impl Encoder {
     /// Feed a TP.CM from the bus to the transfers; the bytes it answers.
     fn tp_frame(&self, now_ms: u64, frame: &RawFrame) -> Vec<u8> {
         let mut tp = self.tp.lock().expect("tp mutex");
-        let answer = if tp.rewrites_source {
+        let mut frame = frame.clone();
+        if tp.rewrites_source {
             // Ours are the gateway's; until an echo shows its address, an
             // answer to anyone may be one.
             if tp.gateway.is_some_and(|gw| gw != frame.dst) {
                 return Vec::new();
             }
-            let mut to_us = frame.clone();
-            to_us.dst = GATEWAY_SOURCE;
-            tp.sender.on_frame(now_ms, &to_us)
-        } else {
-            tp.sender.on_frame(now_ms, frame)
-        };
-        drop(tp);
-        self.write_tp(&answer)
+            frame.dst = GATEWAY_SOURCE;
+        }
+        if !tp.sender.concerns(&frame) {
+            return Vec::new();
+        }
+        let transfer = (frame.dst, frame.src);
+        // The receiver cannot have what is still to be written. But for the
+        // last packet: its answer may be here before we hear that it is.
+        let unwritten = tp.unwritten.iter().filter(|&&t| t == transfer).count();
+        if frame.data[0] == CM_EOMA && unwritten > 1 {
+            return Vec::new();
+        }
+        let answer = tp.sender.on_frame(now_ms, &frame);
+        // It ended early, by the receiver's Abort or by ours: the packets
+        // that did not go out are of no use.
+        let aborted = |f: &RawFrame| f.data[0] == CM_ABORT;
+        if aborted(&frame) || answer.first().is_some_and(aborted) {
+            let IsoTp {
+                unwritten,
+                cancelled,
+                ..
+            } = &mut *tp;
+            cancelled.extend(unwritten.extract_if(.., |t| *t == transfer));
+        }
+        self.write_tp(&mut tp, &answer)
     }
 
     /// The lines for ISO TP `frames`.
-    fn write_tp(&self, frames: &[RawFrame]) -> Vec<u8> {
-        let to_write = frames.iter().map(|f| (f.src, f.dst));
-        let mut tp = self.tp.lock().expect("tp mutex");
-        tp.unwritten.extend(to_write);
-        drop(tp);
+    fn write_tp(&self, tp: &mut IsoTp, frames: &[RawFrame]) -> Vec<u8> {
+        tp.unwritten.extend(frames.iter().map(|f| (f.src, f.dst)));
         let mut out = String::new();
         for f in frames {
             self.write_can(&mut out, f.prio, f.pgn, f.src, f.dst, &f.data);
@@ -542,8 +559,7 @@ impl DeviceEncoder for Encoder {
                             return None;
                         }
                     };
-                    drop(tp);
-                    return Some(self.write_tp(&announce));
+                    return Some(self.write_tp(&mut tp, &announce));
                 } else if frame.data.len() > 8 {
                     // One line is one CAN frame, and this gateway gets no ISO
                     // TP from canboat.
@@ -573,39 +589,64 @@ impl DeviceEncoder for Encoder {
             sender, unwritten, ..
         } = &mut *tp;
         let due = sender.poll_except(now_ms, |src, dst| unwritten.contains(&(src, dst)));
-        drop(tp);
-        self.write_tp(&due)
+        self.write_tp(&mut tp, &due)
     }
 
     /// The gap to the next packet, and the wait for the receiver, run from
     /// here: a window of packets takes seconds at the pace of some gateways.
     fn written(&self, bytes: &[u8], now_ms: u64) {
         let mut tp = self.tp.lock().expect("tp mutex");
-        if tp.unwritten.is_empty() {
+        if tp.unwritten.is_empty() && tp.cancelled.is_empty() {
             return;
         }
-        for line in String::from_utf8_lossy(bytes).lines() {
-            // `1CEBFF07 01 …`, or `(…) can0 1CEBFF07#01…`.
-            let id = match line.split_once('#') {
-                Some((before, _)) => before.rsplit(' ').next(),
-                None => line.split(' ').next(),
-            };
-            let Some(id) = id.and_then(|id| u32::from_str_radix(id, 16).ok()) else {
-                continue;
-            };
-            let (_, pgn, src, dst) = iso11783_decompose(id);
-            if !matches!(pgn, PGN_TP_CM | PGN_TP_DT) {
+        for transfer in bytes
+            .split_inclusive(|&b| b == b'\n')
+            .filter_map(transfer_of)
+        {
+            // The one being written when its transfer was cancelled: those
+            // come before any of the next.
+            if let Some(i) = tp.cancelled.iter().position(|&t| t == transfer) {
+                tp.cancelled.swap_remove(i);
                 continue;
             }
-            let Some(i) = tp.unwritten.iter().position(|&t| t == (src, dst)) else {
+            let Some(i) = tp.unwritten.iter().position(|&t| t == transfer) else {
                 continue;
             };
             tp.unwritten.swap_remove(i);
-            if !tp.unwritten.contains(&(src, dst)) {
-                tp.sender.sent(now_ms, src, dst);
+            if !tp.unwritten.contains(&transfer) {
+                tp.sender.sent(now_ms, transfer.0, transfer.1);
             }
         }
     }
+
+    /// The packets of a transfer that ended early. Those of its successor
+    /// come after them.
+    fn skip(&self, rest: &[u8]) -> usize {
+        let mut tp = self.tp.lock().expect("tp mutex");
+        let mut skipped = 0;
+        while !tp.cancelled.is_empty()
+            && let Some(line) = rest[skipped..].split_inclusive(|&b| b == b'\n').next()
+            && let Some(transfer) = transfer_of(line)
+            && let Some(i) = tp.cancelled.iter().position(|&t| t == transfer)
+        {
+            tp.cancelled.swap_remove(i);
+            skipped += line.len();
+        }
+        skipped
+    }
+}
+
+/// The source and destination of the ISO TP frame in `line`, if it has one:
+/// `1CEBFF07 01 …`, or `(…) can0 1CEBFF07#01…`.
+fn transfer_of(line: &[u8]) -> Option<(u8, u8)> {
+    let line = std::str::from_utf8(line).ok()?;
+    let id = match line.split_once('#') {
+        Some((before, _)) => before.rsplit(' ').next(),
+        None => line.split(' ').next(),
+    };
+    let id = u32::from_str_radix(id?, 16).ok()?;
+    let (_, pgn, src, dst) = iso11783_decompose(id);
+    matches!(pgn, PGN_TP_CM | PGN_TP_DT).then_some((src, dst))
 }
 
 /// An encoder its decoder shares.
@@ -628,6 +669,10 @@ impl DeviceEncoder for Arc<Encoder> {
 
     fn written(&self, bytes: &[u8], now_ms: u64) {
         (**self).written(bytes, now_ms);
+    }
+
+    fn skip(&self, rest: &[u8]) -> usize {
+        (**self).skip(rest)
     }
 }
 
@@ -907,6 +952,93 @@ mod tests {
         let eoma = "00:00:01.020 R 1CECE230 13 14 00 03 FF EC FE 00\r\n";
         decode_all(&mut dec, eoma);
         assert_eq!(enc.next_deadline(), None, "the transfer is done");
+    }
+
+    /// Once the receiver aborts, what is not written of that transfer stays
+    /// unwritten, and the next one goes on.
+    #[test]
+    fn an_abort_takes_back_the_packets_that_did_not_go_out() {
+        /// Takes a line at a time, and has the receiver abort at the second.
+        struct Lines {
+            enc: Arc<Encoder>,
+            got: Vec<String>,
+            answer: Vec<u8>,
+        }
+        impl Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                let line = bytes.split_inclusive(|&b| b == b'\n').next().unwrap();
+                self.got.push(String::from_utf8(line.to_vec()).unwrap());
+                if self.got.len() == 2 {
+                    let mut abort = frame(PGN_TP_CM, &[CM_ABORT, 2, 255, 255, 255, 0xEC, 0xFE, 0]);
+                    (abort.src, abort.dst) = (0x30, 7);
+                    self.answer = self.enc.tp_frame(super::super::now_ms(), &abort);
+                }
+                Ok(line.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let now = super::super::now_ms();
+        let enc = Arc::new(Encoder::with_protocol(
+            LineFormat::YdwgRaw,
+            BusProtocol::J1939,
+        ));
+        let mut to_peer = frame(65260, &[7; 40]);
+        (to_peer.src, to_peer.dst) = (7, 0x30);
+        let rts = enc.encode_frame(&to_peer).unwrap();
+        enc.written(&rts, now);
+        assert!(enc.encode_frame(&to_peer).unwrap().is_empty(), "queued");
+        let mut cts = frame(PGN_TP_CM, &[17, 6, 1, 255, 255, 0xEC, 0xFE, 0]);
+        (cts.src, cts.dst) = (0x30, 7);
+        assert!(enc.tp_frame(now, &cts).is_empty());
+        let window = enc.poll(now);
+        assert_eq!(window.split_inclusive(|&b| b == b'\n').count(), 6);
+        let mut lines = Lines {
+            enc: enc.clone(),
+            got: Vec::new(),
+            answer: Vec::new(),
+        };
+        let progress = std::sync::atomic::AtomicU64::new(0);
+        super::super::write_batch(&mut lines, &enc, &window, &progress).unwrap();
+        assert_eq!(lines.got.len(), 2, "{:?}", lines.got);
+        assert_eq!(progress.into_inner(), 2);
+        // The next transfer's announcement goes out, and has its time.
+        let next = lines.answer;
+        assert_eq!(next, rts);
+        assert_eq!(enc.skip(&next), 0);
+        assert_eq!(enc.next_deadline(), None);
+        enc.written(&next, now);
+        assert_eq!(enc.next_deadline(), Some(now + 1250));
+    }
+
+    /// The receiver may have acknowledged the last packet before the writer
+    /// is back from writing it.
+    #[test]
+    fn an_acknowledgement_may_come_before_the_write_returns() {
+        let now = super::super::now_ms();
+        let enc = Encoder::with_protocol(LineFormat::YdwgRaw, BusProtocol::J1939);
+        let mut to_peer = frame(65260, &[7; 20]);
+        (to_peer.src, to_peer.dst) = (7, 0x30);
+        enc.written(&enc.encode_frame(&to_peer).unwrap(), now);
+        let from_peer = |data: [u8; 8]| {
+            let mut f = frame(PGN_TP_CM, &data);
+            (f.src, f.dst) = (0x30, 7);
+            enc.tp_frame(now, &f)
+        };
+        from_peer([17, 3, 1, 255, 255, 0xEC, 0xFE, 0]);
+        let window = String::from_utf8(enc.poll(now)).unwrap();
+        let lines: Vec<_> = window.split_inclusive('\n').collect();
+        assert_eq!(lines.len(), 3);
+        let eoma = [CM_EOMA, 20, 0, 3, 255, 0xEC, 0xFE, 0];
+        enc.written(lines[0].as_bytes(), now);
+        from_peer(eoma);
+        assert!(!enc.tp.lock().unwrap().sender.is_idle(), "too early");
+        enc.written(lines[1].as_bytes(), now);
+        from_peer(eoma);
+        assert!(enc.tp.lock().unwrap().sender.is_idle());
+        enc.written(lines[2].as_bytes(), now);
+        assert!(enc.tp.lock().unwrap().unwritten.is_empty());
     }
 
     #[test]

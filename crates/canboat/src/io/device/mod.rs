@@ -185,6 +185,12 @@ pub trait DeviceEncoder<F = RawFrame>: Send + Sync + 'static {
     /// `bytes` are written, at `now_ms`: long after this returned them, for
     /// a gateway that gets them line by line.
     fn written(&self, _bytes: &[u8], _now_ms: u64) {}
+
+    /// How many bytes at the start of `rest`, returned before and now next
+    /// to be written, are of no use any more.
+    fn skip(&self, _rest: &[u8]) -> usize {
+        0
+    }
 }
 
 /// Commands accepted by the writer thread.
@@ -798,6 +804,43 @@ fn is_read_timeout(e: &io::Error) -> bool {
     }
 }
 
+/// Write `bytes` that `encoder` returned. A writer may take them line by
+/// line, over seconds: each write is progress, and `encoder` hears of the
+/// whole lines that went out and may have second thoughts about the next.
+fn write_batch<F, E: DeviceEncoder<F>>(
+    writer: &mut dyn Write,
+    encoder: &E,
+    bytes: &[u8],
+    progress: &AtomicU64,
+) -> io::Result<()> {
+    // Up to where they are written, and up to where `encoder` knows.
+    let (mut done, mut told) = (0, 0);
+    loop {
+        if told == done {
+            done += encoder.skip(&bytes[done..]);
+            told = done;
+        }
+        if done == bytes.len() {
+            return Ok(());
+        }
+        match writer.write(&bytes[done..]) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => done += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+        progress.fetch_add(1, Ordering::Relaxed);
+        let whole = if done == bytes.len() {
+            done
+        } else {
+            let line = bytes[told..done].iter().rposition(|&b| b == b'\n');
+            line.map_or(told, |at| told + at + 1)
+        };
+        encoder.written(&bytes[told..whole], now_ms());
+        told = whole;
+    }
+}
+
 /// Write what comes in on `rx`. True when that ended because the device was
 /// closed, false when a write failed or nobody can send any more.
 fn writer_thread<F, E: DeviceEncoder<F>>(
@@ -903,13 +946,11 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                 return true;
             }
         };
-        if let Err(e) = writer.write_all(&bytes) {
+        if let Err(e) = write_batch(writer, &encoder, &bytes, progress) {
             log::error!("device write failed: {e}");
             return false;
         }
-        encoder.written(&bytes, now_ms());
         unflushed = true;
-        progress.fetch_add(1, Ordering::Relaxed);
         // Push the keepalive deadline forward — every real write
         // counts as activity.
         if let Some((interval, _)) = keepalive.as_ref() {
