@@ -858,6 +858,72 @@ fn raw_ascii_keeps_the_frames_of_a_capture() {
     }
 }
 
+/// A message that is neither a fast-packet nor fits a frame came by ISO TP,
+/// and goes out so: to all, and to one address, from a line and from a
+/// binary input. Read back it is the same message.
+#[test]
+fn a_long_message_goes_out_as_an_iso_tp_transfer() {
+    for dst in [255, 5] {
+        let line = format!(
+            "2024-01-01T00:00:00.000Z,6,65226,33,{dst},12,a1,a2,a3,a4,a5,a6,a7,a8,a9,aa,ab,ac\n"
+        );
+        let args = |from, to| ["convert", "--protocol", "j1939", "--from", from, "--to", to];
+        let ebl = run(&args("plain", "actisense-ebl"), line.as_bytes());
+        for (from, input) in [("plain", line.as_bytes()), ("actisense-ebl", &ebl)] {
+            for to in ["raw-ascii", "mxpgn"] {
+                let frames = run(&args(from, to), input);
+                let text = String::from_utf8(frames.clone()).unwrap();
+                assert_eq!(text.lines().count(), 3, "{from} to {to}: {text}");
+                let back = run(&args(to, "actisense"), &frames);
+                let back = String::from_utf8(back).unwrap();
+                assert!(
+                    back.contains("A1A2A3A4A5A6A7A8A9AAABAC"),
+                    "{from} to {to}: {back}"
+                );
+            }
+        }
+    }
+}
+
+/// A whole message between two frames of a fast-packet with the same PGN and
+/// source does not get the number of that one, whose reader would lose it.
+#[test]
+fn a_split_message_does_not_break_an_unfinished_one() {
+    let input = b"2024-01-01T00:00:00.000Z,7,130820,7,255,8,00,09,7d,99,01,02,03,04\n\
+2024-01-01T00:00:00.001Z,7,130820,7,255,9,7d,99,0a,0b,0c,0d,0e,0f,10\n\
+2024-01-01T00:00:00.002Z,7,130820,7,255,8,01,05,06,07,ff,ff,ff,ff\n";
+    let raw = run(
+        &["convert", "--from", "plain-mix-fast", "--to", "raw-ascii"],
+        input,
+    );
+    let raw = String::from_utf8(raw).unwrap();
+    let heads: Vec<&str> = raw.lines().map(|l| l.split(' ').nth(3).unwrap()).collect();
+    assert_eq!(heads, ["00", "20", "21", "01"], "{raw}");
+}
+
+/// The last bytes of the output, still in a buffer at the end of the input,
+/// fail too.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_write_error_at_the_end_is_an_error() {
+    let line = b"2024-01-01T00:00:00.000Z,2,127250,1,255,8,01,00,00,ff,7f,ff,7f,fd\n";
+    for to in ["json", "text", "plain"] {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let mut child = Command::new(canboat())
+            .args(["convert", "--no-banner", "--to", to])
+            .stdin(Stdio::piped())
+            .stdout(full)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(line).unwrap();
+        assert!(!child.wait().unwrap().success(), "{to}");
+    }
+}
+
 /// A conversion whose output goes away stops at once with an error, rather
 /// than reading on: a live gateway never ends its input. Each case feeds
 /// its input for as long as the process runs, and has it gone well before

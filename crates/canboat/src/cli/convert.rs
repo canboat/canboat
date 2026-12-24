@@ -665,7 +665,7 @@ impl<R: BufRead> FrameReader for Joined<R> {
 }
 
 /// The CAN frames of a line capture: a line that is one as it is, ISO TP's
-/// too, and a whole message in its fast-packet frames.
+/// too, and a whole message in its fast-packet or ISO TP frames.
 struct BusFrames<R: BufRead> {
     lines: Lines<R>,
     /// Sees what the capture holds, before it is split.
@@ -709,15 +709,22 @@ impl<R: BufRead> FrameReader for BusFrames<R> {
             }
             // Quick's messages are one frame each, and canboat's own
             // records none.
-            if !whole || self.protocol.standard_frames() || frame.pgn >= CANBOAT_PGN_START {
+            if self.protocol.standard_frames() || frame.pgn >= CANBOAT_PGN_START {
                 return Ok(Some(frame));
             }
-            for data in bus_frames(self.protocol, &mut self.seq, &frame) {
-                let mut one =
-                    RawFrame::new(None, frame.prio, frame.pgn, frame.src, frame.dst, data);
-                one.timestamp.clone_from(&frame.timestamp);
-                self.pending.push_back(one);
+            if !whole {
+                // A message split after this one, before its last frame, must
+                // not have its number.
+                if self.protocol.packet_type(frame.pgn) == FramePacketType::Fast
+                    && let Some(head) = frame.data.first()
+                {
+                    self.seq
+                        .insert((frame.pgn, frame.src), ((head >> 5) + 1) & 7);
+                }
+                return Ok(Some(frame));
             }
+            self.pending
+                .extend(bus_frames(self.protocol, &mut self.seq, &frame));
         }
     }
 }
@@ -861,6 +868,7 @@ fn convert_decoded<W: Write>(
     if let Some(e) = sink_err {
         return Err(e).context("writing output");
     }
+    out.flush().context("flushing output")?;
     Ok(())
 }
 
