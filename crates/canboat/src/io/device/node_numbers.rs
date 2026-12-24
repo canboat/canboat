@@ -56,8 +56,10 @@ impl NodeNumbers {
             own: None,
             others: Vec::new(),
         };
-        let lines = numbers.read();
-        numbers.take(&lines);
+        match numbers.read() {
+            Ok(lines) => numbers.take(&lines),
+            Err(e) => log::warn!("cannot read {}: {e}", numbers.path().display()),
+        }
         numbers
     }
 
@@ -80,7 +82,8 @@ impl NodeNumbers {
         // stored its own.
         let lock = std::fs::File::create(self.dir.join(format!("{FILE}.lock")))?;
         lock.lock()?; // released when `lock` is dropped
-        let mut lines = self.read();
+        // Not over a file that can't be read: it holds others' numbers.
+        let mut lines = self.read()?;
         self.take(&lines);
         if self.own.is_some() || self.others.contains(&number) {
             return Ok(false);
@@ -101,9 +104,21 @@ impl NodeNumbers {
         Ok(true)
     }
 
-    /// The nodes' lines, if they are this computer's.
-    fn read(&self) -> Vec<(String, u32)> {
-        let text = std::fs::read_to_string(self.path()).unwrap_or_default();
+    /// The nodes' lines, if they are this computer's; none if there is no
+    /// file yet, or it isn't text.
+    fn read(&self) -> io::Result<Vec<(String, u32)>> {
+        let text = match std::fs::read_to_string(self.path()) {
+            Ok(text) => text,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) =>
+            {
+                String::new()
+            }
+            Err(e) => return Err(e),
+        };
         let mut lines = text.lines().filter_map(|line| {
             // The last one: a device path may hold ` = ` itself.
             let (node, number) = line.rsplit_once(" = ")?;
@@ -111,9 +126,9 @@ impl NodeNumbers {
             Some((node.trim().to_string(), number))
         });
         if lines.next() != Some((MACHINE.to_string(), self.machine)) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        lines.collect()
+        Ok(lines.collect())
     }
 
     fn take(&mut self, lines: &[(String, u32)]) {
@@ -194,6 +209,19 @@ mod tests {
         assert!(copy.store(6).unwrap());
         assert_eq!(NodeNumbers::load(&dir.0, 6, "a").own, Some(6));
         assert_eq!(NodeNumbers::load(&dir.0, 5, "a").own, None);
+    }
+
+    /// A file that is there but can't be read is left alone.
+    #[test]
+    fn an_unreadable_file_is_not_replaced() {
+        let dir = Dir::new("unreadable");
+        // A directory in its place: reading it fails for root too.
+        std::fs::create_dir_all(dir.0.join(FILE)).unwrap();
+        let mut n = NodeNumbers::load(&dir.0, 5, "a");
+        assert_eq!(n.own, None);
+        assert!(n.store(5).is_err());
+        assert_eq!(n.own, None);
+        assert!(dir.0.join(FILE).is_dir());
     }
 
     #[test]
