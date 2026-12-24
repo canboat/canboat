@@ -445,7 +445,11 @@ impl<L: Link> Worker<L> {
         }
         loop {
             let now = now_ms();
-            self.tx_buf.poll_tp(now);
+            // Not while its last packets still wait: the receiver cannot have
+            // answered them yet.
+            if self.tx_buf.is_empty() {
+                self.tx_buf.poll_tp(now);
+            }
             let due = self.write_due().map_err(Self::write_failed)?;
             let claim = &self.node.claim;
             let mut wait = if claim.is_timing() && claim.deadline() > now {
