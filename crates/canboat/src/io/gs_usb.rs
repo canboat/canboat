@@ -576,6 +576,11 @@ fn received(bytes: &[u8], channel_no: u8, room: &Room) -> Option<[u8; FRAME_LEN]
         log::warn!("gs-usb: the adapter lost received frames");
     }
     match parse(&record) {
+        // One cut short would get zeros for the data it lacks.
+        Record::Frame(f) if bytes.len() < 12 + f.data.len() => {
+            log::warn!("gs-usb: dropped a received frame that was cut short");
+            None
+        }
         Record::Frame(_) => Some(record),
         Record::Sent(number) => {
             room.free(number);
@@ -1167,5 +1172,7 @@ mod tests {
         padded.resize(64, 0);
         assert_eq!(received(&padded, 0, &room), Some(r));
         assert_eq!(received(&r[..11], 0, &room), None);
+        // Two of its three data bytes.
+        assert_eq!(received(&r[..14], 0, &room), None);
     }
 }
