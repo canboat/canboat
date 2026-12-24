@@ -118,16 +118,19 @@ impl Found {
     }
 
     fn write_text(&self, out: &mut dyn Write) -> Result<()> {
-        writeln!(out, "{}", self.what)?;
+        writeln!(out, "{}", printable(&self.what))?;
         if let Some((name, address)) = &self.open {
             write!(out, "    canboat interface --kind {}", name.kind)?;
             if let Some(format) = name.data_format {
                 write!(out, " --data-format {format}")?;
             }
-            writeln!(out, " {}", quoted(address))?;
+            match argument(address) {
+                Some(address) => writeln!(out, " {address}")?,
+                None => writeln!(out, " ADDRESS\n    ADDRESS is {}", printable(address))?,
+            }
         }
         if let Some(note) = &self.note {
-            writeln!(out, "    {note}")?;
+            writeln!(out, "    {}", printable(note))?;
         }
         Ok(())
     }
@@ -150,14 +153,23 @@ impl Found {
     }
 }
 
-/// `address`, in quotes if a shell needs them.
-fn quoted(address: &str) -> String {
+/// `address` as an argument in any shell, in quotes if it needs them. `None`
+/// when a shell may take it for more: it can have a name in it that somebody
+/// else chose.
+fn argument(address: &str) -> Option<String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || "/:._-".contains(c);
     if address.chars().all(plain) {
-        address.into()
+        Some(address.into())
+    } else if address.chars().all(|c| plain(c) || " +,=@()".contains(c)) {
+        Some(format!("\"{address}\""))
     } else {
-        format!("\"{address}\"")
+        None
     }
+}
+
+/// `text` without what a terminal would act on.
+fn printable(text: &str) -> String {
+    text.replace(char::is_control, "\u{FFFD}")
 }
 
 pub fn run(args: Args) -> Result<()> {
@@ -225,6 +237,13 @@ mod tests {
             "Actisense W2K\n    canboat interface --kind actisense --data-format n2k-ascii \
              tcp://192.0.2.1:60002\n    Careful.\n"
         );
+        // A name that is a command stays out of ours.
+        assert_eq!(
+            text(&Found::new("An\x1b[2J", Kind::GsUsb, "usb:$(id)")),
+            "An\u{FFFD}[2J\n    canboat interface --kind gs-usb ADDRESS\n    \
+             ADDRESS is usb:$(id)\n"
+        );
+        assert_eq!(argument("usb:A 1").as_deref(), Some("\"usb:A 1\""));
         let mut json = Vec::new();
         w2k.write_json(&mut json).unwrap();
         assert_eq!(

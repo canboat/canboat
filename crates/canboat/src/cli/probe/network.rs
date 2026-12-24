@@ -163,7 +163,8 @@ fn server(service: &Service) -> Option<Found> {
         service.name,
         key("version").map_or(String::new(), |v| format!(", version {v}"))
     );
-    Some(match key("raw") {
+    let raw = key("raw").and_then(|port| port.parse::<u16>().ok());
+    Some(match raw {
         Some(port) => Found::new(what, Kind::Plain, format!("tcp://{address}:{port}"))
             .note("Its raw port, to read from."),
         None => Found::unusable(
@@ -425,6 +426,11 @@ fn is_actisense(host: &Host, port: u16) -> bool {
     host.name.starts_with("Actisense") || (host.name.is_empty() && ACTISENSE_PORTS.contains(&port))
 }
 
+/// Whether `host` answered EByte's discovery.
+fn is_ebyte(host: &Host) -> bool {
+    host.name.starts_with(EBYTE_NAME)
+}
+
 /// `kind`, as an Actisense gateway means it: the same lines and sentences
 /// come from others.
 fn actisense_kind(kind: Kind) -> Kind {
@@ -498,7 +504,7 @@ fn describe(address: Ipv4Addr, host: &Host, ports: &[(u16, Port)], asked: bool) 
                 Found::new(what(), Kind::Maretron, at(port))
                     .note("Perhaps a Maretron IPG100: that says nothing before canboat does."),
             ),
-            Port::Silent if EBYTE_PORTS.contains(&port) && host.certain => found.push(
+            Port::Silent if EBYTE_PORTS.contains(&port) && is_ebyte(host) => found.push(
                 Found::new(what(), Kind::Ebyte, at(port))
                     .note("It sent nothing: is there traffic on its CAN bus?"),
             ),
@@ -522,7 +528,7 @@ fn describe(address: Ipv4Addr, host: &Host, ports: &[(u16, Port)], asked: bool) 
         } else {
             format!("{} at {address}", host.name)
         };
-        let note = if host.name.starts_with(EBYTE_NAME) {
+        let note = if is_ebyte(host) {
             "No CAN data here. An ECAN-W01 answers on its Ethernet port, but passes CAN data \
              over Wi-Fi only: give its Wi-Fi address."
         } else if ports.len() == 1 {
@@ -601,14 +607,29 @@ pub(super) fn find(timeout: Duration) -> Vec<Found> {
         };
         add(&mut hosts, YACHT_DEVICES_AP, host);
     }
+    let sent = udp.join().unwrap_or_default();
+    found.extend(sent.iter().filter_map(|s| describe_udp(s, &hosts)));
     found.extend(look_at(hosts, false));
-    for (port, from, stream) in udp.join().unwrap_or_default() {
-        if let Stream::Kind(kind) = stream {
-            let what = format!("UDP from {from}: {}", kind.describe());
-            found.push(Found::new(what, kind, format!("udp://{port}")).note("To read from only."));
-        }
-    }
     found
+}
+
+/// What came over UDP, as it is meant by the one of `hosts` that sent it.
+fn describe_udp(&(port, from, stream): &(u16, IpAddr, Stream), hosts: &Hosts) -> Option<Found> {
+    let Stream::Kind(kind) = stream else {
+        return None;
+    };
+    let unknown = Host::default();
+    let host = match from {
+        IpAddr::V4(from) => hosts.get(&from).unwrap_or(&unknown),
+        IpAddr::V6(_) => &unknown,
+    };
+    let kind = if is_actisense(host, port) {
+        actisense_kind(kind)
+    } else {
+        kind
+    };
+    let what = format!("UDP from {from}: {}", kind.describe());
+    Some(Found::new(what, kind, format!("udp://{port}")).note("To read from only."))
 }
 
 /// The address and the port, if any, that `host` names.
@@ -726,7 +747,9 @@ mod tests {
         let mut s = service(CANBOAT, "canboat on boat");
         s.txt = vec![("version".into(), "10.2.0".into())];
         assert!(server(&s).unwrap().open.is_none());
-        s.txt.push(("raw".into(), "2603".into()));
+        s.txt.push(("raw".into(), "2603;id".into()));
+        assert!(server(&s).unwrap().open.is_none());
+        s.txt[1].1 = "2603".into();
         let found = server(&s).unwrap();
         assert_eq!(opened(&[found]), [("plain", None, "tcp://192.0.2.1:2603")]);
     }
@@ -766,6 +789,38 @@ mod tests {
         let one = describe(AT, &Host::default(), &closed, true);
         assert_eq!(one[0].note.as_deref(), Some("That port is closed."));
         assert_eq!(describe(AT, &Host::default(), &closed, false).len(), 0);
+    }
+
+    /// Another gateway's port that sends nothing is no EByte's.
+    #[test]
+    fn a_silent_port_is_an_ebyte_only_at_an_ebyte() {
+        let mut host = Host {
+            name: "Actisense gateway w2k".into(),
+            certain: true,
+            ..Host::default()
+        };
+        let silent = [(8881, Port::Silent)];
+        assert!(describe(AT, &host, &silent, false)[0].open.is_none());
+        host.name = format!("{EBYTE_NAME} 02:00:5e:10:00:01");
+        let found = describe(AT, &host, &silent, false);
+        assert_eq!(opened(&found), [("ebyte", None, "tcp://192.0.2.1:8881")]);
+    }
+
+    /// The same sentences have their data in another order from an Actisense
+    /// gateway than from a MiniPlex.
+    #[test]
+    fn what_comes_over_udp_is_as_its_sender_means_it() {
+        let mut hosts = Hosts::new();
+        let sent = |port| (port, IpAddr::V4(AT), Stream::Kind(Kind::Miniplex));
+        let kind = |port, hosts: &Hosts| {
+            let (name, _) = describe_udp(&sent(port), hosts).unwrap().open.unwrap();
+            (name.kind, name.data_format)
+        };
+        assert_eq!(kind(10110, &hosts), ("miniplex", None));
+        assert_eq!(kind(60002, &hosts), ("actisense", Some("mxpgn")));
+        let w2k = host_of(&service(ACTISENSE, "w2k-344234")).unwrap();
+        add(&mut hosts, AT, w2k);
+        assert_eq!(kind(10110, &hosts), ("actisense", Some("mxpgn")));
     }
 
     /// An ECAN-W01 answers on the cable, which carries no CAN data.
@@ -808,8 +863,14 @@ mod tests {
     /// Looking at a port sends nothing to it.
     #[test]
     fn a_port_is_only_listened_to() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
+        // The lines mean something else at an Actisense gateway's port.
+        let (listener, port) = std::iter::repeat_with(|| {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            (listener, port)
+        })
+        .find(|(_, port)| !ACTISENSE_PORTS.contains(port))
+        .unwrap();
         let gateway = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             stream

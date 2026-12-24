@@ -90,16 +90,13 @@ fn note(kind: Kind) -> Option<&'static str> {
     }
 }
 
-/// The serial ports `d` may be at: the one that is, if the system or its
-/// name tells.
-fn ports_of<'a>(d: &Device, ports: &'a [Port]) -> Vec<&'a str> {
+/// The serial ports `d` may be at, and whether the system or its name tells
+/// that it is.
+fn ports_of<'a>(d: &Device, ports: &'a [Port]) -> (Vec<&'a str>, bool) {
     let name = |p: &'a Port| p.name.as_str();
     if let Some(at) = &d.sysfs {
-        return ports
-            .iter()
-            .filter(|p| p.sysfs.as_ref() == Some(at))
-            .map(name)
-            .collect();
+        let its = ports.iter().filter(|p| p.sysfs.as_ref() == Some(at));
+        return (its.map(name).collect(), true);
     }
     // macOS names a port after the serial number, if there is one.
     let by_serial = d
@@ -108,13 +105,14 @@ fn ports_of<'a>(d: &Device, ports: &'a [Port]) -> Vec<&'a str> {
         .filter(|s| s.len() > 2)
         .and_then(|s| ports.iter().map(name).find(|p| p.contains(s)));
     match by_serial {
-        Some(port) => vec![port],
-        None => ports.iter().map(name).collect(),
+        Some(port) => (vec![port], true),
+        None => (ports.iter().map(name).collect(), false),
     }
 }
 
-/// What there is to say about the attached `devices`.
-fn describe(devices: &[Device], ports: &[Port]) -> Vec<Found> {
+/// What there is to say about the attached `devices`. With `usb_first` one
+/// that canboat can open without its port is, when it is unclear which it has.
+fn describe(devices: &[Device], ports: &[Port], usb_first: bool) -> Vec<Found> {
     let known: Vec<_> = devices
         .iter()
         .filter_map(|d| identify(d).map(|k| (d, k)))
@@ -126,10 +124,9 @@ fn describe(devices: &[Device], ports: &[Port]) -> Vec<Found> {
                 Some(serial) => format!("{what}, serial number {serial}"),
                 None => what.to_string(),
             };
-            let ports = if way == Way::Usb {
-                Vec::new()
-            } else {
-                ports_of(d, ports)
+            let (ports, sure) = match way {
+                Way::Usb => (Vec::new(), true),
+                Way::Port | Way::PortOrUsb => ports_of(d, ports),
             };
             // Which of several `usb` it is.
             let alone = known.iter().filter(|(_, (k, ..))| *k == kind).count() == 1;
@@ -139,12 +136,18 @@ fn describe(devices: &[Device], ports: &[Port]) -> Vec<Found> {
                 None => "usb".to_string(),
             };
             let (address, unsure) = match (&ports[..], way) {
-                ([port], _) => (port.to_string(), None),
-                (_, Way::Usb | Way::PortOrUsb) => (usb, None),
+                ([port, ..], _) if sure => (port.to_string(), None),
+                ([], Way::Usb | Way::PortOrUsb) => (usb, None),
+                (_, Way::Usb) => (usb, None),
+                (_, Way::PortOrUsb) if usb_first => (usb, None),
                 ([], Way::Port) => {
                     return Found::unusable(what, "It has no serial port: is its driver missing?");
                 }
-                ([first, ..], Way::Port) => (
+                ([only], _) => (
+                    only.to_string(),
+                    Some("Its serial port is probably this one, the only one there is.".into()),
+                ),
+                ([first, ..], _) => (
                     first.to_string(),
                     Some(format!("Its serial port is one of {}.", ports.join(", "))),
                 ),
@@ -286,7 +289,8 @@ fn describe_interfaces(interfaces: &[Port], devices: &mut Vec<Device>) -> Vec<Fo
 pub(super) fn find() -> Vec<Found> {
     let mut devices = devices();
     let mut found = describe_interfaces(&can_interfaces(), &mut devices);
-    found.extend(describe(&devices, &serial_ports()));
+    // On Windows it can only do without a port that has the WinUSB driver.
+    found.extend(describe(&devices, &serial_ports(), !cfg!(windows)));
     found.sort();
     found
 }
@@ -334,14 +338,22 @@ mod tests {
             port("/dev/cu.usbserial-9"),
         ];
         assert_eq!(
-            addresses(&describe(&devices, &ports)),
+            addresses(&describe(&devices, &ports, true)),
             [("actisense", "usb"), ("slcan", "/dev/cu.usbmodem2061358F1")]
         );
-        let found = describe(&devices[1..], &[port("COM3"), port("COM4")]);
+        // The only port need not be its own.
+        assert_eq!(
+            addresses(&describe(&devices[..1], &ports[..1], true)),
+            [("actisense", "usb")]
+        );
+        let found = describe(&devices[..1], &[port("COM3")], false);
+        assert_eq!(addresses(&found), [("actisense", "COM3")]);
+        assert!(found[0].note.as_deref().unwrap().contains("probably"));
+        let found = describe(&devices[1..], &[port("COM3"), port("COM4")], false);
         assert_eq!(addresses(&found), [("slcan", "COM3")]);
         let note = found[0].note.as_deref().unwrap();
         assert!(note.contains("one of COM3, COM4"), "{note}");
-        let none = describe(&devices[1..], &[]);
+        let none = describe(&devices[1..], &[], true);
         assert!(none[0].open.is_none(), "{none:?}");
     }
 
@@ -350,7 +362,7 @@ mod tests {
     fn two_adapters_of_a_kind_are_told_apart() {
         let devices = ["A", "B"].map(|s| device((0x1D50, 0x606F), "candleLight", Some(s)));
         assert_eq!(
-            addresses(&describe(&devices, &[])),
+            addresses(&describe(&devices, &[], true)),
             [("gs-usb", "usb:A"), ("gs-usb", "usb:B")]
         );
     }

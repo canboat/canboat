@@ -77,11 +77,12 @@ pub(super) fn classify(bytes: &[u8]) -> Stream {
     if bytes.starts_with(ebyte::LIMITED) {
         return Stream::EbyteFull;
     }
-    if let Some(kind) = bst(bytes) {
-        return Stream::Kind(kind);
-    }
+    // Its data may look like a BST message.
     if ebyte::is_stream(bytes) {
         return Stream::Kind(Kind::Ebyte);
+    }
+    if let Some(kind) = bst(bytes) {
+        return Stream::Kind(kind);
     }
     let mut nmea0183 = false;
     // The last line is perhaps not whole.
@@ -122,10 +123,15 @@ mod tests {
             0x88, 0x11, 0xF8, 0x0E, 0x28, 0xC0, 0x1C, 0x01, 0xD1, 0x73, 0x8E, 0x0E, 0x35, 0x88,
             0x11, 0xF8, 0x0E, 0x28, 0xC1, 0x63, 0x3A, 0x03, 0xF7, 0x48, 0xB2, 0x1F,
         ];
-        let cases: [(&[u8], Kind); 11] = [
+        let bst_inside = [
+            0x88, 0x09, 0xF1, 0x12, 0x01, 0x10, 0x02, 0x93, 0, 0, 0x10, 0x03, 0, 0x88, 0x09, 0xF1,
+            0x12, 0x01, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let cases: [(&[u8], Kind); 12] = [
             (&ngt, Kind::NGT1),
             (&raw, Kind::Actisense(ActisenseFormat::RawActisense)),
             (&ecan, Kind::Ebyte),
+            (&bst_inside, Kind::Ebyte),
             (
                 b"A491133.364 28FF2 1F801 BE52B11F7DDA3903\r\n",
                 Kind::Actisense(ActisenseFormat::N2kAscii),
