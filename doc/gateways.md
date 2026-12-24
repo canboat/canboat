@@ -316,6 +316,42 @@ until its original driver is restored (Device Manager → *Roll back driver* or
 WinUSB. The USB-CAN-A has been tested this way on Windows 11; the CANalyst-II
 has not yet.
 
+## How much traffic each takes
+
+A 250 kbit/s bus carries at most about 1,770 full frames a second. Measured in
+December 2026 with canboat sending as fast as it could, and with the bus
+flooded by another device; other traffic was on the bus too. CPU is the
+processor time canboat used for each second of sending, as part of one core, on
+a Mac (M) or a small Linux virtual machine (L).
+
+| Adapter or gateway | Sends, frames/s | Receives, frames/s | CPU sending |
+| --- | --- | --- | --- |
+| candleLight on a CANable 2, `gs-usb` | 1,779 | all of 1,646 | 10% (M) |
+| SocketCAN (Linux) | 1,785 | not measured | 6% (L) |
+| CANalyst-II | 1,774 | all of 1,790 | 33% (L) |
+| SLCAN: CANable 2 | 1,636 | all of 1,779 | 5% (M) |
+| SLCAN: LAWICEL CANUSB | 1,646 | all of 1,779 | 14% (M) |
+| EByte ECAN-W01, Wi-Fi | 1,608 | all of 1,400 | 6% (L) |
+| Waveshare USB-CAN-A, serial port | 1,056 | all of 1,778 | 4% (M) |
+| Waveshare USB-CAN-A, `usb` | 967 | not measured | 6% (M) |
+| Actisense NGT-1 | 548 | about 450 | 1% (L) |
+| Yacht Devices YDEN-03, RAW over TCP | 180 | all of 1,400 | 1% (L) |
+| Actisense W2K-2, N2K ASCII over TCP | 140 | 130 to 200 | not measured |
+
+- Nothing was lost in sending, except by two gateways. The YDEN-03 misses about
+  1 frame in 150 even at this pace, and more when sent to faster. The NGT-1 lost
+  1 to 4 frames once a minute, also at 350 frames a second.
+- The NGT-1 and the W2K-2 dropped the rest of what was on the bus when it was
+  busier than they can pass on.
+- canboat holds back what an adapter cannot take yet. Of a longer flood than
+  that, some 16,000 messages for a USB adapter or an ECAN and 1,000 frames for
+  SocketCAN, it drops the rest and logs an error.
+
+On an adapter where canboat is the node, it reports every 5 seconds how busy the
+bus is and how many frames it or the adapter refused, in PGN 262400. For a USB
+adapter or an ECAN the load is exact: it is counted from the bits each frame
+takes. SocketCAN's is an estimate.
+
 ## The AOS simulator
 
 The Across Ocean Systems NMEA 2000 / NMEA 0183 Simulator also works as a

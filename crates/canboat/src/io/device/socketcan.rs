@@ -205,6 +205,11 @@ mod imp {
         !lost
     }
 
+    /// How long to wait for room in the interface's queue. That holds 10
+    /// frames by default, some 5 ms of a bus of 250 kbit/s.
+    const FULL_WAIT_MS: u64 = 1;
+
+    /// Write the oldest frame; `false` when it did not go out.
     fn tx_drain_one(sock: &CanSocket, tx_buf: &mut TxBuffer) -> bool {
         let Some(frame) = tx_buf.queue.front() else {
             return false;
@@ -603,6 +608,10 @@ mod imp {
             };
             claimer.start(&mut bus);
         }
+        // The interface's queue had no room for the last frame. The socket
+        // counts as writable all the same, so polling for that would only
+        // spin.
+        let mut full = false;
 
         loop {
             let now = now_ms();
@@ -664,13 +673,17 @@ mod imp {
             if !tx_buf.is_empty() && wait > 5 {
                 wait = 5;
             }
+            if full {
+                wait = wait.min(FULL_WAIT_MS);
+            }
             if wait > MAX_POLL_MS {
                 wait = MAX_POLL_MS;
             }
             let timeout_arg = wait.min(i32::MAX as u64) as i32;
 
-            // 3. poll() — POLLIN always; POLLOUT only while TX is pending.
-            let events = if tx_buf.is_empty() {
+            // 3. poll() — POLLIN always; POLLOUT only while TX is pending
+            //    and may have room.
+            let events = if tx_buf.is_empty() || full {
                 libc::POLLIN
             } else {
                 libc::POLLIN | libc::POLLOUT
@@ -710,7 +723,8 @@ mod imp {
             // 5. Drain one TX frame per writability wakeup (or per
             //    safety-net timeout).
             if !tx_buf.is_empty() {
-                tx_drain_one(&sock, &mut tx_buf);
+                let queued = tx_buf.queue.len();
+                full = !tx_drain_one(&sock, &mut tx_buf) && tx_buf.queue.len() == queued;
             }
 
             // 6. Drain RX in `recvmmsg` batches up to a per-wakeup budget;
