@@ -744,7 +744,7 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
 }
 
 /// Whether a read error is only the read timing out, to read on after.
-/// A serial port's timeout is TimedOut, made up by the serialport crate;
+/// A serial port's timeout is TimedOut, made up by the serial2 crate;
 /// a socket's read timeout is WouldBlock on Unix, TimedOut on Windows.
 /// On Unix an ETIMEDOUT from the OS is the connection timing out instead:
 /// its TCP keepalive got no answer from the gateway (canboat#1039).
@@ -1160,7 +1160,7 @@ mod tests {
     #[test]
     fn only_a_read_timeout_is_read_on_after() {
         assert!(is_read_timeout(&io::ErrorKind::WouldBlock.into()));
-        // The serialport crate's: no OS error.
+        // The serial2 crate's: no OS error.
         assert!(is_read_timeout(&io::Error::new(
             io::ErrorKind::TimedOut,
             "Operation timed out"
