@@ -343,9 +343,10 @@ impl AddressClaim {
         self.name = name;
         self.insisted = false;
         log::warn!(
-            "address claim: the node at address {src} already uses our NAME ({}); taking \
-             unique number {} instead. Two canboat nodes on one computer get the same NAME: \
-             give each its own with --unique <N>",
+            "address claim: the node at address {src} on this bus already uses our NAME ({}); \
+             using unique number {} instead. This happens when two canboat nodes on one \
+             computer are on the same bus. Which node gets which number depends on which \
+             starts first; to fix it, give each its own with --unique <N>",
             describe_name(old),
             name & UNIQUE_MASK
         );
@@ -357,8 +358,8 @@ impl AddressClaim {
         if !self.clash_warned {
             self.clash_warned = true;
             log::warn!(
-                "address claim: the node at address {src} claims with our NAME ({}); give each \
-                 node its own unique number (--unique <N>)",
+                "address claim: the node at address {src} on this bus claims with our NAME ({}); \
+                 give each node its own unique number (--unique <N>)",
                 describe_name(self.name)
             );
         }
