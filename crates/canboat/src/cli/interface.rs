@@ -54,6 +54,7 @@ fn producer(kind: Kind) -> &'static str {
         Kind::UsbCanA => "usb-can-a",
         Kind::Slcan => "slcan",
         Kind::GsUsb => "gs-usb",
+        Kind::Ebyte => "ebyte",
     }
 }
 

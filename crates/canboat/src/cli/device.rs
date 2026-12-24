@@ -648,6 +648,7 @@ mod tests {
             Kind::UsbCanA,
             Kind::Slcan,
             Kind::GsUsb,
+            Kind::Ebyte,
             Kind::Aos,
         ] {
             assert!(
@@ -789,6 +790,7 @@ mod tests {
                 "usb-can-a",
                 "slcan",
                 "gs-usb",
+                "ebyte",
             ]
         );
     }

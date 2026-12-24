@@ -43,6 +43,8 @@ pub mod canboat_csv;
 #[cfg(feature = "io")]
 pub mod candump;
 #[cfg(feature = "io")]
+pub mod ebyte;
+#[cfg(feature = "io")]
 pub mod gs_usb;
 #[cfg(feature = "io")]
 pub mod ikonvert;
@@ -108,6 +110,20 @@ pub trait DeviceDecoder<F = RawFrame>: Send + 'static {
     /// does every 250 ms), so a decoder's own deadlines advance on a quiet
     /// line too. Nothing by default.
     fn tick(&mut self, _events: &mut Vec<DeviceEvent<F>>) {}
+
+    /// Called once when the stream ends or fails, before the reader stops:
+    /// the frames still held back for bytes that will not come now. Nothing
+    /// by default.
+    fn finish(&mut self, _events: &mut Vec<DeviceEvent<F>>) {}
+
+    /// Why the device will send nothing more on this connection, once what
+    /// it sent says so (an EByte gateway with no free client slot). The
+    /// reader stops there and [`DeviceHandle::lost`] gives this reason, so
+    /// a supervisor reconnects as after any other lost connection. `None`
+    /// by default.
+    fn ended(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Encoder half: turns app-side [`RawFrame`]s into device bytes, plus
@@ -715,6 +731,8 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
         match reader.read(&mut buf) {
             // The stream of a device that was closed ends too.
             Ok(0) => {
+                decoder.finish(&mut events);
+                deliver(&mut events);
                 if !closed.load(Ordering::Acquire) {
                     lost.set("the device ended the connection");
                 }
@@ -723,6 +741,10 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
             Ok(n) => {
                 decoder.decode(&buf[..n], &mut events);
                 if !deliver(&mut events) {
+                    return;
+                }
+                if let Some(why) = decoder.ended() {
+                    lost.set(&why);
                     return;
                 }
             }
@@ -734,6 +756,8 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => {
+                decoder.finish(&mut events);
+                deliver(&mut events);
                 let why = format!("device read error: {e}");
                 log::error!("{why}");
                 lost.set(&why);

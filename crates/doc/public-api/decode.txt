@@ -322,7 +322,10 @@ pub fn canboat::codec::raw::Bst95::new() -> Self
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Bst95
 pub fn canboat::codec::raw::Bst95::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Bst95::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Bst95::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Bst95::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Bst95::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Bst95::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Bst95::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Bst95::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Bst95::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -354,7 +357,10 @@ pub fn canboat::codec::raw::Canalyst::new() -> Self
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Canalyst
 pub fn canboat::codec::raw::Canalyst::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Canalyst::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Canalyst::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Canalyst::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Canalyst::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Canalyst::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Canalyst::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Canalyst::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Canalyst::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -370,7 +376,10 @@ pub fn canboat::codec::raw::Candump::with_clock(fn() -> u64) -> Self
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Candump
 pub fn canboat::codec::raw::Candump::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Candump::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Candump::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Candump::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Candump::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Candump::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Candump::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Candump::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Candump::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -391,6 +400,22 @@ impl core::fmt::Debug for canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Capabilities::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for canboat::codec::raw::Capabilities
 impl core::marker::StructuralPartialEq for canboat::codec::raw::Capabilities
+pub struct canboat::codec::raw::Ebyte
+impl canboat::codec::raw::Ebyte
+pub fn canboat::codec::raw::Ebyte::new(u32) -> Self
+impl canboat::codec::raw::RawCodec for canboat::codec::raw::Ebyte
+pub fn canboat::codec::raw::Ebyte::capabilities(&self) -> canboat::codec::raw::Capabilities
+pub fn canboat::codec::raw::Ebyte::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Ebyte::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Ebyte::ended(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Ebyte::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Ebyte::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Ebyte::open(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Ebyte::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Ebyte::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
+pub fn canboat::codec::raw::Ebyte::write_gap(&self) -> core::time::Duration
+impl core::fmt::Debug for canboat::codec::raw::Ebyte
+pub fn canboat::codec::raw::Ebyte::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct canboat::codec::raw::GsUsb
 impl canboat::codec::raw::GsUsb
 pub const canboat::codec::raw::GsUsb::FRAME_LEN: usize
@@ -398,7 +423,10 @@ pub fn canboat::codec::raw::GsUsb::new() -> Self
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::GsUsb
 pub fn canboat::codec::raw::GsUsb::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::GsUsb::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::GsUsb::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::GsUsb::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::GsUsb::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::GsUsb::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::GsUsb::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::GsUsb::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::GsUsb::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -414,7 +442,10 @@ pub fn canboat::codec::raw::Mxpgn::miniplex() -> Self
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Mxpgn
 pub fn canboat::codec::raw::Mxpgn::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Mxpgn::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Mxpgn::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Mxpgn::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Mxpgn::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Mxpgn::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Mxpgn::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Mxpgn::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Mxpgn::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -428,7 +459,10 @@ pub fn canboat::codec::raw::Slcan::new(u32) -> core::option::Option<Self>
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Slcan
 pub fn canboat::codec::raw::Slcan::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Slcan::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Slcan::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Slcan::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Slcan::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Slcan::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Slcan::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Slcan::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Slcan::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -442,7 +476,10 @@ pub fn canboat::codec::raw::UsbCanA::new(u32) -> core::option::Option<Self>
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::UsbCanA
 pub fn canboat::codec::raw::UsbCanA::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::UsbCanA::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::UsbCanA::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::UsbCanA::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::UsbCanA::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::UsbCanA::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::UsbCanA::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::UsbCanA::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::UsbCanA::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -456,7 +493,10 @@ pub fn canboat::codec::raw::Ydwg::ydnu() -> Self
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Ydwg
 pub fn canboat::codec::raw::Ydwg::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Ydwg::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Ydwg::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Ydwg::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Ydwg::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Ydwg::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Ydwg::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Ydwg::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Ydwg::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -468,7 +508,10 @@ pub fn canboat::codec::raw::Ydwg::fmt(&self, &mut core::fmt::Formatter<'_>) -> c
 pub trait canboat::codec::raw::RawCodec
 pub fn canboat::codec::raw::RawCodec::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::RawCodec::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::RawCodec::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::RawCodec::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::RawCodec::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::RawCodec::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::RawCodec::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::RawCodec::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::RawCodec::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -476,7 +519,10 @@ pub fn canboat::codec::raw::RawCodec::write_gap(&self) -> core::time::Duration
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Bst95
 pub fn canboat::codec::raw::Bst95::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Bst95::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Bst95::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Bst95::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Bst95::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Bst95::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Bst95::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Bst95::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Bst95::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -484,7 +530,10 @@ pub fn canboat::codec::raw::Bst95::write_gap(&self) -> core::time::Duration
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Canalyst
 pub fn canboat::codec::raw::Canalyst::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Canalyst::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Canalyst::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Canalyst::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Canalyst::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Canalyst::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Canalyst::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Canalyst::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Canalyst::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -492,15 +541,32 @@ pub fn canboat::codec::raw::Canalyst::write_gap(&self) -> core::time::Duration
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Candump
 pub fn canboat::codec::raw::Candump::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Candump::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Candump::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Candump::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Candump::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Candump::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Candump::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Candump::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Candump::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
 pub fn canboat::codec::raw::Candump::write_gap(&self) -> core::time::Duration
+impl canboat::codec::raw::RawCodec for canboat::codec::raw::Ebyte
+pub fn canboat::codec::raw::Ebyte::capabilities(&self) -> canboat::codec::raw::Capabilities
+pub fn canboat::codec::raw::Ebyte::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Ebyte::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Ebyte::ended(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Ebyte::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Ebyte::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Ebyte::open(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Ebyte::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Ebyte::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
+pub fn canboat::codec::raw::Ebyte::write_gap(&self) -> core::time::Duration
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::GsUsb
 pub fn canboat::codec::raw::GsUsb::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::GsUsb::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::GsUsb::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::GsUsb::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::GsUsb::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::GsUsb::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::GsUsb::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::GsUsb::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::GsUsb::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -508,7 +574,10 @@ pub fn canboat::codec::raw::GsUsb::write_gap(&self) -> core::time::Duration
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Mxpgn
 pub fn canboat::codec::raw::Mxpgn::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Mxpgn::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Mxpgn::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Mxpgn::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Mxpgn::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Mxpgn::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Mxpgn::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Mxpgn::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Mxpgn::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -516,7 +585,10 @@ pub fn canboat::codec::raw::Mxpgn::write_gap(&self) -> core::time::Duration
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Slcan
 pub fn canboat::codec::raw::Slcan::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Slcan::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Slcan::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Slcan::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Slcan::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Slcan::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Slcan::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Slcan::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Slcan::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -524,7 +596,10 @@ pub fn canboat::codec::raw::Slcan::write_gap(&self) -> core::time::Duration
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::UsbCanA
 pub fn canboat::codec::raw::UsbCanA::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::UsbCanA::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::UsbCanA::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::UsbCanA::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::UsbCanA::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::UsbCanA::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::UsbCanA::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::UsbCanA::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::UsbCanA::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -532,7 +607,10 @@ pub fn canboat::codec::raw::UsbCanA::write_gap(&self) -> core::time::Duration
 impl canboat::codec::raw::RawCodec for canboat::codec::raw::Ydwg
 pub fn canboat::codec::raw::Ydwg::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn canboat::codec::raw::Ydwg::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn canboat::codec::raw::Ydwg::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn canboat::codec::raw::Ydwg::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn canboat::codec::raw::Ydwg::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn canboat::codec::raw::Ydwg::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Ydwg::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn canboat::codec::raw::Ydwg::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn canboat::codec::raw::Ydwg::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>
@@ -540,7 +618,10 @@ pub fn canboat::codec::raw::Ydwg::write_gap(&self) -> core::time::Duration
 impl<C: canboat::codec::raw::RawCodec + ?core::marker::Sized> canboat::codec::raw::RawCodec for alloc::boxed::Box<C>
 pub fn alloc::boxed::Box<C>::capabilities(&self) -> canboat::codec::raw::Capabilities
 pub fn alloc::boxed::Box<C>::close(&mut self) -> alloc::vec::Vec<u8>
+pub fn alloc::boxed::Box<C>::end(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
+pub fn alloc::boxed::Box<C>::ended(&self) -> core::option::Option<alloc::string::String>
 pub fn alloc::boxed::Box<C>::failed(&self) -> core::option::Option<alloc::string::String>
+pub fn alloc::boxed::Box<C>::idle(&mut self, &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn alloc::boxed::Box<C>::open(&mut self) -> alloc::vec::Vec<u8>
 pub fn alloc::boxed::Box<C>::receive(&mut self, &[u8], &mut alloc::vec::Vec<canboat::codec::raw::Event>)
 pub fn alloc::boxed::Box<C>::send(&mut self, &canboat::codec::raw::CanFrame) -> core::result::Result<alloc::vec::Vec<u8>, canboat::codec::Refused>

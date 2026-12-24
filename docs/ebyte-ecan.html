@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EByte ECAN gateways</title>
+<style>
+:root { color-scheme: light dark; }
+body { font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+       line-height: 1.55; max-width: 50rem; margin: 2rem auto; padding: 0 1rem;
+       color: #1a1a1a; background: #fff; }
+@media (prefers-color-scheme: dark) { body { color: #ddd; background: #1a1a1a; } }
+h1, h2, h3, h4 { line-height: 1.25; margin-top: 1.6em; }
+h1 { border-bottom: 2px solid #8884; padding-bottom: .2em; }
+h2 { border-bottom: 1px solid #8884; padding-bottom: .2em; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+       background: #8881; padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: #8881; padding: .8em 1em; border-radius: 6px; overflow-x: auto; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; margin: 1em 0; display: block; overflow-x: auto; }
+th, td { border: 1px solid #8886; padding: .35em .7em; text-align: left; }
+th { background: #8882; }
+blockquote { border-left: 4px solid #8884; margin: 1em 0; padding: .2em 1em; color: #666; }
+a { color: #1a73e8; }
+nav { font-size: .9em; margin-bottom: 1rem; }
+.alert { color: inherit; }
+.alert-title { font-weight: bold; margin-bottom: .3em; }
+.alert-note, .alert-tip { border-left-color: #1a73e8; }
+.alert-important { border-left-color: #8250df; }
+.alert-warning { border-left-color: #bf8700; }
+.alert-caution { border-left-color: #cf222e; }
+</style>
+</head>
+<body>
+<nav><a href="index.html">CANboat documentation</a></nav>
+<h1 id="ebyte-ecan-gateways">EByte ECAN gateways</h1>
+<p>The EByte ECAN-E01 (Ethernet) and ECAN-W01 (Wi-Fi) put a CAN bus on a TCP socket, and canboat runs its NMEA 2000 node on them: <code>canboat interface --kind ebyte tcp://&lt;address&gt;</code>. They are cheap and work well once set up, but they are not shipped ready for NMEA 2000, and EByte's set-up tool runs only on Windows.</p>
+<p><strong>Caveat: the ECAN-W01 passes CAN data over Wi-Fi only.</strong> It has an Ethernet port, but that port is only for configuring it and updating its firmware, and no setting changes that. If you want a wired connection, use the ECAN-E01.</p>
+<p>This page is what we learned setting up an ECAN-W01 in the CANboat lab in December 2026: how to wire it, what to set, and how to set it <strong>without EByte's tool</strong>, over the gateway's UDP configuration protocol. The protocol was first worked out for the E01 by <a href="https://github.com/pmarches/ecan-bridge">pmarches/ecan-bridge</a>; the W01 speaks the same protocol with a different page layout. The script below is for the W01 only; for an E01, use EByte's tool.</p>
+<h2 id="what-canboat-needs">What canboat needs</h2>
+<table>
+<thead><tr>
+<th>Setting</th>
+<th>Factory</th>
+<th>For NMEA 2000</th>
+</tr></thead>
+<tbody>
+<tr><td>CAN bit rate</td><td>E01: 1000 kbit/s, W01: 100 kbit/s</td><td><strong>250 kbit/s</strong></td></tr>
+<tr><td>Mode of the CAN socket</td><td>TCP Server, 8881 for CAN1, 8882 for CAN2</td><td>the same</td></tr>
+<tr><td>W01 network</td><td>its own Wi-Fi access point, <code>ECAN-W01-&lt;MAC&gt;</code>, with EByte's published default password, at 192.168.4.101</td><td>best: join your own Wi-Fi</td></tr>
+</tbody>
+</table>
+<p>At the wrong bit rate the gateway receives nothing. canboat does not set or read the gateway's rate: <code>--bitrate</code> only tells canboat what the bus runs at.</p>
+<p>Leaving a W01 as an access point with its default password lets anyone in range send onto your NMEA 2000 bus. Join it to your own Wi-Fi network instead (below), which turns its own network off.</p>
+<h2 id="the-w01-passes-can-data-over-wi-fi-only">The W01 passes CAN data over Wi-Fi only</h2>
+<p>The W01's Ethernet port is for configuration. Over the cable it answers ping and the UDP configuration protocol, but its TCP ports 8881 and 8882 do not accept connections, whether the W01 is an access point or has joined a network. Connect canboat over Wi-Fi.</p>
+<p>EByte says the same: its W01 manual (V1.0) describes the 10 Mbit/s Ethernet port as the way to configure the gateway from a PC and to update its firmware. EByte's configuration tool (V3.4) shows no Ethernet setting for the W01, nor a choice between Ethernet and Wi-Fi: its address settings are the Wi-Fi ones, and none of the gateway's configuration pages holds anything else.</p>
+<p>Expect Wi-Fi latency and bursts: in the lab, with a weak signal, about half the pings were lost and the first connection attempt often failed. <code>canboat interface</code> does not retry: when it cannot connect, or the connection drops, it exits with an error. Run it under a service manager that restarts it (systemd's <code>Restart=on-failure</code>, for one), or use <code>canboat server</code>, which reconnects to its device by itself. Either way, place a W01 where its signal is good.</p>
+<h2 id="wiring">Wiring</h2>
+<p>NMEA 2000 colours: <strong>white is CAN_H, blue is CAN_L</strong>, plus shield or ground. The gateway's screw terminals are marked H and L.</p>
+<p>A gateway that receives nothing at all from a busy bus is wired or set up wrong, and must not be used to send: its frames can put the other nodes on the bus off. So:</p>
+<ol>
+<li>With the power of the bus and the gateway off, connect H, L and ground, and check them with a meter: about 60 Ω between H and L on a bus terminated at both ends, and no short to ground.</li>
+<li>Switch the power on, and read before you send: run canboat with <code>--read-only --no-claim</code> and check that frames arrive.</li>
+<li>Only then let canboat claim an address and send.</li>
+</ol>
+<h2 id="results-with-canboat">Results with canboat</h2>
+<p>On the lab bus, with a W01 on Wi-Fi:</p>
+<ul>
+<li>canboat claims its address, and an ISO Request sent through the gateway is answered by every device on the bus.</li>
+<li>13,000 frames sent at 100, 400 and 800 frames/s arrived on the bus complete and in order, and the gateway passed on 13,000 frames sent by another adapter at the same rates, none lost.</li>
+<li>The gateway does not send back the frames canboat sends.</li>
+<li>With all its TCP client slots taken it answers <code>Sorry,Limited</code>, which canboat reports.</li>
+</ul>
+<h2 id="the-configuration-protocol">The configuration protocol</h2>
+<p>Everything is UDP. The gateway listens on port <strong>1901</strong>; send from port <strong>1902</strong>, because it answers on 1902. It answers discovery to the broadcast address <code>255.255.255.255:1902</code>, so the client must listen on <code>0.0.0.0:1902</code>, not on one address. It answers on the Ethernet port and, for a W01, on Wi-Fi too.</p>
+<table>
+<thead><tr>
+<th>Request</th>
+<th>Bytes</th>
+<th>Answer</th>
+</tr></thead>
+<tbody>
+<tr><td>Discover</td><td>the ASCII text <code>www.cdebyte.comwww.cdebyte.com</code>, to the gateway or to broadcast</td><td><code>fd 06</code>, the 6-byte MAC, 2 more bytes (<code>0a 00</code> on our W01)</td></tr>
+<tr><td>Read page <em>p</em></td><td><code>fe 00</code>, MAC, <em>p</em> as 2 bytes big-endian</td><td><code>fd 00</code>, MAC, <em>p</em>, CRC (2 bytes), the page's data</td></tr>
+<tr><td>Write page <em>p</em></td><td><code>fe 01</code>, MAC, <em>p</em>, CRC, the page's whole data</td><td>12 bytes starting <code>fd 01</code> and the MAC</td></tr>
+<tr><td>Reboot</td><td><code>fe 03</code>, MAC</td><td><code>fd 03</code>, MAC, 2 more bytes</td></tr>
+</tbody>
+</table>
+<ul>
+<li>The MAC is the one in the discovery answer (on a W01, its Wi-Fi MAC).</li>
+<li><strong>CRC:</strong> Modbus CRC-16 (start 0xFFFF, reflected polynomial 0xA001) over the page's data only, stored low byte first.</li>
+<li>A page read past the last page answers with the 12-byte header and no data.</li>
+<li>Settings take effect after a reboot.</li>
+</ul>
+<h3 id="pages-on-the-ecan-w01">Pages on the ECAN-W01</h3>
+<p>Our W01 (firmware 9127-0-12) has pages 0 to 4. Offsets count from the start of the page's data, after the 12-byte header; numbers are little-endian. Rows marked <em>seen</em> match what the gateway did or what EByte's tool shows; the others are our best reading and were not needed.</p>
+<p><strong>Page 0, the device (120 bytes):</strong> model <code>ECAN-W01</code>, firmware version, MAC, name, serial number, the static IP address, gateway, mask and DNS, as in ecan-bridge's E01 layout. Its last two bytes are the reboot time without data in seconds (300, <em>seen</em> in EByte's tool; 0 turns it off).</p>
+<p><strong>Pages 1 and 2, the CAN channels (290 bytes each):</strong></p>
+<table>
+<thead><tr>
+<th>Offset</th>
+<th>Meaning</th>
+<th>Factory</th>
+</tr></thead>
+<tbody>
+<tr><td>0</td><td>close a quiet connection after this many seconds, 0 = never</td><td>0</td></tr>
+<tr><td>1</td><td>empty the buffer when a client connects</td><td>1</td></tr>
+<tr><td>2</td><td>frames per TCP packet</td><td>50</td></tr>
+<tr><td>3</td><td>packet interval</td><td>1</td></tr>
+<tr><td>4–5</td><td><strong>bit rate in kbit/s</strong> (<em>seen</em>)</td><td>100</td></tr>
+<tr><td>6–7</td><td><strong>prescaler (BRP)</strong> (<em>seen</em>)</td><td>40</td></tr>
+<tr><td>8</td><td>probably the sync jump width</td><td>1</td></tr>
+<tr><td>9</td><td>time segment 1</td><td>13</td></tr>
+<tr><td>10</td><td>time segment 2</td><td>2</td></tr>
+</tbody>
+</table>
+<p>The CAN clock is 72 MHz: bit rate = 72,000,000 / (BRP × (3 + segment 1 + segment 2)). With segments 13 and 2 that is 100 kbit/s at BRP 40 and <strong>250 kbit/s at BRP 16</strong>. Change the bit rate field and the prescaler together. ecan-bridge takes page 2 for CAN1 and page 1 for CAN2; we set both alike, so we did not check which is which.</p>
+<p><strong>Page 3, the CAN filters (408 bytes):</strong> a block for each CAN channel, 168 bytes apart. Factory: offsets 9–10 and 177–178 are 1, and offsets 340 and 376 hold 0x1FFFFFFF, a mask that passes every ID. Not needed; not decoded further.</p>
+<p><strong>Page 4, Wi-Fi and sockets (396 bytes):</strong></p>
+<table>
+<thead><tr>
+<th>Offset</th>
+<th>Meaning</th>
+<th>Factory</th>
+</tr></thead>
+<tbody>
+<tr><td>0</td><td><strong>Wi-Fi mode: 1 = access point, 0 = join a network</strong> (<em>seen</em>)</td><td>1</td></tr>
+<tr><td>1–32</td><td><strong>network name (SSID)</strong>, zero padded (<em>seen</em>)</td><td><code>ECAN-W01-&lt;MAC&gt;</code></td></tr>
+<tr><td>33–96</td><td><strong>Wi-Fi password</strong>, zero padded (<em>seen</em>)</td><td>EByte's default</td></tr>
+<tr><td>97</td><td>probably the Wi-Fi security type</td><td>3</td></tr>
+<tr><td>98–101</td><td>static IP address</td><td>192.168.4.101</td></tr>
+<tr><td>102–105</td><td>gateway</td><td>192.168.4.1</td></tr>
+<tr><td>106–109</td><td>mask</td><td>255.255.255.0</td></tr>
+<tr><td>114</td><td><strong>DHCP: 1 = on</strong> (<em>seen</em>)</td><td>0</td></tr>
+<tr><td>246, 248, 252</td><td>CAN1 socket: probably its mode (1), then its port twice</td><td>1, 8881, 8881</td></tr>
+<tr><td>386, 388, 392</td><td>CAN2 socket, the same</td><td>1, 8882, 8882</td></tr>
+</tbody>
+</table>
+<p>Page 4 holds your Wi-Fi password: don't post a dump of it.</p>
+<h3 id="changing-a-setting-safely">Changing a setting safely</h3>
+<ol>
+<li>Discover the gateway and read the page.</li>
+<li>Save the reply, to put back if needed.</li>
+<li>Change only the bytes you mean to, and write the whole page with a new CRC.</li>
+<li>Read it back and compare it byte for byte with what you wrote.</li>
+<li>Reboot. The gateway is gone for about 30 s.</li>
+</ol>
+<p><strong>250 kbit/s (W01):</strong> on pages 1 and 2, set offsets 4–5 to 250 (<code>fa 00</code>) and offsets 6–7 to 16 (<code>10 00</code>). This holds for time segments 13 and 2 at offsets 9 and 10, as from the factory: check them first.</p>
+<p><strong>Join a Wi-Fi network (W01):</strong> on page 4, set offset 0 to 0, the network name at 1–32 and the password at 33–96, zero padded, and offset 114 to 1 for DHCP. After the reboot it is on your network; find it with discovery, or reserve an address for its MAC in your router. If the name or password is wrong it joins nothing and must be reset.</p>
+<p><strong>Factory reset:</strong> hold the Reload button for more than 5 seconds.</p>
+<h3 id="an-example-in-python">An example in Python</h3>
+<p>This sets 250 kbit/s on both CAN pages of an ECAN-W01, checks the result and reboots. It first saves a copy of each page. Run it on a computer on the same network as the gateway.</p>
+<pre><code class="language-python">import os, socket, struct, sys
+
+GATEWAY = socket.gethostbyname(sys.argv[1])  # its address, e.g. 192.168.4.101
+
+def crc(data):
+    c = 0xFFFF
+    for b in data:
+        c ^= b
+        for _ in range(8):
+            c = (c &gt;&gt; 1) ^ 0xA001 if c &amp; 1 else c &gt;&gt; 1
+    return struct.pack(&quot;&lt;H&quot;, c)
+
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+s.bind((&quot;0.0.0.0&quot;, 1902))
+s.settimeout(3)
+
+def ask(packet, answer):
+    s.sendto(packet, (GATEWAY, 1901))
+    while True:
+        # Only the gateway&#x27;s own answer: other EByte devices on the network
+        # may answer too.
+        reply, sender = s.recvfrom(2048)
+        if sender[0] == GATEWAY and reply.startswith(answer):
+            return reply
+
+mac = ask(b&quot;www.cdebyte.comwww.cdebyte.com&quot;, b&quot;\xfd\x06&quot;)[2:8]
+if len(mac) != 6:
+    sys.exit(&quot;the discovery reply is too short to hold the gateway&#x27;s MAC&quot;)
+
+def read(page):
+    p = struct.pack(&quot;&gt;H&quot;, page)
+    reply = ask(b&quot;\xfe\x00&quot; + mac + p, b&quot;\xfd\x00&quot; + mac + p)
+    if crc(reply[12:]) != reply[10:12]:
+        sys.exit(f&quot;page {page}: bad CRC&quot;)
+    return bytearray(reply[12:])
+
+# Check everything before the first write.
+if b&quot;ECAN-W01&quot; not in read(0):
+    sys.exit(&quot;not an ECAN-W01: its pages may differ&quot;)
+pages = {page: read(page) for page in (1, 2)}
+for page, data in pages.items():
+    if tuple(data[9:11]) != (13, 2):
+        sys.exit(f&quot;page {page}: other time segments than 13 and 2&quot;)
+    copy = f&quot;ecan-{mac.hex()}-page{page}.bin&quot;  # to put back
+    if not os.path.exists(copy):  # from an earlier run: that is the original
+        with open(copy + &quot;.tmp&quot;, &quot;wb&quot;) as f:
+            f.write(data)
+        os.replace(copy + &quot;.tmp&quot;, copy)  # only once it is all there
+    if os.path.getsize(copy) != len(data):
+        sys.exit(f&quot;{copy} is not a whole page&quot;)
+
+for page, data in pages.items():
+    print(f&quot;page {page}: {struct.unpack_from(&#x27;&lt;H&#x27;, data, 4)[0]} kbit/s&quot;)
+    struct.pack_into(&quot;&lt;HH&quot;, data, 4, 250, 16)  # bit rate, prescaler
+    ask(b&quot;\xfe\x01&quot; + mac + struct.pack(&quot;&gt;H&quot;, page) + crc(data) + data,
+        b&quot;\xfd\x01&quot; + mac)
+    if read(page) != data:
+        sys.exit(f&quot;page {page}: read-back differs, not rebooting&quot;)
+
+ask(b&quot;\xfe\x03&quot; + mac, b&quot;\xfd\x03&quot; + mac)
+print(&quot;rebooting&quot;)</code></pre>
+<h2 id="not-known-yet">Not known yet</h2>
+<ul>
+<li>The rest of pages 0, 3 and 4.</li>
+<li>Whether the E01 needs the same settings at the same offsets: ecan-bridge shows its pages are longer (252 and 436 bytes), with other offsets.</li>
+<li>What the gateway does with several TCP clients at once, short of <code>Sorry,Limited</code>.</li>
+<li>EByte's manual also describes changing the bit rate over the TCP connection (a 13-byte command, <code>3f 03 ff 00 00 00 00 ff 00 00 00 00 ff</code> for 250 kbit/s); we have not tried it.</li>
+</ul>
+</body>
+</html>
