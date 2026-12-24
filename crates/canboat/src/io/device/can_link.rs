@@ -619,16 +619,17 @@ impl<L: Link> Worker<L> {
     /// [`Link::shutdown_bytes`], or else by dropping the writer). Whether
     /// nothing was left behind.
     fn shutdown(&mut self, input: &mpsc::Receiver<Input>) -> bool {
-        // An ISO TP transfer still running is not waited for; abort the
-        // RTS/CTS ones so their receivers know.
+        let mut queued = self.write_all_queued(input);
+        // An ISO TP transfer still running, perhaps begun just now, is not
+        // waited for; abort the RTS/CTS ones so their receivers know.
         let tp_unfinished = !self.tx_buf.tp.is_idle();
         if tp_unfinished {
             log::warn!("{}: leaving with an ISO TP transfer unfinished", L::NAME);
             for f in self.tx_buf.tp.abort_all() {
                 self.tx_buf.push_frame(&f);
             }
+            queued = queued.and_then(|()| self.write_all_queued(input));
         }
-        let queued = self.write_all_queued(input);
         let last = L::shutdown_bytes();
         let closed = if last.is_empty() {
             self.writer.close()

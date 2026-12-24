@@ -89,6 +89,10 @@ const MARGIN: u64 = 10;
 /// keep canboat from sending.
 const MAX_HELD_UP: Duration = Duration::from_millis(100);
 
+/// How late adapters report the frames of others: a CANUSB does every 16 ms.
+/// Writes closer together than this are one burst.
+const REPORTED_LATE: Duration = Duration::from_millis(20);
+
 /// See the module.
 pub(crate) struct Pace {
     bitrate: u32,
@@ -100,7 +104,7 @@ pub(crate) struct Pace {
 
 /// What the adapter was given.
 struct Holds {
-    /// When it last held nothing.
+    /// When the burst of writes began.
     since: Instant,
     /// When it has sent all.
     clear: Instant,
@@ -132,7 +136,7 @@ impl Pace {
     /// `frames` of other nodes are reported at `now`: time the adapter did
     /// not have, also when `clear` has passed. They may have been sent
     /// before the adapter had anything, so together they never count for
-    /// more than the time since then.
+    /// more than the time since the burst began.
     pub fn others(&mut self, frames: &[CanFrame], now: Instant) {
         let Some(h) = &mut self.holds else { return };
         let sum = frames.iter().map(|f| nanos(f, self.bitrate)).sum();
@@ -154,14 +158,17 @@ impl Pace {
             .map(|f| nanos(f, self.bitrate))
             .map(|n| Duration::from_nanos(n + n / MARGIN).max(self.least))
             .sum();
-        let holds = self.holds.take().filter(|h| h.clear > now);
+        // `clear` passing does not end the burst: what others sent during it
+        // may still be reported.
+        let holds = self.holds.take();
+        let holds = holds.filter(|h| h.clear + REPORTED_LATE > now);
         let mut holds = holds.unwrap_or(Holds {
             since: now,
             clear: now,
             others: Duration::ZERO,
             held_up: Duration::ZERO,
         });
-        holds.clear += time;
+        holds.clear = holds.clear.max(now) + time;
         holds.held_up = Duration::ZERO;
         self.holds = Some(holds);
     }
@@ -275,31 +282,34 @@ mod tests {
     }
 
     /// A CANUSB reports what it received every 16 ms: 13 frames at 800 a
-    /// second. canboat then may only use the time that is left.
+    /// second. canboat then may only use the time that is left, also when
+    /// the adapter is given nothing ahead.
     #[test]
     fn frames_reported_late_still_count() {
         let frame = ext(0x18EF_C832, &[0x55; 8]);
         let on_bus = nanos(&frame, 250_000) as f64 / 1e9;
-        let mut pace = Pace::new(250_000, Duration::from_millis(2), Duration::ZERO);
-        let start = Instant::now();
-        let (mut now, mut report, mut wrote) = (start, start, 0);
-        while now < start + Duration::from_secs(1) {
-            if now >= report {
-                pace.others(&vec![frame.clone(); 13], now);
-                report += Duration::from_millis(16);
+        for ahead in [0, 2] {
+            let mut pace = Pace::new(250_000, Duration::from_millis(ahead), Duration::ZERO);
+            let start = Instant::now();
+            let (mut now, mut report, mut wrote) = (start, start, 0);
+            while now < start + Duration::from_secs(1) {
+                if now >= report {
+                    pace.others(&vec![frame.clone(); 13], now);
+                    report += Duration::from_millis(16);
+                }
+                let wait = pace.wait(now);
+                if wait.is_zero() {
+                    pace.wrote(std::slice::from_ref(&frame), now);
+                    wrote += 1;
+                } else {
+                    now += wait.min(Duration::from_millis(2)) + Duration::from_micros(50);
+                }
             }
-            let wait = pace.wait(now);
-            if wait.is_zero() {
-                pace.wrote(std::slice::from_ref(&frame), now);
-                wrote += 1;
-            } else {
-                now += wait.min(Duration::from_millis(2)) + Duration::from_micros(300);
-            }
+            let used = (13.0 / 0.016 + f64::from(wrote)) * on_bus;
+            assert!(
+                (0.85..1.0).contains(&used),
+                "ahead {ahead}: {wrote} written, bus {used:.2}"
+            );
         }
-        let used = (13.0 / 0.016 + f64::from(wrote)) * on_bus;
-        assert!(
-            (0.85..1.0).contains(&used),
-            "{wrote} written, bus {used:.2}"
-        );
     }
 }

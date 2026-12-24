@@ -287,6 +287,38 @@ mod tests {
         assert!(order.is_sorted());
     }
 
+    /// A long message still waiting for its turn at the close is not taken
+    /// for sent.
+    #[test]
+    fn a_close_that_cuts_off_a_long_message_is_not_confirmed() {
+        let claim = Arc::new(AtomicU8::new(CLAIM_UNCLAIMED));
+        let config = Config {
+            address: 77,
+            unique: 1234,
+            heartbeat_ms: 0,
+            protocol: BusProtocol::J1939,
+            ..Config::default()
+        };
+        let handle = run(
+            Box::new(Feed(Default::default())),
+            Box::new(Adapter::default()),
+            config,
+            claim.clone(),
+        )
+        .unwrap();
+        wait_for_claim(&claim, 77);
+        // Short ones first, so the long one waits when the close comes.
+        for _ in 0..50 {
+            handle
+                .send_frame(RawFrame::new(None, 6, 61184, 0, 200, [1; 8]))
+                .unwrap();
+        }
+        handle
+            .send_frame(RawFrame::new(None, 6, 65260, 0, 255, [2; 20]))
+            .unwrap();
+        assert_eq!(handle.close(), super::super::Closed::Unconfirmed);
+    }
+
     /// A J1939-14 bus at 500 kbit/s: a long message goes out over ISO TP.
     #[test]
     fn a_long_j1939_message_goes_out_over_iso_tp() {
