@@ -239,6 +239,22 @@ struct Opened {
 /// belongs to.
 type Link = (Endpoint<Bulk, In>, Interface);
 
+/// End the transfers of `link`, waiting at most `wait` in all. Each holds
+/// the claim on the interface, also after the link is dropped, and the
+/// adapter cannot be claimed again before the last one is gone.
+fn end_transfers(link: &mut Link, wait: Duration) {
+    let deadline = std::time::Instant::now() + wait;
+    let (endpoint, _) = link;
+    endpoint.cancel_all();
+    while endpoint.pending() > 0 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if endpoint.wait_next_complete(left).is_none() {
+            log::debug!("gs-usb: {} transfers did not end", endpoint.pending());
+            return;
+        }
+    }
+}
+
 /// Find the adapter `selector` names, claim it and start CAN `channel` at
 /// `bitrate`.
 fn connect(selector: &Selector, channel: u8, bitrate: u32) -> io::Result<Opened> {
@@ -389,9 +405,10 @@ impl<T> Handover<T> {
         self.swap.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the writer waits for the reader to let go.
+    /// Whether a reader with a link has to [`exchange`](Self::exchange) it:
+    /// the writer waits for it to let go, or gave up waiting.
     fn asked(&self) -> bool {
-        matches!(*self.lock(), Swap::Release)
+        matches!(*self.lock(), Swap::Release | Swap::Failed)
     }
 
     /// For the reader: let go of `held` if the writer asks, then wait at
@@ -402,7 +419,7 @@ impl<T> Handover<T> {
             drop(held);
             *swap = Swap::Released;
             self.changed.notify_all();
-        } else if held.is_some() {
+        } else if held.is_some() && !matches!(*swap, Swap::Failed) {
             return Ok(held);
         }
         let (mut swap, _) = self
@@ -570,6 +587,9 @@ impl Read for RecordReader {
         while self.pos == FRAME_LEN {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if self.link.is_none() || self.handover.asked() {
+                if let Some(link) = self.link.as_mut() {
+                    end_transfers(link, READ_TIMEOUT);
+                }
                 self.link = self.handover.exchange(self.link.take(), left)?;
                 if self.link.is_none() {
                     return Err(io::ErrorKind::TimedOut.into());
@@ -1061,6 +1081,23 @@ mod tests {
         assert_eq!(handover.exchange(Some(1), Duration::ZERO).unwrap(), None);
         handover.deliver(None);
         assert!(handover.exchange(None, Duration::ZERO).is_err());
+    }
+
+    /// The writer gave up while the reader was away: the reader learns of it
+    /// although it still has its link, and lets go of that.
+    #[test]
+    fn a_failed_reopen_stops_a_reader_that_was_not_asked_in_time() {
+        let handover = Handover::<Arc<()>>::default();
+        let link = Arc::new(());
+        assert!(!handover.release(Duration::ZERO));
+        handover.deliver(None);
+        assert!(handover.asked());
+        assert!(
+            handover
+                .exchange(Some(link.clone()), Duration::from_secs(10))
+                .is_err()
+        );
+        assert_eq!(Arc::strong_count(&link), 1);
     }
 
     #[test]

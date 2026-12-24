@@ -140,7 +140,7 @@ SUBSYSTEM==&quot;tty&quot;, ACTION==&quot;add&quot;, ENV{ID_SERIAL}==&quot;Actis
 <li>750 and 800 kbit/s are not offered: the adapters disagree on which of the two they have.</li>
 </ul>
 <h3 id="candlelight-adapters">candleLight adapters</h3>
-<p>A CANable, CANtact or other adapter with <a href="https://github.com/candle-usb/candleLight_fw">candleLight</a> firmware, and any other that Linux's <code>gs_usb</code> driver knows (<code>1d50:606f</code> mostly), is opened directly over USB: <code>canboat interface --kind gs-usb usb</code>, or <code>usb:SERIAL</code> when there are more.</p>
+<p>A CANable, CANtact or other adapter with <a href="https://github.com/candle-usb/candleLight_fw">candleLight</a> firmware, and any other that Linux's <code>gs_usb</code> driver knows (<code>1d50:606f</code> mostly), is opened directly over USB: <code>canboat interface --kind gs-usb usb</code>. When there are more, name one by its serial number, <code>usb:SERIAL</code>, or by its USB ids if it has none, <code>usb:1d50:606f</code>.</p>
 <ul>
 <li><strong>Windows</strong> gives the adapter the WinUSB driver by itself.</li>
 <li>On <strong>Linux</strong> the kernel's <code>gs_usb</code> driver makes a SocketCAN interface of it, so use <code>--kind socketcan can0</code>. <code>--kind gs-usb</code> is for a system without that driver, or with it unbound, and needs write access to the USB device: a udev rule such as candleLight's <code>70-candle-usb.rules</code>.</li>

@@ -241,8 +241,9 @@ port that speaks SLCAN. canboat opens it as such on macOS, Windows and Linux:
 A CANable, CANtact or other adapter with
 [candleLight](https://github.com/candle-usb/candleLight_fw) firmware, and any
 other that Linux's `gs_usb` driver knows (`1d50:606f` mostly), is opened
-directly over USB: `canboat interface --kind gs-usb usb`, or `usb:SERIAL` when
-there are more.
+directly over USB: `canboat interface --kind gs-usb usb`. When there are more,
+name one by its serial number, `usb:SERIAL`, or by its USB ids if it has none,
+`usb:1d50:606f`.
 
 - **Windows** gives the adapter the WinUSB driver by itself.
 - On **Linux** the kernel's `gs_usb` driver makes a SocketCAN interface of it,
