@@ -81,7 +81,7 @@ impl NodeNumbers {
         // Covers the re-read and the write: another node may just have
         // stored its own.
         let lock = std::fs::File::create(self.dir.join(format!("{FILE}.lock")))?;
-        lock.lock()?; // released when `lock` is dropped
+        lock_briefly(&lock)?; // released when `lock` is dropped
         // Not over a file that can't be read: it holds others' numbers.
         let mut lines = self.read()?;
         self.take(&lines);
@@ -105,18 +105,11 @@ impl NodeNumbers {
     }
 
     /// The nodes' lines, if they are this computer's; none if there is no
-    /// file yet, or it isn't text.
+    /// file yet.
     fn read(&self) -> io::Result<Vec<(String, u32)>> {
         let text = match std::fs::read_to_string(self.path()) {
             Ok(text) => text,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                ) =>
-            {
-                String::new()
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(e),
         };
         let mut lines = text.lines().filter_map(|line| {
@@ -142,6 +135,20 @@ impl NodeNumbers {
             }
         }
     }
+}
+
+/// Lock `file`, waiting at most 100 ms: the caller is the node's worker,
+/// which has a bus to serve, and a stopped process may hold the lock.
+fn lock_briefly(file: &std::fs::File) -> io::Result<()> {
+    for _ in 0..10 {
+        match file.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result.map_err(io::Error::from),
+        }
+    }
+    file.try_lock().map_err(io::Error::from)
 }
 
 #[cfg(test)]
@@ -215,13 +222,28 @@ mod tests {
     #[test]
     fn an_unreadable_file_is_not_replaced() {
         let dir = Dir::new("unreadable");
-        // A directory in its place: reading it fails for root too.
-        std::fs::create_dir_all(dir.0.join(FILE)).unwrap();
+        std::fs::create_dir_all(&dir.0).unwrap();
+        // Not UTF-8: fails to read for any user, but could be replaced.
+        let text = b"machine = 5\nb = 7\n\xff = 8\n";
+        std::fs::write(dir.0.join(FILE), text).unwrap();
         let mut n = NodeNumbers::load(&dir.0, 5, "a");
         assert_eq!(n.own, None);
         assert!(n.store(5).is_err());
         assert_eq!(n.own, None);
-        assert!(dir.0.join(FILE).is_dir());
+        assert_eq!(std::fs::read(dir.0.join(FILE)).unwrap(), text);
+    }
+
+    /// A process that holds the lock doesn't hold up the node.
+    #[test]
+    fn a_held_lock_is_not_waited_for_long() {
+        let dir = Dir::new("lock");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let held = std::fs::File::create(dir.0.join(format!("{FILE}.lock"))).unwrap();
+        held.lock().unwrap();
+        let mut n = NodeNumbers::load(&dir.0, 5, "a");
+        assert!(n.store(5).is_err());
+        drop(held);
+        assert!(n.store(5).unwrap());
     }
 
     #[test]
