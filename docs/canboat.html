@@ -8641,24 +8641,28 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-127491">0x1F203:
             PGN 127491
-            - Electric Energy Storage Status, Dynamic</h3><p>This PGN is used to provide electric propulsion motor status and relevant data.</p><p>
+            - Electric Energy Storage Status, Dynamic</h3><p>This PGN is used to provide the state of charge, temperatures and current limits of an electric energy storage such as a propulsion battery.</p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
-                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+                <ul><li>One or more of the lookup fields contain missing or incorrect values</li><li>The PGN has not been seen in any logfiles yet</li></ul></p><p>
             This
              fast-packet 
             PGN is
             15
             bytes long and contains 10 fields.
 
+            
+              The default priority (as observed in the field) is 7.
+            
+              It is normally transmitted every 1500 milliseconds.
             </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Energy Storage Identifier</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>State of Charge</td><td/><td><a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>State of Charge</td><td>Usable state of charge, not the physical state of charge</td><td>0.5 <a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 126</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>3</td><td>Time Remaining</td><td>Time remaining at current rate of discharge</td><td>60 <a href="#pq-DURATION">s</a><div class="xs">0 .. 3931920</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>3</td><td>Time Remaining</td><td>Positive is the time until empty at the current rate of discharge, negative the time until full</td><td>60 <a href="#pq-DURATION">s</a><div class="xs">-1966080 .. 1965840</div></td><td>16 bits
                   
-                        unsigned
+                        signed
                       <a href="#ft-DURATION">DURATION</a></td><td/></tr><tr><td>4</td><td>Highest Cell Temperature</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
@@ -8668,19 +8672,21 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Average Cell Temperature</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Max Discharge Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">-3276.8 .. 3276.4</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Max Discharge Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
                   
-                        signed
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Max Charge Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">-3276.8 .. 3276.4</div></td><td>16 bits
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Max Charge Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
                   
-                        signed
+                        unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Cooling System Status</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>Heating System Status</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-127493">0x1F205:
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><p>
+              Source:
+              <a href="https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en">https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en</a></p><h3 id="pgn-127493">0x1F205:
             PGN 127493
             - Transmission Parameters, Dynamic</h3><p/><p>
                 This PGN is believed to be (nearly) fully reverse engineered and seems to work in most practical purposes.
@@ -8762,60 +8768,66 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
                         unsigned
                       <a href="#ft-DURATION">DURATION</a></td><td/></tr></table><h3 id="pgn-127495">0x1F207:
             PGN 127495
-            - Electric Energy Storage Information</h3><p>This PGN is used to provide the status on power storage sources such as batteries.This PGN is new in v3.0 and has not been observed yet; field lengths and precisions are guesses.</p><p>
+            - Electric Energy Storage Information</h3><p>This PGN is used to provide the status on power storage sources such as batteries.</p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
-                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+                <ul><li>One or more of the lookup fields contain missing or incorrect values</li><li>The PGN has not been seen in any logfiles yet</li></ul></p><p>
             This
              fast-packet 
             PGN is
-            21
+            19
             bytes long and contains 16 fields.
 
+            
+              The default priority (as observed in the field) is 6.
+            
+              It is normally transmitted every 3000 milliseconds.
             </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Energy Storage Identifier</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>Motor Type</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>Energy Storage Mode</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                  
+                      lookup
+                      <a href="#lookup-EES_STORAGE_MODE">EES_STORAGE_MODE</a></td><td/></tr><tr><td>3</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>4</td><td>Storage Chemistry/Conversion</td><td/><td><div class="xs">0 .. 4092</div></td><td>12 bits
+                  
+                      lookup
+                      <a href="#lookup-EES_CHEMISTRY">EES_CHEMISTRY</a></td><td/></tr><tr><td>5</td><td>Maximum Temperature Derating</td><td>Temperature above which performance is reduced</td><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>3</td><td>Reserved</td><td/><td/><td>4 bits
-                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>4</td><td>Storage Chemistry/Conversion</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Maximum Temperature Shut Off</td><td>Temperature above which the storage is disabled</td><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Maximum Temperature Derating</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Minimum Temperature Derating</td><td>Temperature below which performance is reduced</td><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Maximum Temperature Shut Off</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Minimum Temperature Shut Off</td><td>Temperature below which the storage is disabled</td><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Minimum Temperature Derating</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Usable Battery Energy</td><td>Usable energy at full charge; may decrease over the life of the battery</td><td>0.1 <a href="#pq-ELECTRICAL_ENERGY">kWh</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Minimum Temperature Shut Off</td><td/><td>0.01 <a href="#pq-TEMPERATURE">K</a><div class="xs">0 .. 655.32</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>State of Health</td><td>Remaining service life; 0% means replacement is recommended</td><td>0.5 <a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 126</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>9</td><td>Usable Battery Energy</td><td/><td><a href="#pq-ELECTRICAL_ENERGY">kWh</a><div class="xs">0 .. 4294967292</div></td><td>32 bits
-                  
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>10</td><td>State of Health</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
-                  
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Battery Cycle Counter</td><td/><td><div class="xs">0 .. 65532</div></td><td>16 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>11</td><td>Battery Cycle Counter</td><td>The number of discharge cycles</td><td><div class="xs">0 .. 65532</div></td><td>16 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>12</td><td>Battery Full Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
                   
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>13</td><td>Battery Empty Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      lookup
+                      <a href="#lookup-EES_FULL_STATUS">EES_FULL_STATUS</a></td><td/></tr><tr><td>13</td><td>Battery Empty Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                  
+                      lookup
+                      <a href="#lookup-EES_EMPTY_STATUS">EES_EMPTY_STATUS</a></td><td/></tr><tr><td>14</td><td>Reserved</td><td/><td/><td>4 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>15</td><td>Maximum Charge (SOC)</td><td>State of charge above which the BMS prevents further charging</td><td>0.5 <a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 126</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>14</td><td>Reserved</td><td/><td/><td>4 bits
-                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>15</td><td>Maximum Charge (SOC)</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>16</td><td>Minimum Charge (SOC)</td><td>State of charge below which the BMS prevents further discharge</td><td>0.5 <a href="#pq-DIMENSIONLESS_RATIO">%</a><div class="xs">0 .. 126</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>16</td><td>Minimum Charge (SOC)</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
-                  
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><h3 id="pgn-127496">0x1F208:
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr></table><p>
+              Source:
+              <a href="https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en">https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en</a></p><h3 id="pgn-127496">0x1F208:
             PGN 127496
             - Trip Parameters, Vessel</h3><p/><p>
                 This PGN is believed to be (nearly) fully reverse engineered and seems to work in most practical purposes.
@@ -9894,33 +9906,39 @@ The Default update rate of this PGN is autonomous, as it is dependent upon notif
             PGN 128003
             - Electric Energy Storage Status, Rapid Update</h3><p>Electric Energy Storage Status message provides important energy storage information global at a rapid update rate.</p><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
-                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li><li>The length of one or more fields is likely incorrect</li><li>The resolution of one or more fields is likely incorrect</li><li>The default transmission interval is not known</li></ul></p><p>
+                <ul><li>One or more of the lookup fields contain missing or incorrect values</li><li>The PGN has not been seen in any logfiles yet</li></ul></p><p>
             This
              single-frame 
             PGN is
             8
             bytes long and contains 7 fields.
 
+            
+              The default priority (as observed in the field) is 5.
+            
+              It is normally transmitted every 500 milliseconds.
             </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Energy Storage Identifier</td><td/><td><div class="xs">0 .. 252</div></td><td>8 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>2</td><td>Battery Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td>true</td></tr><tr><td>2</td><td>Battery Status</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
+                  
+                      lookup
+                      <a href="#lookup-EES_BATTERY_STATUS">EES_BATTERY_STATUS</a></td><td/></tr><tr><td>3</td><td>Isolation Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
                   
                         unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>3</td><td>Isolation Status</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>4</td><td>Battery Error</td><td/><td><div class="xs">0 .. 2</div></td><td>2 bits
                   
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>4</td><td>Battery Error</td><td/><td><div class="xs">0 .. 13</div></td><td>4 bits
-                  
-                        unsigned
-                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>5</td><td>Battery Voltage</td><td/><td>0.1 <a href="#pq-POTENTIAL_DIFFERENCE">V</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
+                      lookup
+                      <a href="#lookup-EES_BATTERY_ERROR">EES_BATTERY_ERROR</a></td><td/></tr><tr><td>5</td><td>Battery Voltage</td><td/><td>0.1 <a href="#pq-POTENTIAL_DIFFERENCE">V</a><div class="xs">0 .. 6553.2</div></td><td>16 bits
                   
                         unsigned
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Battery Current</td><td/><td>0.1 <a href="#pq-ELECTRICAL_CURRENT">A</a><div class="xs">-3276.8 .. 3276.4</div></td><td>16 bits
                   
                         signed
                       <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>7</td><td>Reserved</td><td/><td/><td>16 bits
-                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-128006">0x1F406:
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><p>
+              Source:
+              <a href="https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en">https://downloads.mgenergysystems.eu/masterlv/documents/communication-guide-en</a></p><h3 id="pgn-128006">0x1F406:
             PGN 128006
             - Thruster Control Status</h3><p/><p>
                 This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
@@ -25345,7 +25363,19 @@ Tried before the general Mercury command/response definition.</p><p>
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>100</td><td>Fire</td></tr><tr><td>101</td><td>Flooding</td></tr><tr><td>102</td><td>Collision</td></tr><tr><td>103</td><td>Grounding</td></tr><tr><td>104</td><td>Listing</td></tr><tr><td>105</td><td>Sinking</td></tr><tr><td>106</td><td>Disabled and adrift</td></tr><tr><td>107</td><td>Undesignated</td></tr><tr><td>108</td><td>Abandoning ship</td></tr><tr><td>109</td><td>Piracy</td></tr><tr><td>110</td><td>Man overboard</td></tr><tr><td>112</td><td>EPIRB emission</td></tr></table><h3 id="lookup-DSC_SECOND_TELECOMMAND">DSC_SECOND_TELECOMMAND
         (0 - 255)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>100</td><td>No reason given</td></tr><tr><td>101</td><td>Congestion at MSC</td></tr><tr><td>102</td><td>Busy</td></tr><tr><td>103</td><td>Queue indication</td></tr><tr><td>104</td><td>Station barred</td></tr><tr><td>105</td><td>No operator available</td></tr><tr><td>106</td><td>Operator temporarily unavailable</td></tr><tr><td>107</td><td>Equipment disabled</td></tr><tr><td>108</td><td>Unable to use proposed channel</td></tr><tr><td>109</td><td>Unable to use proposed mode</td></tr><tr><td>110</td><td>Ships and aircraft of States not parties to an armed conflict</td></tr><tr><td>111</td><td>Medical transports</td></tr><tr><td>112</td><td>Pay phone/public call office</td></tr><tr><td>113</td><td>Fax/data</td></tr><tr><td>126</td><td>No information</td></tr></table><h3 id="lookup-ENGINE_INSTANCE">ENGINE_INSTANCE
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>100</td><td>No reason given</td></tr><tr><td>101</td><td>Congestion at MSC</td></tr><tr><td>102</td><td>Busy</td></tr><tr><td>103</td><td>Queue indication</td></tr><tr><td>104</td><td>Station barred</td></tr><tr><td>105</td><td>No operator available</td></tr><tr><td>106</td><td>Operator temporarily unavailable</td></tr><tr><td>107</td><td>Equipment disabled</td></tr><tr><td>108</td><td>Unable to use proposed channel</td></tr><tr><td>109</td><td>Unable to use proposed mode</td></tr><tr><td>110</td><td>Ships and aircraft of States not parties to an armed conflict</td></tr><tr><td>111</td><td>Medical transports</td></tr><tr><td>112</td><td>Pay phone/public call office</td></tr><tr><td>113</td><td>Fax/data</td></tr><tr><td>126</td><td>No information</td></tr></table><h3 id="lookup-EES_BATTERY_ERROR">EES_BATTERY_ERROR
+        (0 - 3)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Normal operation</td></tr><tr><td>1</td><td>Error</td></tr></table><h3 id="lookup-EES_BATTERY_STATUS">EES_BATTERY_STATUS
+        (0 - 15)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Normal operation</td></tr><tr><td>1</td><td>Pre-charge</td></tr><tr><td>2</td><td>Connected</td></tr><tr><td>3</td><td>Storage</td></tr><tr><td>4</td><td>Balancing</td></tr></table><h3 id="lookup-EES_CHEMISTRY">EES_CHEMISTRY
+        (0 - 4095)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>64</td><td>Lithium</td></tr><tr><td>65</td><td>Lithium Iron Phosphate (LiFePO4)</td></tr><tr><td>68</td><td>Lithium Nickel Manganese Cobalt Oxide (LiNiMnCoO2)</td></tr></table><h3 id="lookup-EES_EMPTY_STATUS">EES_EMPTY_STATUS
+        (0 - 3)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Discharge allowed</td></tr><tr><td>1</td><td>No discharge allowed</td></tr><tr><td>2</td><td>Error</td></tr></table><h3 id="lookup-EES_FULL_STATUS">EES_FULL_STATUS
+        (0 - 3)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Charge allowed</td></tr><tr><td>1</td><td>No charge allowed</td></tr><tr><td>2</td><td>Error</td></tr></table><h3 id="lookup-EES_STORAGE_MODE">EES_STORAGE_MODE
+        (0 - 3)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Normal operation</td></tr></table><h3 id="lookup-ENGINE_INSTANCE">ENGINE_INSTANCE
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Single Engine or Dual Engine Port</td></tr><tr><td>1</td><td>Dual Engine Starboard</td></tr></table><h3 id="lookup-ENTERTAINMENT_CHANNEL">ENTERTAINMENT_CHANNEL
         (0 - 255)

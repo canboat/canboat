@@ -1,0 +1,9 @@
+name: EES_BATTERY_STATUS
+kind: pair
+bits: 4
+values:
+  0: Normal operation
+  1: Pre-charge
+  2: Connected
+  3: Storage
+  4: Balancing

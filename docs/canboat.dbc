@@ -1268,9 +1268,9 @@ BO_ 2582905854 PGN_128003_electricEnergyStorage: 8 Vector__XXX
  SG_ reserved : 48|16@1+ (1,0) [0|0] "" Vector__XXX
  SG_ batteryCurrent : 32|16@1- (0.1,0) [0|0] "A" Vector__XXX
  SG_ batteryVoltage : 16|16@1+ (0.1,0) [0|0] "V" Vector__XXX
- SG_ batteryError : 12|4@1+ (1,0) [0|0] "" Vector__XXX
- SG_ isolationStatus : 10|2@1+ (1,0) [0|0] "" Vector__XXX
- SG_ batteryStatus : 8|2@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ batteryError : 14|2@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ isolationStatus : 12|2@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ batteryStatus : 8|4@1+ (1,0) [0|0] "" Vector__XXX
  SG_ energyStorageIdentifier : 0|8@1+ (1,0) [0|0] "" Vector__XXX
 
 BO_ 2582906622 PGN_128006_thrusterControlStatus: 8 Vector__XXX
@@ -3082,6 +3082,8 @@ VAL_ 2582841086 lowDcVoltageState 0 "Good" 1 "Warning" 2 "Error" ;
 VAL_ 2582841086 overloadState 0 "Good" 1 "Warning" 2 "Error" ;
 VAL_ 2582841086 temperatureState 0 "Good" 1 "Warning" 2 "Error" ;
 VAL_ 2582841086 operatingState 0 "Off" 1 "Low Power Mode" 2 "Fault" 3 "Bulk" 4 "Absorption" 5 "Float" 6 "Storage" 7 "Equalize" 8 "Pass thru" 9 "Inverting" 10 "Assisting" ;
+VAL_ 2582905854 batteryError 0 "Normal operation" 1 "Error" ;
+VAL_ 2582905854 batteryStatus 0 "Normal operation" 1 "Pre-charge" 2 "Connected" 3 "Storage" 4 "Balancing" ;
 VAL_ 2582906622 retractControl 0 "Off" 1 "Extend" 2 "Retract" ;
 VAL_ 2582906622 powerEnabled 0 "Off" 1 "On" 2 "Error" ;
 VAL_ 2582906622 directionControl 0 "Off" 1 "Ready" 2 "To Port" 3 "To Starboard" ;

@@ -1,0 +1,6 @@
+name: EES_BATTERY_ERROR
+kind: pair
+bits: 2
+values:
+  0: Normal operation
+  1: Error
