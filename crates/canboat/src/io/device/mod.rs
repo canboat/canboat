@@ -181,6 +181,10 @@ pub trait DeviceEncoder<F = RawFrame>: Send + Sync + 'static {
     fn poll(&self, _now_ms: u64) -> Vec<u8> {
         Vec::new()
     }
+
+    /// `bytes` are written, at `now_ms`: long after this returned them, for
+    /// a gateway that gets them line by line.
+    fn written(&self, _bytes: &[u8], _now_ms: u64) {}
 }
 
 /// Commands accepted by the writer thread.
@@ -903,6 +907,7 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
             log::error!("device write failed: {e}");
             return false;
         }
+        encoder.written(&bytes, now_ms());
         unflushed = true;
         progress.fetch_add(1, Ordering::Relaxed);
         // Push the keepalive deadline forward — every real write

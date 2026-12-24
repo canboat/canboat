@@ -1130,7 +1130,8 @@ impl NmeaDevice {
         let rejected_tx = self
             .stats
             .rejected_tx()
-            .map(|n| n.saturating_add(bus.tx_buf.rejected));
+            // The values above that have a meaning of their own.
+            .map(|n| n.saturating_add(bus.tx_buf.rejected).min(u32::MAX - 3));
         // Load: delta against the previous sample. First emit has
         // no baseline, so load_pct stays None and the canboat
         // sentinel rides through; baseline shifts forward each
@@ -1357,6 +1358,7 @@ pub(super) fn dispatch_cmd(bus: &mut Bus<'_>, claimer: &mut NmeaDevice, cmd: Wri
                         );
                     }
                     claimer.dropped_unclaimed += 1;
+                    bus.tx_buf.reject(&f);
                     return;
                 };
                 own
@@ -2019,6 +2021,7 @@ mod tests {
         dispatch_cmd(&mut bus, &mut dev, frame(0));
         dispatch_cmd(&mut bus, &mut dev, frame(ADDR_GLOBAL));
         assert_eq!(sources(&mut bus), Vec::<u8>::new(), "scanning");
+        assert_eq!(bus.tx_buf.rejected, 2);
 
         run_to_deadline(&mut dev, &mut bus);
         sources(&mut bus);

@@ -673,6 +673,8 @@ mod imp {
             if !tx_buf.is_empty() && wait > 5 {
                 wait = 5;
             }
+            // An aborted transfer takes its frames off the queue.
+            full &= !tx_buf.is_empty();
             if full {
                 wait = wait.min(FULL_WAIT_MS);
             }

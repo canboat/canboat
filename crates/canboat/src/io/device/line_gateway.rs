@@ -23,9 +23,11 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::engine::format::{actisense_ascii, candump, iso11783_compose, mxpgn, seasmart, ydwg02};
+use crate::engine::format::{
+    actisense_ascii, candump, iso11783_compose, iso11783_decompose, mxpgn, seasmart, ydwg02,
+};
 use crate::engine::frame::FASTPACKET_MAX_SIZE;
-use crate::engine::iso_tp::{PGN_TP_CM, TP_MAX_SIZE, TpSender};
+use crate::engine::iso_tp::{PGN_TP_CM, PGN_TP_DT, TP_MAX_SIZE, TpSender};
 use crate::engine::reassembly::{Reassembled, Reassembler};
 use crate::engine::startup::format_iso_ms;
 use crate::engine::{BusProtocol, FramePacketType, RawFrame};
@@ -306,6 +308,8 @@ struct IsoTp {
     rewrites_source: bool,
     /// Its address, once an echo has shown it.
     gateway: Option<u8>,
+    /// The source and destination of each frame that is still to be written.
+    unwritten: Vec<(u8, u8)>,
 }
 
 /// The source the transfers through a gateway that rewrites it are kept
@@ -381,6 +385,10 @@ impl Encoder {
 
     /// The lines for ISO TP `frames`.
     fn write_tp(&self, frames: &[RawFrame]) -> Vec<u8> {
+        let to_write = frames.iter().map(|f| (f.src, f.dst));
+        let mut tp = self.tp.lock().expect("tp mutex");
+        tp.unwritten.extend(to_write);
+        drop(tp);
         let mut out = String::new();
         for f in frames {
             self.write_can(&mut out, f.prio, f.pgn, f.src, f.dst, &f.data);
@@ -554,12 +562,49 @@ impl DeviceEncoder for Encoder {
     }
 
     fn next_deadline(&self) -> Option<u64> {
-        self.tp.lock().expect("tp mutex").sender.next_deadline()
+        let tp = self.tp.lock().expect("tp mutex");
+        tp.sender
+            .next_deadline_except(|src, dst| tp.unwritten.contains(&(src, dst)))
     }
 
     fn poll(&self, now_ms: u64) -> Vec<u8> {
-        let due = self.tp.lock().expect("tp mutex").sender.poll(now_ms);
+        let mut tp = self.tp.lock().expect("tp mutex");
+        let IsoTp {
+            sender, unwritten, ..
+        } = &mut *tp;
+        let due = sender.poll_except(now_ms, |src, dst| unwritten.contains(&(src, dst)));
+        drop(tp);
         self.write_tp(&due)
+    }
+
+    /// The gap to the next packet, and the wait for the receiver, run from
+    /// here: a window of packets takes seconds at the pace of some gateways.
+    fn written(&self, bytes: &[u8], now_ms: u64) {
+        let mut tp = self.tp.lock().expect("tp mutex");
+        if tp.unwritten.is_empty() {
+            return;
+        }
+        for line in String::from_utf8_lossy(bytes).lines() {
+            // `1CEBFF07 01 …`, or `(…) can0 1CEBFF07#01…`.
+            let id = match line.split_once('#') {
+                Some((before, _)) => before.rsplit(' ').next(),
+                None => line.split(' ').next(),
+            };
+            let Some(id) = id.and_then(|id| u32::from_str_radix(id, 16).ok()) else {
+                continue;
+            };
+            let (_, pgn, src, dst) = iso11783_decompose(id);
+            if !matches!(pgn, PGN_TP_CM | PGN_TP_DT) {
+                continue;
+            }
+            let Some(i) = tp.unwritten.iter().position(|&t| t == (src, dst)) else {
+                continue;
+            };
+            tp.unwritten.swap_remove(i);
+            if !tp.unwritten.contains(&(src, dst)) {
+                tp.sender.sent(now_ms, src, dst);
+            }
+        }
     }
 }
 
@@ -579,6 +624,10 @@ impl DeviceEncoder for Arc<Encoder> {
 
     fn poll(&self, now_ms: u64) -> Vec<u8> {
         (**self).poll(now_ms)
+    }
+
+    fn written(&self, bytes: &[u8], now_ms: u64) {
+        (**self).written(bytes, now_ms);
     }
 }
 
@@ -793,11 +842,14 @@ mod tests {
         let vin: Vec<u8> = (1..=20).collect();
         let cm = String::from_utf8(enc.encode_frame(&frame(65260, &vin)).unwrap()).unwrap();
         assert_eq!(cm, "1CECFF07 20 14 00 03 FF EC FE 00\r\n");
+        enc.written(cm.as_bytes(), super::super::now_ms());
         let mut packets = String::new();
         let mut at = Vec::new();
         while let Some(due) = enc.next_deadline() {
             at.push(due);
-            packets.push_str(&String::from_utf8(enc.poll(due)).unwrap());
+            let packet = enc.poll(due);
+            enc.written(&packet, due);
+            packets.push_str(&String::from_utf8(packet).unwrap());
         }
         assert_eq!(packets.lines().count(), 3, "{packets}");
         assert!(packets.lines().all(|l| l.starts_with("1CEBFF07 ")));
@@ -825,6 +877,7 @@ mod tests {
         to_peer.dst = 0x30;
         let rts = String::from_utf8(enc.encode_frame(&to_peer).unwrap()).unwrap();
         assert!(rts.starts_with("1CEC30FE 10 14 00 03 FF EC FE 00"), "{rts}");
+        enc.written(rts.as_bytes(), super::super::now_ms());
         assert!(decode_all(&mut dec, &echoed(&rts, 0xE2)).is_empty());
 
         // A CTS to another address is not for us.
@@ -836,6 +889,18 @@ mod tests {
             window.lines().all(|l| l.starts_with("1CEB30FE ")),
             "{window}"
         );
+
+        // The receiver has all its time from the last line of it, however
+        // long the gateway takes over the lines.
+        let late = super::super::now_ms() + 3000;
+        assert_eq!(enc.next_deadline(), None);
+        assert!(enc.poll(late).is_empty());
+        let (first, rest) = window.split_once('\n').unwrap();
+        enc.written(first.as_bytes(), late);
+        assert_eq!(enc.next_deadline(), None);
+        enc.written(b"09F80102 01\r\n", late);
+        enc.written(rest.as_bytes(), late);
+        assert_eq!(enc.next_deadline(), Some(late + 1250));
 
         // The echoes of the window are not the bus's.
         assert!(decode_all(&mut dec, &echoed(&window, 0xE2)).is_empty());
@@ -849,6 +914,7 @@ mod tests {
         let enc = Encoder::with_protocol(LineFormat::Candump, BusProtocol::J1939);
         let cm = String::from_utf8(enc.encode_frame(&frame(65260, &[7; 20])).unwrap()).unwrap();
         assert!(cm.ends_with(" can0 1CECFF07#20140003FFECFE00\n"), "{cm}");
+        enc.written(cm.as_bytes(), super::super::now_ms());
         assert!(enc.next_deadline().is_some());
     }
 
