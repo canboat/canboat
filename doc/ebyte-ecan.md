@@ -62,10 +62,11 @@ A gateway that receives nothing at all from a busy bus is wired or set up
 wrong, and must not be used to send: its frames can put the other nodes on the
 bus off. So:
 
-1. Connect H, L and ground, and check them with a meter: about 60 Ω between H
-   and L on a bus terminated at both ends, and no short to ground.
-2. Read before you send: run canboat with `--read-only --no-claim` and check
-   that frames arrive.
+1. With the power of the bus and the gateway off, connect H, L and ground, and
+   check them with a meter: about 60 Ω between H and L on a bus terminated at
+   both ends, and no short to ground.
+2. Switch the power on, and read before you send: run canboat with
+   `--read-only --no-claim` and check that frames arrive.
 3. Only then let canboat claim an address and send.
 
 ## Results with canboat

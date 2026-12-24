@@ -60,8 +60,8 @@ nav { font-size: .9em; margin-bottom: 1rem; }
 <p>NMEA 2000 colours: <strong>white is CAN_H, blue is CAN_L</strong>, plus shield or ground. The gateway's screw terminals are marked H and L.</p>
 <p>A gateway that receives nothing at all from a busy bus is wired or set up wrong, and must not be used to send: its frames can put the other nodes on the bus off. So:</p>
 <ol>
-<li>Connect H, L and ground, and check them with a meter: about 60 Ω between H and L on a bus terminated at both ends, and no short to ground.</li>
-<li>Read before you send: run canboat with <code>--read-only --no-claim</code> and check that frames arrive.</li>
+<li>With the power of the bus and the gateway off, connect H, L and ground, and check them with a meter: about 60 Ω between H and L on a bus terminated at both ends, and no short to ground.</li>
+<li>Switch the power on, and read before you send: run canboat with <code>--read-only --no-claim</code> and check that frames arrive.</li>
 <li>Only then let canboat claim an address and send.</li>
 </ol>
 <h2 id="results-with-canboat">Results with canboat</h2>

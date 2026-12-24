@@ -501,7 +501,7 @@ impl Ebyte {
     /// the writes ([`RawCodec::write_gap`]): it does not set the gateway's.
     pub fn new(bitrate: u32) -> Self {
         Self {
-            records: ebyte::Records::default(),
+            records: ebyte::Records::of_both_kinds(),
             bitrate,
         }
     }

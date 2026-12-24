@@ -25,7 +25,8 @@
 //! the real records do, so while not in line a standard record gives way to an
 //! extended one that starts inside it: NMEA 2000 and J1939 only use extended
 //! frames, and a standard one still counts when nothing else lines up. On a
-//! Quick bus, which only uses standard frames, it is not so.
+//! Quick bus, which only uses standard frames, and for raw frames, whatever
+//! the protocol, it is not so.
 //!
 //! A live reader calls [`Records::flush`] when the gateway goes quiet, so a
 //! record still waiting on what follows it comes out then rather than with the
@@ -191,9 +192,9 @@ pub struct Records {
     /// Whether the last record was followed by another, so that the next one
     /// starts where that ended.
     aligned: bool,
-    /// Whether the bus only carries standard frames, so that one does not
-    /// give way to an extended one inside it.
-    standard_only: bool,
+    /// Whether the bus may carry standard frames, so that one does not give
+    /// way to an extended one inside it.
+    keep_standard: bool,
     /// Bytes skipped to find the next record.
     pub skipped: u64,
     /// Set when the gateway answered that it is out of TCP client slots.
@@ -205,7 +206,16 @@ impl Records {
     /// The records of a bus that carries `protocol`.
     pub fn with_protocol(protocol: BusProtocol) -> Self {
         Self {
-            standard_only: protocol.standard_frames(),
+            keep_standard: protocol.standard_frames(),
+            ..Self::default()
+        }
+    }
+
+    /// The records of a bus that may carry frames of both kinds. Data cut
+    /// from a record at the start can then come out as a standard frame.
+    pub fn of_both_kinds() -> Self {
+        Self {
+            keep_standard: true,
             ..Self::default()
         }
     }
@@ -268,7 +278,7 @@ impl Records {
         let mut at = 0;
         while data.len() - at >= FRAME_LEN {
             let (r, rest) = data[at..].split_at(FRAME_LEN);
-            let gives_way = !self.standard_only && standard(r);
+            let gives_way = !self.keep_standard && standard(r);
             let r: &[u8; FRAME_LEN] = r.try_into().expect("13 bytes");
             // With no sync word, data bytes can look like a record (eight
             // zeros do). Until two records are found in a row, one counts
@@ -551,13 +561,18 @@ mod tests {
         assert_eq!(split_anywhere(&wire).0, got);
     }
 
-    /// On a Quick bus data that looks like an extended record is data.
+    /// On a Quick bus, and for raw frames, data that looks like an extended
+    /// record is data.
     #[test]
     fn standard_frames_keep_their_data_on_a_quick_bus() {
         let wire = hex("08 00 00 01 23 88 01 00 00 01 00 00 00 \
                         08 00 00 00 02 00 00 00 00 00 00 00 00");
-        for pause in [false, true] {
-            let mut records = Records::with_protocol(BusProtocol::Quick);
+        for (pause, raw) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut records = if raw {
+                Records::of_both_kinds()
+            } else {
+                Records::with_protocol(BusProtocol::Quick)
+            };
             let mut got = Vec::new();
             records.push(&wire, |f| got.push(f));
             if pause {
