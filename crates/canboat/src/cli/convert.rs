@@ -516,7 +516,7 @@ fn convert_raw<W: Write>(
         filter.set_coalesced(binary_or_json || joined);
         filter
     });
-    let mut reader: Box<dyn FrameReader> = if let Some(binary) = binary {
+    let mut reader: Box<dyn FrameReader + '_> = if let Some(binary) = binary {
         binary.reader(source, protocol)
     } else if args.forced_from() == Some(FromFormat::Json) {
         // Bare physical values are read against whatever unit system the
@@ -541,7 +541,7 @@ fn convert_raw<W: Write>(
         if joined {
             Box::new(Joined::new(lines, protocol))
         } else if args.to == OutFormat::Ydwg02 {
-            Box::new(BusFrames::new(lines, manufacturers.take(), protocol))
+            Box::new(BusFrames::new(lines, manufacturers.take(), args, protocol))
         } else if let Some(filter) = manufacturers.take() {
             // The capture's format decides how to read a frame.
             Box::new(ManufacturerLines { lines, filter })
@@ -561,6 +561,7 @@ fn convert_raw<W: Write>(
         OutFormat::Json | OutFormat::Text => unreachable!("decoded formats routed elsewhere"),
     };
 
+    let split = args.to == OutFormat::Ydwg02 && !binary_or_json;
     let skip_pseudo = !args.to.carries_pseudo_pgns();
     if manufacturers.is_none() && !args.has_filter() && !live && !skip_pseudo {
         copy(&mut *reader, &mut *writer).context("converting frames")?;
@@ -575,7 +576,8 @@ fn convert_raw<W: Write>(
             pseudo_skipped += 1;
             continue;
         }
-        if device_kept && args.keep(&frame) {
+        // A message split into its frames was filtered before that.
+        if device_kept && (split || args.keep(&frame)) {
             writer.write_frame(&frame).context("writing frame")?;
             if live {
                 writer.flush().context("flushing output")?;
@@ -666,34 +668,58 @@ impl<R: BufRead> FrameReader for Joined<R> {
 
 /// The CAN frames of a line capture: a line that is one as it is, ISO TP's
 /// too, and a whole message in its fast-packet or ISO TP frames.
-struct BusFrames<R: BufRead> {
+struct BusFrames<'a, R: BufRead> {
     lines: Lines<R>,
     /// Sees what the capture holds, before it is split.
     filter: Option<FrameManufacturerFilter>,
+    /// The other filters, for the same: the frames of an ISO TP transfer
+    /// have another PGN than the message.
+    args: &'a Args,
     protocol: BusProtocol,
     /// Per-(pgn, src) fast-packet sequence counters, mod 8.
     seq: HashMap<(u32, u8), u8>,
+    /// The last frame's number of each fast-packet in the capture's own
+    /// frames that is not complete, by its sequence number.
+    unfinished: HashMap<(u32, u8), [Option<u8>; 8]>,
     /// The frames of the last message not yet read.
     pending: VecDeque<RawFrame>,
 }
 
-impl<R: BufRead> BusFrames<R> {
+/// Note in `unfinished` what the fast-packet frame `data` starts or ends.
+fn follow(unfinished: &mut [Option<u8>; 8], data: &[u8]) {
+    let Some(&head) = data.first() else { return };
+    let (slot, number) = (&mut unfinished[usize::from(head >> 5)], head & 0x1f);
+    if number == 0 {
+        // 6 bytes in the first frame, 7 in each of the others.
+        let last = data
+            .get(1)
+            .map_or(0, |&len| len.saturating_sub(6).div_ceil(7));
+        *slot = (last > 0).then_some(last);
+    } else if *slot == Some(number) {
+        *slot = None;
+    }
+}
+
+impl<'a, R: BufRead> BusFrames<'a, R> {
     fn new(
         lines: Lines<R>,
         filter: Option<FrameManufacturerFilter>,
+        args: &'a Args,
         protocol: BusProtocol,
     ) -> Self {
         Self {
             lines,
             filter,
+            args,
             protocol,
             seq: HashMap::new(),
+            unfinished: HashMap::new(),
             pending: VecDeque::new(),
         }
     }
 }
 
-impl<R: BufRead> FrameReader for BusFrames<R> {
+impl<R: BufRead> FrameReader for BusFrames<'_, R> {
     fn read_frame(&mut self) -> io::Result<Option<RawFrame>> {
         loop {
             if let Some(frame) = self.pending.pop_front() {
@@ -707,21 +733,35 @@ impl<R: BufRead> FrameReader for BusFrames<R> {
             {
                 continue;
             }
-            // Quick's messages are one frame each, and canboat's own
-            // records none.
-            if self.protocol.standard_frames() || frame.pgn >= CANBOAT_PGN_START {
+            // canboat's own records are no frames: the caller skips them.
+            if frame.pgn >= CANBOAT_PGN_START {
                 return Ok(Some(frame));
             }
+            if !self.args.keep(&frame) {
+                continue;
+            }
+            // Quick's messages are one frame each.
+            if self.protocol.standard_frames() {
+                return Ok(Some(frame));
+            }
+            let key = (frame.pgn, frame.src);
+            let fast = self.protocol.packet_type(frame.pgn) == FramePacketType::Fast;
             if !whole {
-                // A message split after this one, before its last frame, must
-                // not have its number.
-                if self.protocol.packet_type(frame.pgn) == FramePacketType::Fast
-                    && let Some(head) = frame.data.first()
-                {
-                    self.seq
-                        .insert((frame.pgn, frame.src), ((head >> 5) + 1) & 7);
+                if fast {
+                    follow(self.unfinished.entry(key).or_default(), &frame.data);
                 }
                 return Ok(Some(frame));
+            }
+            if fast && let Some(taken) = self.unfinished.get(&key) {
+                // The reader of the output would lose an unfinished message
+                // whose number this one got.
+                let next = self.seq.entry(key).or_insert(0);
+                if let Some(free) = (0..8)
+                    .map(|n| (*next + n) & 7)
+                    .find(|&n| taken[usize::from(n)].is_none())
+                {
+                    *next = free;
+                }
             }
             self.pending
                 .extend(bus_frames(self.protocol, &mut self.seq, &frame));

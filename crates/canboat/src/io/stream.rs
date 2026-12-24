@@ -350,7 +350,7 @@ impl<W: Write> FrameWriter for MxpgnWriter<W> {
 
 /// The CAN frames that carry the whole message `frame` on a bus carrying
 /// `protocol`: its fast-packet frames, numbered from `seq`, the message
-/// itself when it fits one frame, or its ISO TP transfer. No frames, with a
+/// itself when it fits one frame, or its ISO TP transfer when it is longer. No frames, with a
 /// warning, when it is too long for those.
 pub(crate) fn bus_frames(
     protocol: BusProtocol,
@@ -362,17 +362,19 @@ pub(crate) fn bus_frames(
         let e = seq.entry((frame.pgn, frame.src)).or_insert(0);
         let n = *e;
         *e = (n + 1) & 7;
-        fastpacket::fragment(n, &frame.data).map(|chunks| {
-            chunks
-                .into_iter()
-                .map(|data| {
-                    let mut one =
-                        RawFrame::new(None, frame.prio, frame.pgn, frame.src, frame.dst, data);
-                    one.timestamp.clone_from(&frame.timestamp);
-                    one
-                })
-                .collect()
-        })
+        fastpacket::fragment(n, &frame.data)
+            .map(|chunks| {
+                chunks
+                    .into_iter()
+                    .map(|data| {
+                        let mut one =
+                            RawFrame::new(None, frame.prio, frame.pgn, frame.src, frame.dst, data);
+                        one.timestamp.clone_from(&frame.timestamp);
+                        one
+                    })
+                    .collect()
+            })
+            .or_else(|| iso_tp::whole(frame))
     } else if frame.data.len() <= 8 {
         Some(vec![frame.clone()])
     } else {

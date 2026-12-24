@@ -885,20 +885,66 @@ fn a_long_message_goes_out_as_an_iso_tp_transfer() {
     }
 }
 
-/// A whole message between two frames of a fast-packet with the same PGN and
-/// source does not get the number of that one, whose reader would lose it.
+/// `--pgn` is about the message, not the frames that carry it.
+#[test]
+fn a_pgn_filter_keeps_a_long_message() {
+    let input = b"2024-01-01T00:00:00.000Z,6,65226,33,255,12,a1,a2,a3,a4,a5,a6,a7,a8,a9,aa,ab,ac\n\
+2024-01-01T00:00:00.001Z,6,65227,33,255,12,b1,b2,b3,b4,b5,b6,b7,b8,b9,ba,bb,bc\n";
+    let args = [
+        "convert",
+        "--protocol",
+        "j1939",
+        "--to",
+        "raw-ascii",
+        "--pgn",
+        "65226",
+    ];
+    let raw = String::from_utf8(run(&args, input)).unwrap();
+    assert_eq!(raw.lines().count(), 3, "{raw}");
+    assert!(raw.contains("A1 A2") && !raw.contains("B1 B2"), "{raw}");
+}
+
+/// A fast-packet PGN with more data than a fast-packet holds goes by ISO TP.
+#[test]
+fn a_message_too_long_for_a_fast_packet_goes_by_iso_tp() {
+    let line = format!(
+        "2024-01-01T00:00:00.000Z,3,126208,33,255,224{}\n",
+        ",5a".repeat(224)
+    );
+    let raw = run(&["convert", "--to", "raw-ascii"], line.as_bytes());
+    assert_eq!(String::from_utf8_lossy(&raw).lines().count(), 1 + 32);
+    let back = run(
+        &["convert", "--from", "raw-ascii", "--to", "actisense"],
+        &raw,
+    );
+    assert!(String::from_utf8(back).unwrap().contains(&"5A".repeat(224)));
+}
+
+/// A whole message between the frames of fast-packets with the same PGN and
+/// source gets the number of none that is unfinished, whose reader would
+/// lose it: not of the last one seen, nor of one before that.
 #[test]
 fn a_split_message_does_not_break_an_unfinished_one() {
-    let input = b"2024-01-01T00:00:00.000Z,7,130820,7,255,8,00,09,7d,99,01,02,03,04\n\
-2024-01-01T00:00:00.001Z,7,130820,7,255,9,7d,99,0a,0b,0c,0d,0e,0f,10\n\
-2024-01-01T00:00:00.002Z,7,130820,7,255,8,01,05,06,07,ff,ff,ff,ff\n";
-    let raw = run(
-        &["convert", "--from", "plain-mix-fast", "--to", "raw-ascii"],
-        input,
-    );
-    let raw = String::from_utf8(raw).unwrap();
-    let heads: Vec<&str> = raw.lines().map(|l| l.split(' ').nth(3).unwrap()).collect();
-    assert_eq!(heads, ["00", "20", "21", "01"], "{raw}");
+    let frame = |data| format!("2024-01-01T00:00:00.000Z,7,130820,7,255,8,{data}\n");
+    let whole = "2024-01-01T00:00:00.001Z,7,130820,7,255,9,7d,99,0a,0b,0c,0d,0e,0f,10\n";
+    let heads = |input: String| -> Vec<String> {
+        let args = ["convert", "--from", "plain-mix-fast", "--to", "raw-ascii"];
+        String::from_utf8(run(&args, input.as_bytes()))
+            .unwrap()
+            .lines()
+            .map(|l| l.split(' ').nth(3).unwrap().to_string())
+            .collect()
+    };
+    let (first, last) = ("09,7d,99,01,02,03,04", "05,06,07,ff,ff,ff,ff");
+    let one = frame(format!("00,{first}")) + whole + &frame(format!("01,{last}"));
+    assert_eq!(heads(one), ["00", "20", "21", "01"]);
+    let two = frame(format!("20,{first}"))
+        + &frame(format!("00,{first}"))
+        + whole
+        + &frame(format!("01,{last}"))
+        + whole
+        + &frame(format!("21,{last}"));
+    assert_eq!(heads(two), ["20", "00", "40", "41", "01", "60", "61", "21"]);
 }
 
 /// The last bytes of the output, still in a buffer at the end of the input,
