@@ -509,7 +509,11 @@ impl<L: Link> Worker<L> {
                         return Err(Stop::Failed(format!("{}: {why}", L::NAME)));
                     }
                     Ok(Input::CmdClosed) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        return self.write_all_queued(input).map_err(Self::write_failed);
+                        // The adapter is closed after this.
+                        return self
+                            .write_all_queued(input)
+                            .and_then(|()| self.wait_until_sent(input))
+                            .map_err(Self::write_failed);
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
@@ -954,6 +958,28 @@ mod tests {
         assert!(sent && shared >= Duration::from_millis(17), "{shared:?}");
         let gone = Input::Gone(io::ErrorKind::BrokenPipe.into());
         assert!(!wait(Some(gone)).0);
+    }
+
+    /// So it is when nobody can send any more, and nobody asked to close.
+    #[test]
+    fn the_last_frame_is_waited_for_without_senders() {
+        let config = Config {
+            bitrate: 10_000,
+            protocol: BusProtocol::J1939,
+            no_claim: true,
+            ..Config::default()
+        };
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let frame = RawFrame::new(None, 6, 61184, 7, 200, [1; 8]);
+        let (tx, rx) = mpsc::channel();
+        tx.send(Input::Cmd(WriterCmd::Frame(frame))).unwrap();
+        tx.send(Input::CmdClosed).unwrap();
+        let begin = Instant::now();
+        assert!(worker.run(&config, &rx, &AtomicU8::new(0)).is_ok());
+        let took = begin.elapsed();
+        assert!(took >= Duration::from_millis(12), "{took:?}");
     }
 
     fn rx_data(input: &Input) -> Option<Vec<u8>> {
