@@ -112,13 +112,27 @@ const SERIAL_TIMEOUT: Duration = Duration::from_millis(250);
 /// do not each get half of the bytes.
 #[cfg(feature = "raw")]
 pub fn open_serial(path: &str, baud: u32) -> io::Result<serial2::SerialPort> {
-    // `serial2` adds this prefix itself.
-    #[cfg(windows)]
-    let path = path.strip_prefix(r"\\.\").unwrap_or(path);
-    let mut port = serial2::SerialPort::open(path, serial2::KeepSettings)?;
-    // Before the settings: the port may be in use with others.
+    // Not with serial2's own open, which writes the settings: the port may
+    // be in use with others.
     #[cfg(unix)]
-    claim_serial(&port)?;
+    let mut port = claim_serial(path)?;
+    // `serial2` adds the prefix itself.
+    #[cfg(windows)]
+    let mut port = serial2::SerialPort::open(
+        path.strip_prefix(r"\\.\").unwrap_or(path),
+        serial2::KeepSettings,
+    )?;
+    let configured = configure_serial(&mut port, baud);
+    #[cfg(unix)]
+    if configured.is_err() {
+        release_serial(&port);
+    }
+    configured?;
+    Ok(port)
+}
+
+#[cfg(feature = "raw")]
+fn configure_serial(port: &mut serial2::SerialPort, baud: u32) -> io::Result<()> {
     let mut settings = port.get_configuration()?;
     settings.set_raw();
     settings.set_baud_rate(baud)?;
@@ -142,17 +156,23 @@ pub fn open_serial(path: &str, baud: u32) -> io::Result<serial2::SerialPort> {
     port.set_configuration(&settings)?;
     port.set_read_timeout(SERIAL_TIMEOUT)?;
     port.set_write_timeout(SERIAL_TIMEOUT)?;
-    Ok(port)
+    Ok(())
 }
 
-/// Keep others from opening the port. `flock` also stops root, and a
-/// program that opened the port at the same moment, if that locks it too.
+/// Open the port, as it is set, and keep others from it. `flock` also stops
+/// root, and a program that opened the port at the same moment, if that
+/// locks it too.
 #[cfg(all(unix, feature = "raw"))]
-fn claim_serial(port: &serial2::SerialPort) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let fd = port.as_raw_fd();
-    // SAFETY: `fd` is open for as long as `port` is borrowed.
-    if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+fn claim_serial(path: &str) -> io::Result<serial2::SerialPort> {
+    use std::os::fd::{AsRawFd, OwnedFd};
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)?;
+    // SAFETY: the fd is open for as long as `file` is.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         let e = io::Error::last_os_error();
         return Err(if e.kind() == io::ErrorKind::WouldBlock {
             io::Error::new(
@@ -164,10 +184,19 @@ fn claim_serial(port: &serial2::SerialPort) -> io::Result<()> {
         });
     }
     // SAFETY: as above; TIOCEXCL takes no argument.
-    if unsafe { libc::ioctl(fd, libc::TIOCEXCL as _) } != 0 {
+    if unsafe { libc::ioctl(file.as_raw_fd(), libc::TIOCEXCL as _) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(())
+    Ok(OwnedFd::from(file).into())
+}
+
+/// Let others open the port again: closing it does not, while another
+/// program still has it open.
+#[cfg(all(unix, feature = "raw"))]
+fn release_serial(port: &serial2::SerialPort) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the fd is open for as long as `port` is; TIOCNXCL takes no argument.
+    unsafe { libc::ioctl(port.as_raw_fd(), libc::TIOCNXCL as _) };
 }
 
 /// Have the OS probe an idle TCP connection to a gateway, so one that
@@ -212,40 +241,39 @@ pub fn open_serial_rw(
     if let Some(selector) = usb::Selector::parse(path) {
         return usb::open_rw(&selector?, baud);
     }
-    let port = std::sync::Arc::new(open_serial(path, baud)?);
+    let port = std::sync::Arc::new(SharedPort(open_serial(path, baud)?));
     Ok((Box::new(SerialIo(port.clone())), Box::new(SerialIo(port))))
+}
+
+/// A serial port, released once both ends are done with it.
+#[cfg(feature = "raw")]
+struct SharedPort(serial2::SerialPort);
+
+#[cfg(all(unix, feature = "raw"))]
+impl Drop for SharedPort {
+    fn drop(&mut self) {
+        release_serial(&self.0);
+    }
 }
 
 /// One end, the reading or the writing one, of a shared serial port.
 #[cfg(feature = "raw")]
-struct SerialIo(std::sync::Arc<serial2::SerialPort>);
-
-/// The kernel keeps a port exclusive until every program has closed it.
-#[cfg(all(unix, feature = "raw"))]
-impl Drop for SerialIo {
-    fn drop(&mut self) {
-        use std::os::fd::AsRawFd;
-        if let Some(port) = std::sync::Arc::get_mut(&mut self.0) {
-            // SAFETY: `port` is open until after this; TIOCNXCL takes no argument.
-            unsafe { libc::ioctl(port.as_raw_fd(), libc::TIOCNXCL as _) };
-        }
-    }
-}
+struct SerialIo(std::sync::Arc<SharedPort>);
 
 #[cfg(feature = "raw")]
 impl Read for SerialIo {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.read(buf)
+        self.0.0.read(buf)
     }
 }
 
 #[cfg(feature = "raw")]
 impl Write for SerialIo {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write(buf)
+        self.0.0.write(buf)
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
+        self.0.0.flush()
     }
 }
 
