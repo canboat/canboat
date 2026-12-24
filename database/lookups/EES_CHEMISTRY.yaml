@@ -1,0 +1,7 @@
+name: EES_CHEMISTRY
+kind: pair
+bits: 12
+values:
+  64: Lithium
+  65: Lithium Iron Phosphate (LiFePO4)
+  68: Lithium Nickel Manganese Cobalt Oxide (LiNiMnCoO2)

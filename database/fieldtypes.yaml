@@ -724,6 +724,11 @@
   description: Electrical energy
   resolution: 0.01
   physical: ELECTRICAL_ENERGY
+- name: ENERGY_UFIX16_DKWH
+  base: UFIX16
+  description: Electrical energy
+  resolution: 0.1
+  physical: ELECTRICAL_ENERGY
 - name: POWER_UFIX16_CW
   base: UFIX16
   description: Electrical power

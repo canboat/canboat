@@ -882,6 +882,12 @@ FieldType fieldTypeList[] = {
      .resolution = 0.01,
      .physical = &ELECTRICAL_ENERGY},
 
+    {.name = "ENERGY_UFIX16_DKWH",
+     .description = "Electrical energy",
+     .baseFieldType = "UFIX16",
+     .resolution = 0.1,
+     .physical = &ELECTRICAL_ENERGY},
+
     {.name = "POWER_UFIX16_CW",
      .description = "Electrical power",
      .baseFieldType = "UFIX16",
