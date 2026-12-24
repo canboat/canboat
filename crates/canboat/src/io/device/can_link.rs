@@ -60,6 +60,11 @@ pub(crate) trait Link: Send + 'static {
     /// Written when the device stops, whatever stops it.
     const CLOSE: &'static [u8] = &[];
 
+    /// Written before [`CLOSE`](Self::CLOSE) after a write that may have
+    /// stopped in the middle of a frame: ends that frame without
+    /// completing it to another one.
+    const END_TORN: &'static [u8] = &[];
+
     /// Append the bytes that carry `frames`.
     fn encode(frames: &[CanFrame], out: &mut Vec<u8>);
 }
@@ -141,6 +146,9 @@ pub(crate) fn run<L: Link>(
     let progress = Arc::new(AtomicU64::new(0));
     let lost = DeviceFailure::default();
     let failure = DeviceFailure::default();
+    // From here on, whatever fails, the adapter is closed and the reader
+    // stops.
+    let writer = Output::<L>::new(writer, stop.clone());
 
     let reader_join = {
         let (input_tx, stop) = (input_tx.clone(), stop.clone());
@@ -177,9 +185,6 @@ pub(crate) fn run<L: Link>(
                         failure.set(&why);
                     }
                 }
-                // The adapter may be gone; after a shutdown it is closed.
-                let _ = worker.close();
-                stop.store(true, Ordering::Relaxed);
             })?
     };
     Ok(from_parts(
@@ -238,26 +243,74 @@ fn read_frames<L: Link>(
     }
 }
 
-struct Worker<L> {
+/// The writing side of an adapter that runs. Dropping it closes the
+/// adapter, unless that was done, and stops the reader.
+struct Output<L: Link> {
     writer: Box<dyn Write + Send>,
+    /// A write failed, and may have stopped in the middle of a frame.
+    torn: bool,
+    closed: bool,
+    stop: Arc<AtomicBool>,
+    link: std::marker::PhantomData<L>,
+}
+
+impl<L: Link> Output<L> {
+    fn new(writer: Box<dyn Write + Send>, stop: Arc<AtomicBool>) -> Self {
+        Self {
+            writer,
+            torn: false,
+            closed: false,
+            stop,
+            link: std::marker::PhantomData,
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let written = self.writer.write_all(bytes);
+        self.torn |= written.is_err();
+        written
+    }
+
+    /// Write [`Link::CLOSE`], once.
+    fn close(&mut self) -> io::Result<()> {
+        if self.closed || L::CLOSE.is_empty() {
+            return Ok(());
+        }
+        if self.torn {
+            self.writer.write_all(L::END_TORN)?;
+        }
+        self.writer.write_all(L::CLOSE)?;
+        self.writer.flush()?;
+        self.closed = true;
+        Ok(())
+    }
+}
+
+impl<L: Link> Drop for Output<L> {
+    fn drop(&mut self) {
+        // The adapter may be gone.
+        let _ = self.close();
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+struct Worker<L: Link> {
+    writer: Output<L>,
     /// When the last write was, and the least time to the next one
     /// ([`Link::write_gap`]).
     last_write: Option<Instant>,
     write_gap: Duration,
-    /// A write failed, and may have stopped in the middle of a frame.
-    torn: bool,
     node: NmeaDevice,
     tx_buf: TxBuffer,
     reasm: Reassembler,
     frames_tx: mpsc::Sender<RawFrame>,
     counters: Arc<Counters>,
     progress: Arc<AtomicU64>,
-    link: std::marker::PhantomData<L>,
 }
 
 impl<L: Link> Worker<L> {
     fn new(
-        writer: Box<dyn Write + Send>,
+        writer: Output<L>,
         config: &Config,
         frames_tx: mpsc::Sender<RawFrame>,
         progress: Arc<AtomicU64>,
@@ -271,14 +324,12 @@ impl<L: Link> Worker<L> {
             writer,
             last_write: None,
             write_gap: L::write_gap(config.bitrate),
-            torn: false,
             node: NmeaDevice::new(config, Box::new(stats)),
             tx_buf: TxBuffer::with_protocol(config.protocol),
             reasm: Reassembler::new(),
             frames_tx,
             counters,
             progress,
-            link: std::marker::PhantomData,
         }
     }
 
@@ -435,10 +486,7 @@ impl<L: Link> Worker<L> {
                     thread::sleep(next - now);
                 }
             }
-            if let Err(e) = self.writer.write_all(&out) {
-                self.torn = true;
-                return Err(e);
-            }
+            self.writer.write(&out)?;
             self.last_write = Some(Instant::now());
             for _ in 0..n {
                 let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
@@ -463,20 +511,6 @@ impl<L: Link> Worker<L> {
             }
         }
         let flushed = self.write_queued().is_ok();
-        self.close().is_ok() && flushed && !tp_unfinished
-    }
-
-    /// Write [`Link::CLOSE`]; twice after a failed write, as at startup:
-    /// the first may only end a frame cut short (`T` without the rest of
-    /// its line becomes `TC\r`), the second is then a whole one.
-    fn close(&mut self) -> io::Result<()> {
-        if L::CLOSE.is_empty() {
-            return Ok(());
-        }
-        self.writer.write_all(L::CLOSE)?;
-        if self.torn {
-            self.writer.write_all(L::CLOSE)?;
-        }
-        self.writer.flush()
+        self.writer.close().is_ok() && flushed && !tp_unfinished
     }
 }

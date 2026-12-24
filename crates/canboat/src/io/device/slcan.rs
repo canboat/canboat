@@ -25,6 +25,8 @@ impl Link for Slcan {
     const FRAMES_PER_WRITE: usize = 1;
     const READ_LEN: usize = 4096;
     const CLOSE: &'static [u8] = CLOSE;
+    /// A close alone could complete the frame: its `C` is a hex digit.
+    const END_TORN: &'static [u8] = b"\r";
     type Decoder = Lines;
 
     /// As for the USB-CAN-A. A CANable holds a few dozen frames and drops
@@ -269,8 +271,7 @@ mod tests {
         assert_eq!(handle.close(), super::super::Closed::Confirmed);
 
         let s = adapter.0.lock().unwrap();
-        assert_eq!(s.commands[..4], ["C", "C", "S5", "O"]);
-        assert_eq!(s.commands.last().unwrap(), "C");
+        assert_eq!(s.commands, ["C", "C", "S5", "O", "C"]);
         assert!(!s.open);
         let of = |pgn| {
             s.sent
@@ -380,27 +381,31 @@ mod tests {
         assert!(!s.open);
     }
 
-    /// A frame write that fails after its `T` still leaves the channel
-    /// closed: the first close only ends the torn line.
+    /// A frame write cut short, right after its `T` or one digit before its
+    /// end, still leaves the channel closed, and puts no other frame on the
+    /// bus: the `C` of the close is a hex digit.
     #[test]
     fn a_frame_write_cut_short_still_closes_the_channel() {
-        let adapter = Adapter::new(true, &[]);
-        let config = Config {
-            no_claim: true,
-            ..Config::default()
-        };
-        let handle = adapter.run(config, &unclaimed());
-        let lost = handle.lost();
-        adapter.0.lock().unwrap().fails_after = Some(1);
-        handle
-            .send_frame(RawFrame::new(None, 3, 127250, 0x21, 255, [1u8; 8]))
-            .unwrap();
-        handle.join();
-        assert!(lost.get().is_some_and(|why| why.contains("writing")));
-        let s = adapter.0.lock().unwrap();
-        assert!(s.sent.is_empty());
-        assert_eq!(s.commands.last().unwrap(), "C");
-        assert!(!s.open);
+        // `T`, 8 digits of identifier, the length and 16 of data.
+        for taken in [1, 25] {
+            let adapter = Adapter::new(true, &[]);
+            let config = Config {
+                no_claim: true,
+                ..Config::default()
+            };
+            let handle = adapter.run(config, &unclaimed());
+            let lost = handle.lost();
+            adapter.0.lock().unwrap().fails_after = Some(taken);
+            handle
+                .send_frame(RawFrame::new(None, 3, 127250, 0x21, 255, [1u8; 8]))
+                .unwrap();
+            handle.join();
+            assert!(lost.get().is_some_and(|why| why.contains("writing")));
+            let s = adapter.0.lock().unwrap();
+            assert!(s.sent.is_empty(), "{:?}", s.sent);
+            assert_eq!(s.commands, ["C", "C", "S5", "O", "C"]);
+            assert!(!s.open);
+        }
     }
 
     #[test]
