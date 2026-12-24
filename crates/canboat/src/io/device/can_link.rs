@@ -32,7 +32,7 @@ use super::iso11783_node::{
     Bus, Config, LinkStats, LoadSample, MAX_POLL_MS, NmeaDevice, TxBuffer, dispatch_cmd,
     format_iso, handle_frame, now_ms,
 };
-use super::pace::Pace;
+use super::pace::{Pace, bits};
 use super::socketcan::CLAIM_UNCLAIMED;
 use super::{DeviceFailure, DeviceHandle, WriterCmd, from_parts};
 
@@ -85,6 +85,13 @@ pub(crate) trait Link: Send + 'static {
         None
     }
 
+    /// How many frames the adapter has refused to send so far, where it
+    /// tells.
+    fn rejected(decoder: &Self::Decoder) -> u64 {
+        let _ = decoder;
+        0
+    }
+
     /// Why the decoder has given up on the stream, if it has: a gateway that
     /// answered instead of passing frames on. The link counts as lost, and
     /// may work when opened again.
@@ -133,20 +140,33 @@ enum Stop {
     Failed(String),
 }
 
-/// Frames and data bytes each way, counted as they pass, for the load
-/// figure of the network-status PGN.
-#[derive(Default)]
+/// Frames and data bytes each way, counted as they pass, for the
+/// network-status PGN.
+#[derive(Debug, Default)]
 struct Counters {
     rx_bytes: AtomicU64,
     rx_packets: AtomicU64,
     tx_bytes: AtomicU64,
     tx_packets: AtomicU64,
+    /// The time all of them took on the bus, in bits.
+    bits: AtomicU64,
+    /// Frames the adapter refused to send.
+    rejected: AtomicU64,
 }
 
 impl Counters {
-    fn count(bytes: &AtomicU64, packets: &AtomicU64, data: usize) {
-        bytes.fetch_add(data as u64, Ordering::Relaxed);
+    fn received(&self, frame: &CanFrame) {
+        self.count(&self.rx_bytes, &self.rx_packets, frame);
+    }
+
+    fn sent(&self, frame: &CanFrame) {
+        self.count(&self.tx_bytes, &self.tx_packets, frame);
+    }
+
+    fn count(&self, bytes: &AtomicU64, packets: &AtomicU64, frame: &CanFrame) {
+        bytes.fetch_add(frame.data.len() as u64, Ordering::Relaxed);
         packets.fetch_add(1, Ordering::Relaxed);
+        self.bits.fetch_add(bits(frame).into(), Ordering::Relaxed);
     }
 }
 
@@ -160,6 +180,11 @@ impl LinkStats for CountedStats {
         Some(self.bitrate)
     }
 
+    fn rejected_tx(&self) -> Option<u32> {
+        let rejected = self.counters.rejected.load(Ordering::Relaxed);
+        Some(rejected.try_into().unwrap_or(u32::MAX))
+    }
+
     fn load_sample(&self, now_ms: u64) -> Option<LoadSample> {
         let c = &self.counters;
         Some(LoadSample {
@@ -167,6 +192,7 @@ impl LinkStats for CountedStats {
             tx_bytes: c.tx_bytes.load(Ordering::Relaxed),
             rx_packets: c.rx_packets.load(Ordering::Relaxed),
             tx_packets: c.tx_packets.load(Ordering::Relaxed),
+            bits: Some(c.bits.load(Ordering::Relaxed)),
             at_ms: now_ms,
         })
     }
@@ -192,12 +218,14 @@ pub(crate) fn run<L: Link>(
     // From here on, whatever fails, the adapter is closed and the reader
     // stops.
     let writer = Output::<L>::new(writer, stop.clone());
+    let counters = Arc::new(Counters::default());
 
     let reader_join = {
         let (input_tx, stop) = (input_tx.clone(), stop.clone());
+        let counters = counters.clone();
         thread::Builder::new()
             .name(format!("{}-reader", L::NAME))
-            .spawn(move || read_frames::<L>(reader, protocol, &input_tx, &stop))?
+            .spawn(move || read_frames::<L>(reader, protocol, &input_tx, &counters, &stop))?
     };
     // Not joined: it ends when the last command sender goes, or with the
     // worker at the next command.
@@ -216,7 +244,7 @@ pub(crate) fn run<L: Link>(
         thread::Builder::new()
             .name(format!("{}-worker", L::NAME))
             .spawn(move || {
-                let mut worker = Worker::<L>::new(writer, &config, frames_tx, progress);
+                let mut worker = Worker::<L>::new(writer, &config, frames_tx, counters, progress);
                 match worker.run(&config, &input_rx, &claim_addr) {
                     Ok(()) => {}
                     Err(Stop::Lost(why)) => {
@@ -247,6 +275,7 @@ fn read_frames<L: Link>(
     mut reader: Box<dyn Read + Send>,
     protocol: BusProtocol,
     input: &mpsc::Sender<Input>,
+    counters: &Counters,
     stop: &AtomicBool,
 ) {
     let mut decoder = L::decoder(protocol);
@@ -291,6 +320,9 @@ fn read_frames<L: Link>(
         when = now_ms();
         let mut frames = Vec::new();
         L::decode(&mut decoder, &buf[..n], &mut frames);
+        counters
+            .rejected
+            .store(L::rejected(&decoder), Ordering::Relaxed);
         // First: nothing that came with a refusal is worth passing on.
         if let Some(why) = L::refused(&decoder) {
             let _ = input.send(Input::Ended(why));
@@ -407,9 +439,9 @@ impl<L: Link> Worker<L> {
         writer: Output<L>,
         config: &Config,
         frames_tx: mpsc::Sender<RawFrame>,
+        counters: Arc<Counters>,
         progress: Arc<AtomicU64>,
     ) -> Self {
-        let counters = Arc::new(Counters::default());
         let stats = CountedStats {
             counters: counters.clone(),
             bitrate: config.bitrate,
@@ -546,11 +578,7 @@ impl<L: Link> Worker<L> {
     fn receive(&mut self, config: &Config, frames: Vec<CanFrame>, when: u64) {
         self.pace.others(&frames, Instant::now());
         for f in frames {
-            Counters::count(
-                &self.counters.rx_bytes,
-                &self.counters.rx_packets,
-                f.data.len(),
-            );
+            self.counters.received(&f);
             // NMEA 2000 and J1939 are 29-bit, Quick 11-bit: skip the
             // other kind rather than reinterpret its identifier.
             if f.extended == config.protocol.standard_frames() {
@@ -610,6 +638,7 @@ impl<L: Link> Worker<L> {
             );
         }
         self.refused += 1;
+        self.tx_buf.rejected = self.tx_buf.rejected.saturating_add(1);
     }
 
     fn write_failed(e: io::Error) -> Stop {
@@ -654,9 +683,8 @@ impl<L: Link> Worker<L> {
         }
         let left = self.pace.left(Instant::now()).as_micros().div_ceil(1000);
         let sent = now_ms() + left as u64;
-        for _ in 0..n {
-            let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
-            Counters::count(&self.counters.tx_bytes, &self.counters.tx_packets, len);
+        for frame in &batch {
+            self.counters.sent(frame);
             self.tx_buf.pop_sent(sent);
         }
         self.broadcast = batch.last().and_then(|f| match iso11783_decompose(f.id) {
@@ -757,6 +785,7 @@ impl<L: Link> Worker<L> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::iso11783_node::compute_load_pct;
     use super::*;
     use smallvec::SmallVec;
 
@@ -836,7 +865,7 @@ mod tests {
         };
         let (frames_tx, _frames_rx) = mpsc::channel();
         let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
-        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
         let long = RawFrame::new(None, 6, 65280, 7, ADDR_GLOBAL, [1; 20]);
         let (mut bus, node) = worker.bus();
         dispatch_cmd(&mut bus, node, WriterCmd::Frame(long));
@@ -898,6 +927,33 @@ mod tests {
         assert_eq!(sources, [0, own + 1]);
     }
 
+    /// The load is the time the frames took on the bus, stuff bits
+    /// included, both ways.
+    #[test]
+    fn the_load_counts_the_stuff_bits() {
+        let counters = Arc::new(Counters::default());
+        let stats = CountedStats {
+            counters: counters.clone(),
+            bitrate: 250_000,
+        };
+        let frame = CanFrame {
+            id: 0,
+            extended: true,
+            data: SmallVec::from_slice(&[0; 8]),
+        };
+        let begin = stats.load_sample(0).unwrap();
+        // A tenth of a second's worth, half of it each way.
+        for _ in 0..12_500 / bits(&frame) {
+            counters.sent(&frame);
+            counters.received(&frame);
+        }
+        let end = stats.load_sample(1000).unwrap();
+        let load = |begin, end| compute_load_pct(begin, end, 250_000).unwrap();
+        assert!((9..=10).contains(&load(begin, end)));
+        counters.rejected.store(3, Ordering::Relaxed);
+        assert_eq!(stats.rejected_tx(), Some(3));
+    }
+
     /// More than the bus takes does not pile up for ever, and sending starts
     /// again once there is room.
     #[test]
@@ -905,12 +961,13 @@ mod tests {
         let config = Config::default();
         let (frames_tx, _frames_rx) = mpsc::channel();
         let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
-        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
         let cmd = || WriterCmd::Frame(RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
         for _ in 0..MAX_PENDING + 10 {
             worker.hold(cmd());
         }
         assert_eq!((worker.pending.len(), worker.refused), (MAX_PENDING, 10));
+        assert_eq!(worker.tx_buf.rejected, 10);
         worker.pending.pop_front();
         worker.hold(cmd());
         assert_eq!(worker.refused, 11, "not until half of it has gone");
@@ -938,7 +995,8 @@ mod tests {
         let wait = |meanwhile: Option<Input>| {
             let (frames_tx, _frames_rx) = mpsc::channel();
             let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
-            let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+            let mut worker =
+                Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
             worker
                 .tx_buf
                 .push_frame(&RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
@@ -999,7 +1057,13 @@ mod tests {
         let thread = {
             let stop = stop.clone();
             thread::spawn(move || {
-                read_frames::<Held>(Box::new(reader), BusProtocol::Nmea2000, &tx, &stop)
+                read_frames::<Held>(
+                    Box::new(reader),
+                    BusProtocol::Nmea2000,
+                    &tx,
+                    &Counters::default(),
+                    &stop,
+                )
             })
         };
         let got = rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -1018,6 +1082,7 @@ mod tests {
             Box::new(reader),
             BusProtocol::Nmea2000,
             &tx,
+            &Counters::default(),
             &AtomicBool::new(false),
         );
         let Input::Rx(_, when) = rx.try_recv().unwrap() else {
@@ -1037,6 +1102,7 @@ mod tests {
             Box::new(reader),
             BusProtocol::Nmea2000,
             &tx,
+            &Counters::default(),
             &AtomicBool::new(false),
         );
         let got = rx.try_recv().unwrap();
@@ -1053,6 +1119,7 @@ mod tests {
                 Box::new(reader),
                 BusProtocol::Nmea2000,
                 &tx,
+                &Counters::default(),
                 &AtomicBool::new(false),
             );
             let got: Vec<Input> = rx.try_iter().collect();

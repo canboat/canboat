@@ -43,6 +43,10 @@ impl Link for Slcan {
         decoder.open_failed.then(|| OPEN_FAILED.into())
     }
 
+    fn rejected(decoder: &Lines) -> u64 {
+        decoder.refused
+    }
+
     fn decode(decoder: &mut Lines, bytes: &[u8], frames: &mut Vec<CanFrame>) {
         let (skipped, refused) = (decoder.skipped, decoder.refused);
         decoder.push(bytes, |f| frames.push(f));

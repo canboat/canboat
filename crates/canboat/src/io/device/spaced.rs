@@ -113,8 +113,10 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// What was written at once, and when.
+    type Writes = Vec<(Vec<u8>, Instant)>;
+
     #[derive(Clone, Default)]
-    struct Written(Arc<Mutex<Vec<(Vec<u8>, Instant)>>>);
+    struct Written(Arc<Mutex<Writes>>);
 
     impl Write for Written {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {

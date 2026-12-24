@@ -168,6 +168,7 @@ mod imp {
             tx_bytes: read_sysfs_counter_u64(iface, "tx_bytes")?,
             rx_packets: read_sysfs_counter_u64(iface, "rx_packets")?,
             tx_packets: read_sysfs_counter_u64(iface, "tx_packets")?,
+            bits: None,
             at_ms: now_ms,
         })
     }
