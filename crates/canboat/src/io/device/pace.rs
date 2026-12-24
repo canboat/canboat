@@ -9,8 +9,6 @@
 //! no more than `ahead`. That is a few frames, so a sleep that takes longer
 //! than asked, as sleeps do, costs no bus time.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::engine::codec::raw_can::CanFrame;
@@ -75,18 +73,6 @@ impl Stuffed {
     }
 }
 
-/// The time on the bus of the frames other nodes sent, added up by the
-/// reader.
-#[derive(Clone, Default)]
-pub(crate) struct Others(Arc<AtomicU64>);
-
-impl Others {
-    pub fn add(&self, frames: &[CanFrame], bitrate: u32) {
-        let sum: u64 = frames.iter().map(|f| nanos(f, bitrate)).sum();
-        self.0.fetch_add(sum, Ordering::Relaxed);
-    }
-}
-
 fn nanos(frame: &CanFrame, bitrate: u32) -> u64 {
     u64::from(bits(frame)) * 1_000_000_000 / u64::from(bitrate.max(1))
 }
@@ -98,47 +84,67 @@ fn nanos(frame: &CanFrame, bitrate: u32) -> u64 {
 /// at 10.
 const MARGIN: u64 = 10;
 
+/// The most that frames of others hold up one write. On a bus that is full
+/// for longer the adapter sends nothing either, but a wrong count must not
+/// keep canboat from sending.
+const MAX_HELD_UP: Duration = Duration::from_millis(100);
+
 /// See the module.
 pub(crate) struct Pace {
     bitrate: u32,
     ahead: Duration,
     /// The least time a frame counts for.
     least: Duration,
-    others: Others,
-    /// How much of `others` is in `clear`.
-    counted: u64,
-    /// When the adapter has sent all it holds.
-    clear: Option<Instant>,
+    holds: Option<Holds>,
+}
+
+/// What the adapter was given.
+struct Holds {
+    /// When it last held nothing.
+    since: Instant,
+    /// When it has sent all.
+    clear: Instant,
+    /// How much of the time since `since` the frames of others took.
+    others: Duration,
+    /// And how much of that came after the last write.
+    held_up: Duration,
 }
 
 impl Pace {
-    pub fn new(bitrate: u32, ahead: Duration, least: Duration, others: Others) -> Self {
+    pub fn new(bitrate: u32, ahead: Duration, least: Duration) -> Self {
         Self {
             bitrate,
             ahead,
             least,
-            others,
-            counted: 0,
-            clear: None,
+            holds: None,
         }
     }
 
     /// How long to wait at `now` before the next write; zero to write.
-    pub fn wait(&mut self, now: Instant) -> Duration {
-        let seen = self.others.0.load(Ordering::Relaxed);
-        let new = Duration::from_nanos(seen.wrapping_sub(self.counted));
-        self.counted = seen;
-        // Time on the bus the others took since `clear` was set is time the
-        // adapter did not have, also when it is reported after that passed.
-        // It never makes up for more than the time gone by, so what they
-        // sent while the adapter had nothing delays nothing.
-        let Some(clear) = &mut self.clear else {
-            return Duration::ZERO;
-        };
-        *clear += new;
-        clear
-            .saturating_duration_since(now)
-            .saturating_sub(self.ahead)
+    pub fn wait(&self, now: Instant) -> Duration {
+        self.holds.as_ref().map_or(Duration::ZERO, |h| {
+            h.clear
+                .saturating_duration_since(now)
+                .saturating_sub(self.ahead)
+        })
+    }
+
+    /// `frames` of other nodes are reported at `now`: time the adapter did
+    /// not have, also when `clear` has passed. They may have been sent
+    /// before the adapter had anything, so together they never count for
+    /// more than the time since then.
+    pub fn others(&mut self, frames: &[CanFrame], now: Instant) {
+        let Some(h) = &mut self.holds else { return };
+        let sum = frames.iter().map(|f| nanos(f, self.bitrate)).sum();
+        let time = Duration::from_nanos(sum)
+            .min(
+                now.saturating_duration_since(h.since)
+                    .saturating_sub(h.others),
+            )
+            .min(MAX_HELD_UP.saturating_sub(h.held_up));
+        h.clear += time;
+        h.others += time;
+        h.held_up += time;
     }
 
     /// `frames` are written at `now`.
@@ -148,7 +154,16 @@ impl Pace {
             .map(|f| nanos(f, self.bitrate))
             .map(|n| Duration::from_nanos(n + n / MARGIN).max(self.least))
             .sum();
-        self.clear = Some(self.clear.map_or(now, |clear| clear.max(now)) + time);
+        let holds = self.holds.take().filter(|h| h.clear > now);
+        let mut holds = holds.unwrap_or(Holds {
+            since: now,
+            clear: now,
+            others: Duration::ZERO,
+            held_up: Duration::ZERO,
+        });
+        holds.clear += time;
+        holds.held_up = Duration::ZERO;
+        self.holds = Some(holds);
     }
 }
 
@@ -177,7 +192,7 @@ mod tests {
         let time = Duration::from_nanos(nanos(&frame[0], 250_000) * 11 / 10);
         let ahead = Duration::from_millis(2);
         let start = Instant::now();
-        let mut pace = Pace::new(250_000, ahead, Duration::ZERO, Others::default());
+        let mut pace = Pace::new(250_000, ahead, Duration::ZERO);
         let mut held = Duration::ZERO;
         while pace.wait(start).is_zero() {
             pace.wrote(&frame, start);
@@ -194,13 +209,13 @@ mod tests {
         // But an adapter idle for long does not get more than it can hold.
         let later = start + Duration::from_secs(1);
         pace.wrote(&frame, later);
-        assert_eq!(pace.clear, Some(later + time));
+        assert_eq!(pace.holds.unwrap().clear, later + time);
     }
 
     #[test]
     fn a_short_frame_takes_the_least_time() {
         let least = Duration::from_micros(500);
-        let mut pace = Pace::new(1_000_000, Duration::ZERO, least, Others::default());
+        let mut pace = Pace::new(1_000_000, Duration::ZERO, least);
         let start = Instant::now();
         let frame = ext(0x18EF_C832, &[1]);
         pace.wrote(&[frame.clone(), frame], start);
@@ -210,23 +225,81 @@ mod tests {
     #[test]
     fn frames_of_others_delay_what_the_adapter_holds() {
         let frame = [ext(0x18EF_C832, &[0x55; 8])];
-        let others = Others::default();
-        let mut pace = Pace::new(250_000, Duration::ZERO, Duration::ZERO, others.clone());
+        let on_bus = Duration::from_nanos(nanos(&frame[0], 250_000));
+        let mut pace = Pace::new(250_000, Duration::ZERO, Duration::ZERO);
         let start = Instant::now();
         // It holds nothing.
-        others.add(&frame, 250_000);
+        pace.others(&frame, start);
         assert!(pace.wait(start).is_zero());
         pace.wrote(&frame, start);
         let alone = pace.wait(start);
-        others.add(&frame, 250_000);
-        let on_bus = Duration::from_nanos(nanos(&frame[0], 250_000));
-        assert_eq!(pace.wait(start), alone + on_bus);
-        assert_eq!(pace.wait(start), alone + on_bus);
+        pace.others(&frame, start + on_bus);
+        assert_eq!(pace.wait(start + on_bus), alone);
         // Reported only once the adapter should have been done.
-        others.add(&frame, 250_000);
-        assert_eq!(pace.wait(start + alone + on_bus), on_bus);
+        let late = start + alone + on_bus;
+        pace.others(&frame, late);
+        assert_eq!(pace.wait(late), alone.min(on_bus));
         // Sent while the adapter had nothing.
-        others.add(&frame, 250_000);
-        assert!(pace.wait(start + Duration::from_secs(1)).is_zero());
+        let later = start + Duration::from_secs(1);
+        pace.others(&frame, later);
+        assert!(pace.wait(later).is_zero());
+    }
+
+    #[test]
+    fn frames_sent_before_the_write_delay_little() {
+        let frame = ext(0x18EF_C832, &[0x55; 8]);
+        let mut pace = Pace::new(250_000, Duration::ZERO, Duration::ZERO);
+        let start = Instant::now();
+        pace.wrote(std::slice::from_ref(&frame), start);
+        let alone = pace.wait(start);
+        // 26 ms of them, reported right after it.
+        let soon = start + Duration::from_micros(100);
+        pace.others(&vec![frame; 50], soon);
+        assert_eq!(pace.wait(soon), alone);
+    }
+
+    #[test]
+    fn a_full_bus_does_not_hold_up_a_write_for_good() {
+        let frame = [ext(0x18EF_C832, &[0x55; 8])];
+        let on_bus = Duration::from_nanos(nanos(&frame[0], 250_000));
+        let mut pace = Pace::new(250_000, Duration::ZERO, Duration::ZERO);
+        let start = Instant::now();
+        pace.wrote(&frame, start);
+        let mut now = start;
+        while !pace.wait(now).is_zero() {
+            now += on_bus;
+            pace.others(&frame, now);
+            assert!(now < start + MAX_HELD_UP * 2);
+        }
+        assert!(now > start + MAX_HELD_UP);
+    }
+
+    /// A CANUSB reports what it received every 16 ms: 13 frames at 800 a
+    /// second. canboat then may only use the time that is left.
+    #[test]
+    fn frames_reported_late_still_count() {
+        let frame = ext(0x18EF_C832, &[0x55; 8]);
+        let on_bus = nanos(&frame, 250_000) as f64 / 1e9;
+        let mut pace = Pace::new(250_000, Duration::from_millis(2), Duration::ZERO);
+        let start = Instant::now();
+        let (mut now, mut report, mut wrote) = (start, start, 0);
+        while now < start + Duration::from_secs(1) {
+            if now >= report {
+                pace.others(&vec![frame.clone(); 13], now);
+                report += Duration::from_millis(16);
+            }
+            let wait = pace.wait(now);
+            if wait.is_zero() {
+                pace.wrote(std::slice::from_ref(&frame), now);
+                wrote += 1;
+            } else {
+                now += wait.min(Duration::from_millis(2)) + Duration::from_micros(300);
+            }
+        }
+        let used = (13.0 / 0.016 + f64::from(wrote)) * on_bus;
+        assert!(
+            (0.85..1.0).contains(&used),
+            "{wrote} written, bus {used:.2}"
+        );
     }
 }

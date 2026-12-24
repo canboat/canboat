@@ -14,6 +14,7 @@
 //! application's commands from one queue, so it sleeps until there is
 //! something to do or a timer is due.
 
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -29,7 +30,7 @@ use super::iso11783_node::{
     Bus, Config, LinkStats, LoadSample, MAX_POLL_MS, NmeaDevice, TxBuffer, dispatch_cmd,
     format_iso, handle_frame, now_ms,
 };
-use super::pace::{Others, Pace};
+use super::pace::Pace;
 use super::socketcan::CLAIM_UNCLAIMED;
 use super::{DeviceFailure, DeviceHandle, WriterCmd, from_parts};
 
@@ -181,7 +182,6 @@ pub(crate) fn run<L: Link>(
     let (input_tx, input_rx) = mpsc::channel::<Input>();
     let stop = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(AtomicU64::new(0));
-    let others = Others::default();
     let lost = DeviceFailure::default();
     let failure = DeviceFailure::default();
     let protocol = config.protocol;
@@ -190,11 +190,10 @@ pub(crate) fn run<L: Link>(
     let writer = Output::<L>::new(writer, stop.clone());
 
     let reader_join = {
-        let (input_tx, stop, others) = (input_tx.clone(), stop.clone(), others.clone());
-        let bitrate = config.bitrate;
+        let (input_tx, stop) = (input_tx.clone(), stop.clone());
         thread::Builder::new()
             .name(format!("{}-reader", L::NAME))
-            .spawn(move || read_frames::<L>(reader, protocol, &input_tx, &stop, &others, bitrate))?
+            .spawn(move || read_frames::<L>(reader, protocol, &input_tx, &stop))?
     };
     // Not joined: it ends when the last command sender goes, or with the
     // worker at the next command.
@@ -213,7 +212,7 @@ pub(crate) fn run<L: Link>(
         thread::Builder::new()
             .name(format!("{}-worker", L::NAME))
             .spawn(move || {
-                let mut worker = Worker::<L>::new(writer, &config, frames_tx, progress, others);
+                let mut worker = Worker::<L>::new(writer, &config, frames_tx, progress);
                 match worker.run(&config, &input_rx, &claim_addr) {
                     Ok(()) => {}
                     Err(Stop::Lost(why)) => {
@@ -245,8 +244,6 @@ fn read_frames<L: Link>(
     protocol: BusProtocol,
     input: &mpsc::Sender<Input>,
     stop: &AtomicBool,
-    others: &Others,
-    bitrate: u32,
 ) {
     let mut decoder = L::decoder(protocol);
     // When the last bytes came, and with them the frames held back.
@@ -294,9 +291,6 @@ fn read_frames<L: Link>(
         if let Some(why) = L::refused(&decoder) {
             let _ = input.send(Input::Ended(why));
             return;
-        }
-        if L::AHEAD.is_some() {
-            others.add(&frames, bitrate);
         }
         if !frames.is_empty() && input.send(Input::Rx(frames, when)).is_err() {
             return;
@@ -357,11 +351,33 @@ impl<L: Link> Drop for Output<L> {
     }
 }
 
+/// The most inputs taken before the next write.
+const MAX_INPUTS: usize = 1000;
+
+/// The next input, or a timeout once a write may be `due`, but at most 2 ms:
+/// what comes in is not kept waiting. A sleep, as the timeout of a channel
+/// lasts up to 16 ms on Windows.
+fn next_or_sleep(
+    input: &mpsc::Receiver<Input>,
+    due: Duration,
+) -> Result<Input, mpsc::RecvTimeoutError> {
+    input.try_recv().map_err(|e| match e {
+        mpsc::TryRecvError::Disconnected => mpsc::RecvTimeoutError::Disconnected,
+        mpsc::TryRecvError::Empty => {
+            thread::sleep(due.min(Duration::from_millis(2)));
+            mpsc::RecvTimeoutError::Timeout
+        }
+    })
+}
+
 struct Worker<L: Link> {
     writer: Output<L>,
     pace: Pace,
     node: NmeaDevice,
     tx_buf: TxBuffer,
+    /// Commands that wait until `tx_buf`, which drops what does not fit, is
+    /// empty.
+    pending: VecDeque<WriterCmd>,
     reasm: Reassembler,
     frames_tx: mpsc::Sender<RawFrame>,
     counters: Arc<Counters>,
@@ -374,7 +390,6 @@ impl<L: Link> Worker<L> {
         config: &Config,
         frames_tx: mpsc::Sender<RawFrame>,
         progress: Arc<AtomicU64>,
-        others: Others,
     ) -> Self {
         let counters = Arc::new(Counters::default());
         let stats = CountedStats {
@@ -383,14 +398,10 @@ impl<L: Link> Worker<L> {
         };
         Self {
             writer,
-            pace: Pace::new(
-                config.bitrate,
-                L::AHEAD.unwrap_or_default(),
-                L::LEAST,
-                others,
-            ),
+            pace: Pace::new(config.bitrate, L::AHEAD.unwrap_or_default(), L::LEAST),
             node: NmeaDevice::new(config, Box::new(stats)),
             tx_buf: TxBuffer::with_protocol(config.protocol),
+            pending: VecDeque::new(),
             reasm: Reassembler::new(),
             frames_tx,
             counters,
@@ -427,12 +438,7 @@ impl<L: Link> Worker<L> {
         loop {
             let now = now_ms();
             self.tx_buf.poll_tp(now);
-            if let Err(e) = self.write_queued() {
-                return Err(Stop::Lost(format!(
-                    "{}: writing to the adapter: {e}",
-                    L::NAME
-                )));
-            }
+            let due = self.write_due().map_err(Self::write_failed)?;
             let claim = &self.node.claim;
             let mut wait = if claim.is_timing() && claim.deadline() > now {
                 claim.deadline() - now
@@ -444,31 +450,48 @@ impl<L: Link> Worker<L> {
             if let Some(at) = self.tx_buf.tp.next_deadline() {
                 wait = wait.min(at.saturating_sub(now));
             }
-            match input.recv_timeout(Duration::from_millis(wait.min(MAX_POLL_MS))) {
-                Ok(Input::Rx(frames, when)) => {
-                    last_frame = now_ms();
-                    self.receive(config, frames, when);
-                }
-                Ok(Input::Cmd(WriterCmd::Shutdown(done))) => {
-                    let flushed = self.shutdown();
-                    if let Some(done) = done {
-                        let _ = done.send(flushed);
+            let mut got = match due {
+                None => input.recv_timeout(Duration::from_millis(wait.min(MAX_POLL_MS))),
+                Some(due) => next_or_sleep(input, due),
+            };
+            // All that waits, before the next write: frames of others among
+            // the commands of a burst count for when that may be.
+            for taken in 1.. {
+                match got {
+                    Ok(Input::Rx(frames, when)) => {
+                        last_frame = now_ms();
+                        self.receive(config, frames, when);
                     }
-                    return Ok(());
+                    Ok(Input::Cmd(WriterCmd::Shutdown(done))) => {
+                        let flushed = self.shutdown(input);
+                        if let Some(done) = done {
+                            let _ = done.send(flushed);
+                        }
+                        return Ok(());
+                    }
+                    Ok(Input::Cmd(cmd)) => self.pending.push_back(cmd),
+                    Ok(Input::Gone(e)) => {
+                        return Err(Stop::Lost(format!(
+                            "{}: the adapter went away: {e}",
+                            L::NAME
+                        )));
+                    }
+                    Ok(Input::Ended(why)) => {
+                        return Err(Stop::Failed(format!("{}: {why}", L::NAME)));
+                    }
+                    Ok(Input::CmdClosed) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        return self.write_all_queued(input).map_err(Self::write_failed);
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
-                Ok(Input::Cmd(cmd)) => {
-                    let (mut bus, node) = self.bus();
-                    dispatch_cmd(&mut bus, node, cmd);
+                // Not after taking the next one: that would be lost.
+                if taken == MAX_INPUTS {
+                    break;
                 }
-                Ok(Input::Gone(e)) => {
-                    return Err(Stop::Lost(format!(
-                        "{}: the adapter went away: {e}",
-                        L::NAME
-                    )));
+                match input.try_recv() {
+                    Ok(next) => got = Ok(next),
+                    Err(_) => break,
                 }
-                Ok(Input::Ended(why)) => return Err(Stop::Failed(format!("{}: {why}", L::NAME))),
-                Ok(Input::CmdClosed) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if timeout_ms > 0 && now_ms().saturating_sub(last_frame) >= timeout_ms {
                 return Err(Stop::Lost(format!(
@@ -488,6 +511,7 @@ impl<L: Link> Worker<L> {
     }
 
     fn receive(&mut self, config: &Config, frames: Vec<CanFrame>, when: u64) {
+        self.pace.others(&frames, Instant::now());
         for f in frames {
             Counters::count(
                 &self.counters.rx_bytes,
@@ -525,11 +549,23 @@ impl<L: Link> Worker<L> {
         }
     }
 
-    /// Write everything queued, [`Link::FRAMES_PER_WRITE`] frames at a
-    /// time, no faster than [`Link::AHEAD`] allows.
-    fn write_queued(&mut self) -> io::Result<()> {
+    fn write_failed(e: io::Error) -> Stop {
+        Stop::Lost(format!("{}: writing to the adapter: {e}", L::NAME))
+    }
+
+    /// Write what is queued, [`Link::FRAMES_PER_WRITE`] frames at a time.
+    /// With [`Link::AHEAD`] at most once, and not before that allows it: then
+    /// returns how long to wait before calling this again.
+    fn write_due(&mut self) -> io::Result<Option<Duration>> {
         let mut out = Vec::new();
-        while !self.tx_buf.is_empty() {
+        loop {
+            while self.tx_buf.is_empty() {
+                let Some(cmd) = self.pending.pop_front() else {
+                    return Ok(None);
+                };
+                let (mut bus, node) = self.bus();
+                dispatch_cmd(&mut bus, node, cmd);
+            }
             let n = self.tx_buf.queue.len().min(L::FRAMES_PER_WRITE);
             let batch: Vec<CanFrame> = self
                 .tx_buf
@@ -542,18 +578,16 @@ impl<L: Link> Worker<L> {
                     data: f.data.iter().copied().collect(),
                 })
                 .collect();
+            if L::AHEAD.is_some() {
+                let now = Instant::now();
+                let wait = self.pace.wait(now);
+                if !wait.is_zero() {
+                    return Ok(Some(wait));
+                }
+                self.pace.wrote(&batch, now);
+            }
             out.clear();
             L::encode(&batch, &mut out);
-            if L::AHEAD.is_some() {
-                loop {
-                    let wait = self.pace.wait(Instant::now());
-                    if wait.is_zero() {
-                        break;
-                    }
-                    thread::sleep(wait);
-                }
-                self.pace.wrote(&batch, Instant::now());
-            }
             self.writer.write(&out)?;
             for _ in 0..n {
                 let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
@@ -561,6 +595,22 @@ impl<L: Link> Worker<L> {
                 self.tx_buf.pop_sent();
             }
             self.progress.fetch_add(n as u64, Ordering::Relaxed);
+            if L::AHEAD.is_some() {
+                return Ok(Some(Duration::ZERO));
+            }
+        }
+    }
+
+    /// Write everything queued. What comes in meanwhile only counts for
+    /// the pace.
+    fn write_all_queued(&mut self, input: &mpsc::Receiver<Input>) -> io::Result<()> {
+        while let Some(due) = self.write_due()? {
+            match next_or_sleep(input, due) {
+                Ok(Input::Rx(frames, _)) => self.pace.others(&frames, Instant::now()),
+                Ok(Input::Gone(e)) => return Err(e),
+                Err(mpsc::RecvTimeoutError::Disconnected) => thread::sleep(due),
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -568,7 +618,7 @@ impl<L: Link> Worker<L> {
     /// Send what is queued and leave the bus (with the link's
     /// [`Link::shutdown_bytes`], or else by dropping the writer). Whether
     /// nothing was left behind.
-    fn shutdown(&mut self) -> bool {
+    fn shutdown(&mut self, input: &mpsc::Receiver<Input>) -> bool {
         // An ISO TP transfer still running is not waited for; abort the
         // RTS/CTS ones so their receivers know.
         let tp_unfinished = !self.tx_buf.tp.is_idle();
@@ -578,7 +628,7 @@ impl<L: Link> Worker<L> {
                 self.tx_buf.push_frame(&f);
             }
         }
-        let queued = self.write_queued();
+        let queued = self.write_all_queued(input);
         let last = L::shutdown_bytes();
         let closed = if last.is_empty() {
             self.writer.close()
@@ -660,14 +710,7 @@ mod tests {
         let thread = {
             let stop = stop.clone();
             thread::spawn(move || {
-                read_frames::<Held>(
-                    Box::new(reader),
-                    BusProtocol::Nmea2000,
-                    &tx,
-                    &stop,
-                    &Others::default(),
-                    250_000,
-                )
+                read_frames::<Held>(Box::new(reader), BusProtocol::Nmea2000, &tx, &stop)
             })
         };
         let got = rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -687,8 +730,6 @@ mod tests {
             BusProtocol::Nmea2000,
             &tx,
             &AtomicBool::new(false),
-            &Others::default(),
-            250_000,
         );
         let Input::Rx(_, when) = rx.try_recv().unwrap() else {
             panic!("no frame");
@@ -708,8 +749,6 @@ mod tests {
             BusProtocol::Nmea2000,
             &tx,
             &AtomicBool::new(false),
-            &Others::default(),
-            250_000,
         );
         let got = rx.try_recv().unwrap();
         assert!(matches!(got, Input::Gone(e) if e.raw_os_error() == Some(libc::ETIMEDOUT)));
@@ -726,8 +765,6 @@ mod tests {
                 BusProtocol::Nmea2000,
                 &tx,
                 &AtomicBool::new(false),
-                &Others::default(),
-                250_000,
             );
             let got: Vec<Input> = rx.try_iter().collect();
             assert_eq!(got.len(), 2);

@@ -240,6 +240,53 @@ mod tests {
         assert_eq!(&sent[0].4[2..], &data[..6]);
     }
 
+    /// The application may send faster than the bus takes the frames, and
+    /// more than the node's own queue holds: they wait, and none is lost.
+    #[test]
+    fn a_burst_waits_for_the_bus() {
+        const COUNT: usize = 1500;
+        let adapter = Adapter::default();
+        let claim = Arc::new(AtomicU8::new(CLAIM_UNCLAIMED));
+        let config = Config {
+            address: 77,
+            unique: 1234,
+            heartbeat_ms: 0,
+            bitrate: 1_000_000,
+            ..Config::default()
+        };
+        let handle = run(
+            Box::new(Feed(Default::default())),
+            Box::new(adapter.clone()),
+            config,
+            claim.clone(),
+        )
+        .unwrap();
+        wait_for_claim(&claim, 77);
+        for i in 0..COUNT {
+            let data = [i as u8, (i >> 8) as u8];
+            handle
+                .send_frame(RawFrame::new(None, 6, 61184, 0, 200, data))
+                .unwrap();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let sent = loop {
+            let mut frames = adapter.written().1;
+            frames.retain(|f| f.1 == 61184);
+            if frames.len() >= COUNT || std::time::Instant::now() > deadline {
+                break frames;
+            }
+            thread::sleep(Duration::from_millis(100));
+        };
+        handle.join();
+        let order: Vec<usize> = sent
+            .iter()
+            .map(|f| usize::from(f.4[0]) | usize::from(f.4[1]) << 8)
+            .collect();
+        let missing: Vec<usize> = (0..COUNT).filter(|i| !order.contains(i)).collect();
+        assert!(missing.is_empty(), "{missing:?} of {COUNT}");
+        assert!(order.is_sorted());
+    }
+
     /// A J1939-14 bus at 500 kbit/s: a long message goes out over ISO TP.
     #[test]
     fn a_long_j1939_message_goes_out_over_iso_tp() {
