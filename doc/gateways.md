@@ -4,6 +4,9 @@ To read or write a live NMEA 2000 bus, canboat needs a CAN interface: a
 marketed-as-such NMEA 2000 gateway, or a plain CAN adapter. This page lists
 the ones canboat drives, how to name them, and what each can and cannot do.
 
+[`canboat probe`](./programs.md#canboat-probe) finds the ones on this computer
+and the network, and shows the options for each.
+
 ## Gateways and their options
 
 `canboat interface` and `canboat server` take the same gateways and options:

@@ -12,6 +12,7 @@ every subcommand decodes the same way.
 | Job | `canboat` | The C programs |
 | --- | --- | --- |
 | Decode a capture | [`canboat convert`](#canboat-convert) | [`analyzer`](./c/programs.md#analyzer) |
+| Find the gateways and adapters there are | [`canboat probe`](#canboat-probe) | |
 | Read and write a gateway | [`canboat interface`](#canboat-interface), for every gateway in [gateways.md](./gateways.md) | [`actisense-serial`](./c/programs.md#actisense-serial), [`ikonvert-serial`](./c/programs.md#ikonvert-serial), [`socketcan-serial`](./c/programs.md#socketcan-serial), [`maretron-ipg`](./c/programs.md#maretron-ipg) |
 | Gateway, decode and serve in one process | [`canboat server`](./server.md) | |
 | Serve decoded JSON to TCP clients | [`canboat n2kd`](#canboat-n2kd) | |
@@ -69,6 +70,49 @@ bytes no field covers follow `"fields"` as `"trailing":"00 00 08"`, which
 `--from json` writes back; `--protocol j1939` or `quick` decodes those
 buses. `--quirk gps-rollover` corrects dates, as in
 [server.md](./server.md#device-quirks).
+
+## `canboat probe`
+
+Finds the NMEA 2000 gateways and CAN adapters on this computer and the network,
+and shows how to open each:
+
+```console
+$ canboat probe
+Actisense NGT-1, serial number 1B0AB
+    canboat interface --kind actisense /dev/ttyUSB0
+SocketCAN interface can0 (SH-C31x)
+    canboat interface --kind socketcan can0
+Yacht Devices YDEN03 at 192.168.4.1
+    canboat interface --kind yachtd tcp://192.168.4.1:1456
+Actisense gateway w2k-344234 at 192.168.99.30
+    canboat interface --kind actisense --data-format n2k-ascii tcp://192.168.99.30:60002
+```
+
+`--json` writes one object per line, with `description`, `kind`, `dataFormat`,
+`address` and `note`. `--no-network` looks at this computer only.
+
+What it finds:
+
+- USB adapters by their USB ids and names, and SocketCAN interfaces (Linux). The
+  USB-CAN-A has the CH340 serial chip that many other devices have, so that one
+  is a guess.
+- What announces itself over mDNS: canboat servers, and Actisense W2K and Yacht
+  Devices gateways.
+- EByte ECAN gateways, by EByte's own discovery. An ECAN-W01 only answers that on
+  its Ethernet port, which carries no CAN data.
+- A Yacht Devices gateway whose own Wi-Fi network this computer is on.
+- What is sent to this computer over UDP, on the ports gateways use.
+
+It does not try every address on the network. Name a gateway that it does not
+find, and it looks at the ports gateways use there, or only at the one you give:
+
+```sh
+canboat probe ecan.lan 192.168.1.20:10110
+```
+
+What a gateway sends tells how to open it, so one on a silent bus, or set to a
+format canboat does not read, is not recognised that way. Nothing is written to a
+serial port, an adapter or a gateway's data port, and no setting is changed.
 
 ## `canboat interface`
 

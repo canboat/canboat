@@ -1,0 +1,183 @@
+// (C) 2009-2026, Kees Verruijt, Harlingen, The Netherlands.
+
+//! What a gateway is, from the first bytes it sends.
+
+use crate::engine::codec::ebyte;
+use crate::engine::format::{InputFormat, detect, is_undecided, parse_with};
+use crate::io::device::kind::{ActisenseFormat, Kind};
+
+/// What some bytes are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stream {
+    /// What canboat opens as this kind.
+    Kind(Kind),
+    /// An EByte gateway with no room for another client.
+    EbyteFull,
+    /// NMEA 0183 sentences with no NMEA 2000 in them.
+    Nmea0183,
+    /// Something else, or too little.
+    Unknown,
+}
+
+/// A byte that starts and one that ends a BST message, each after a DLE.
+const DLE: u8 = 0x10;
+const STX: u8 = 0x02;
+const ETX: u8 = 0x03;
+
+/// The kind for a stream of BST messages, by the first whole one that has
+/// NMEA 2000 in it.
+fn bst(bytes: &[u8]) -> Option<Kind> {
+    let mut at = 0;
+    let mut open = None;
+    while let Some(&[a, b]) = bytes.get(at..at + 2).and_then(|p| p.first_chunk()) {
+        match (a, b) {
+            (DLE, STX) => {
+                open = bytes.get(at + 2).copied();
+                at += 2;
+            }
+            (DLE, ETX) => {
+                let format = match open.take() {
+                    Some(0x93) => Some(ActisenseFormat::NgtActisense),
+                    Some(0xD0) => Some(ActisenseFormat::N2kActisense),
+                    Some(0x95) => Some(ActisenseFormat::RawActisense),
+                    _ => None,
+                };
+                if let Some(format) = format {
+                    return Some(Kind::Actisense(format));
+                }
+                at += 2;
+            }
+            // A DLE in the data comes twice.
+            (DLE, _) => at += 2,
+            _ => at += 1,
+        }
+    }
+    None
+}
+
+/// The kind for a stream of lines of `format`.
+fn line_kind(format: InputFormat, line: &str) -> Option<Kind> {
+    Some(match format {
+        InputFormat::ActisenseAscii => Kind::Actisense(ActisenseFormat::N2kAscii),
+        InputFormat::Ydwg02 => Kind::YachtDevices,
+        InputFormat::Ikonvert => Kind::Ikonvert,
+        InputFormat::SeaSmart => Kind::SeaSmart,
+        InputFormat::Mxpgn => Kind::Miniplex,
+        InputFormat::Candump => Kind::Candump,
+        // Any line with a comma may be one, until it is read.
+        InputFormat::Plain if matches!(parse_with(InputFormat::Plain, line), Ok(Some(_))) => {
+            Kind::Plain
+        }
+        _ => return None,
+    })
+}
+
+/// What `bytes`, the first of a connection or a few datagrams, are.
+pub(super) fn classify(bytes: &[u8]) -> Stream {
+    if bytes.starts_with(ebyte::LIMITED) {
+        return Stream::EbyteFull;
+    }
+    if let Some(kind) = bst(bytes) {
+        return Stream::Kind(kind);
+    }
+    if ebyte::is_stream(bytes) {
+        return Stream::Kind(Kind::Ebyte);
+    }
+    let mut nmea0183 = false;
+    // The last line is perhaps not whole.
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        let Some(line) = line.strip_suffix(b"\n") else {
+            break;
+        };
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let line = line.trim_end();
+        if let Some(kind) = detect(line).and_then(|format| line_kind(format, line)) {
+            return Stream::Kind(kind);
+        }
+        nmea0183 |= is_undecided(line);
+    }
+    if nmea0183 {
+        Stream::Nmea0183
+    } else {
+        Stream::Unknown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As captured from the gateways themselves, where there is one.
+    #[test]
+    fn each_gateway_is_known_by_what_it_sends() {
+        let ngt = [
+            0x10, 0x02, 0x93, 0x13, 0x02, 0x01, 0xF8, 0x01, 0xFF, 0x01, 0x4C, 0x3B, 0x8E, 0x0A,
+            0x08, 0x10, 0x10, 0, 0, 0, 0, 0, 0, 0xB0, 0x10, 0x03,
+        ];
+        let mut raw = ngt;
+        raw[2] = 0x95;
+        let ecan = [
+            0x88, 0x11, 0xF8, 0x0E, 0x28, 0xC0, 0x1C, 0x01, 0xD1, 0x73, 0x8E, 0x0E, 0x35, 0x88,
+            0x11, 0xF8, 0x0E, 0x28, 0xC1, 0x63, 0x3A, 0x03, 0xF7, 0x48, 0xB2, 0x1F,
+        ];
+        let cases: [(&[u8], Kind); 11] = [
+            (&ngt, Kind::NGT1),
+            (&raw, Kind::Actisense(ActisenseFormat::RawActisense)),
+            (&ecan, Kind::Ebyte),
+            (
+                b"A491133.364 28FF2 1F801 BE52B11F7DDA3903\r\n",
+                Kind::Actisense(ActisenseFormat::N2kAscii),
+            ),
+            (
+                b"21:12:52.599 R 19FB0228 20 4C 05 AF 49 96 0E FF\r\n",
+                Kind::YachtDevices,
+            ),
+            (b"!PDGY,129025,2,1,255,0.0,AAAAAAAAAAA\r\n", Kind::Ikonvert),
+            (
+                b"$GPGLL,,,,,,V*06\r\n$PCDIN,01F119,00000000,0F,2AAF00D1067414FF*59\r\n",
+                Kind::SeaSmart,
+            ),
+            (
+                b"!AIVDM,1,1,,A,x,0*00\r\n$MXPGN,01F801,2801,C1308AC40C5DE343*19\r\n",
+                Kind::Miniplex,
+            ),
+            (
+                b"  can0  09F80115   [8]  7E 47 2B 1D B8 39 05 03\n",
+                Kind::Candump,
+            ),
+            (
+                b"2024-01-01T00:00:00.000Z,2,127250,1,255,8,01,00,00,ff,7f,ff,7f,fd\n",
+                Kind::Plain,
+            ),
+            (
+                // The first line may be the end of one.
+                b"FF 7F FF 7F FD\r\n21:12:52.599 R 09F1120A 01 02 03 04 05 06 07 08\r\n",
+                Kind::YachtDevices,
+            ),
+        ];
+        for (bytes, kind) in cases {
+            assert_eq!(classify(bytes), Stream::Kind(kind));
+        }
+    }
+
+    #[test]
+    fn what_is_no_gateway_is_not_taken_for_one() {
+        assert_eq!(classify(b"$GPGLL,,,,,,V*06\r\n"), Stream::Nmea0183);
+        assert_eq!(classify(b"Sorry,Limited"), Stream::EbyteFull);
+        for other in [
+            &b""[..],
+            b"HTTP/1.1 400 Bad Request\r\nDate: Mon, 01 Jan 2024\r\n\r\n",
+            b"SSH-2.0-OpenSSH_9.9\r\n",
+            b"220 mail, ready\r\n",
+            b"{\"version\":\"10.1.0\",\"units\":\"si\"}\n",
+            // An unfinished line, and a BST message that is not.
+            b"21:12:52.599 R 09F1120A 01",
+            &[0x10, 0x02, 0x93, 0x13],
+            &[0; 26],
+        ] {
+            assert_eq!(classify(other), Stream::Unknown, "{other:?}");
+        }
+    }
+}

@@ -109,6 +109,17 @@ fn record(r: &[u8; FRAME_LEN]) -> Option<Record> {
     }))
 }
 
+/// Whether `bytes`, the first of a connection, start with two records of
+/// extended frames.
+#[cfg(feature = "cli")]
+pub(crate) fn is_stream(bytes: &[u8]) -> bool {
+    let (records, _) = bytes.as_chunks::<FRAME_LEN>();
+    records.len() >= 2
+        && records[..2]
+            .iter()
+            .all(|r| !standard(r) && matches!(record(r), Some(Record::Data(_))))
+}
+
 /// Bytes of the next record that [`plausible`] looks at.
 const LOOK_AHEAD: usize = 3;
 
