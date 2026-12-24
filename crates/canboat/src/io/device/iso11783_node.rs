@@ -522,6 +522,22 @@ impl TxBuffer {
         self.queue.push_back(frame);
     }
 
+    /// Count the CAN frames of a message that never got to the queue as
+    /// rejected.
+    pub(super) fn reject(&mut self, f: &RawFrame) {
+        let fast = self.protocol == BusProtocol::Nmea2000
+            && self.protocol.packet_type(f.pgn) == FramePacketType::Fast;
+        let frames = match f.data.len() {
+            _ if f.pgn >= CANBOAT_PGN_START => 0,
+            // The first frame of a fast packet has 6 bytes.
+            n if fast => (n + 1).div_ceil(7).max(1),
+            n if n <= 8 => 1,
+            // ISO TP: an announcement or a request to send comes first.
+            n => 1 + n.div_ceil(7),
+        };
+        self.rejected = self.rejected.saturating_add(frames as u32);
+    }
+
     /// Take the oldest frame off the queue: it went out at `now`. What waits
     /// for others to answer it waits from then.
     pub(super) fn pop_sent(&mut self, now: u64) {
@@ -2142,6 +2158,26 @@ mod tests {
         }
         assert_eq!(tx_buf.queue.len(), TX_BUFFER_CAPACITY + CLAIM_ROOM);
         assert!(tx_buf.claim_waits((7, u64::from_le_bytes([1; 8]))));
+    }
+
+    /// What is refused counts as the frames that it would have taken.
+    #[test]
+    fn a_rejected_message_counts_its_frames() {
+        for (protocol, pgn, len) in [
+            (BusProtocol::Nmea2000, 127250, 8),
+            (BusProtocol::Nmea2000, 126996, 6),
+            (BusProtocol::Nmea2000, 126996, 7),
+            (BusProtocol::Nmea2000, 126996, 134),
+            (BusProtocol::Nmea2000, 126996, 223),
+        ] {
+            let mut tx_buf = TxBuffer::with_protocol(protocol);
+            let sent = send(&mut tx_buf, pgn, &vec![1; len]).len();
+            tx_buf.reject(&RawFrame::new(None, 6, pgn, 42, ADDR_GLOBAL, vec![1; len]));
+            assert_eq!(tx_buf.rejected as usize, sent, "{pgn} {len}");
+        }
+        let mut tx_buf = TxBuffer::with_protocol(BusProtocol::J1939);
+        tx_buf.reject(&RawFrame::new(None, 6, 65280, 42, ADDR_GLOBAL, [1; 20]));
+        assert_eq!(tx_buf.rejected, 4);
     }
 
     /// A claim that did not go out does not count: it is made again.

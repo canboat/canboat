@@ -835,28 +835,30 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
         }
         let cmd = match (waiting, wake) {
             (Some(cmd), _) => cmd,
-            (None, Some(wake)) => match rx.recv_timeout(wake.saturating_duration_since(now)) {
-                Ok(cmd) => cmd,
-                Err(mpsc::RecvTimeoutError::Timeout) if due == Some(wake) => {
-                    match encoder.poll(now_ms()) {
-                        b if b.is_empty() => continue,
-                        b => WriterCmd::Bytes(b),
+            (None, Some(wake)) => {
+                match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
+                    Ok(cmd) => cmd,
+                    Err(mpsc::RecvTimeoutError::Timeout) if due == Some(wake) => {
+                        match encoder.poll(now_ms()) {
+                            b if b.is_empty() => continue,
+                            b => WriterCmd::Bytes(b),
+                        }
                     }
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let Some((interval, payload)) = &keepalive else {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let Some((interval, payload)) = &keepalive else {
+                            continue;
+                        };
+                        if let Err(e) = writer.write_all(payload) {
+                            log::warn!("device keepalive failed: {e}");
+                            return false;
+                        }
+                        let _ = writer.flush();
+                        next_keepalive = Some(Instant::now() + *interval);
                         continue;
-                    };
-                    if let Err(e) = writer.write_all(payload) {
-                        log::warn!("device keepalive failed: {e}");
-                        return false;
                     }
-                    let _ = writer.flush();
-                    next_keepalive = Some(Instant::now() + *interval);
-                    continue;
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return false,
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
-            },
+            }
             (None, None) => match rx.recv() {
                 Ok(cmd) => cmd,
                 Err(_) => return false,

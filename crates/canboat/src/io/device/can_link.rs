@@ -638,7 +638,9 @@ impl<L: Link> Worker<L> {
             );
         }
         self.refused += 1;
-        self.tx_buf.rejected = self.tx_buf.rejected.saturating_add(1);
+        if let WriterCmd::Frame(f) = &cmd {
+            self.tx_buf.reject(f);
+        }
     }
 
     fn write_failed(e: io::Error) -> Stop {
@@ -898,7 +900,7 @@ mod tests {
         let config = Config::default();
         let (frames_tx, _frames_rx) = mpsc::channel();
         let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
-        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
         let (mut bus, node) = worker.bus();
         node.start(&mut bus);
         for _ in 0..2 {
@@ -1029,7 +1031,7 @@ mod tests {
         };
         let (frames_tx, _frames_rx) = mpsc::channel();
         let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
-        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
         let frame = RawFrame::new(None, 6, 61184, 7, 200, [1; 8]);
         let (tx, rx) = mpsc::channel();
         tx.send(Input::Cmd(WriterCmd::Frame(frame))).unwrap();

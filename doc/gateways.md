@@ -349,8 +349,8 @@ a Mac (M) or a small Linux virtual machine (L).
 
 On an adapter where canboat is the node, it reports every 5 seconds how busy the
 bus is and how many frames it or the adapter refused, in PGN 262400. For a USB
-adapter or an ECAN the load is exact: it is counted from the bits each frame
-takes. SocketCAN's is an estimate.
+adapter or an ECAN the load is counted from the exact number of bits of each
+frame received or sent. SocketCAN's is an estimate.
 
 ## The AOS simulator
 
