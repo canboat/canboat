@@ -206,12 +206,12 @@ mod imp {
         };
         let Some(frame) = can_frame(frame) else {
             log::error!("could not build CAN frame for id {:#x}", frame.id);
-            tx_buf.pop_sent();
+            tx_buf.pop_sent(now_ms());
             return false;
         };
         match sock.write_frame(&frame) {
             Ok(()) => {
-                tx_buf.pop_sent();
+                tx_buf.pop_sent(now_ms());
                 true
             }
             Err(e)
@@ -222,7 +222,7 @@ mod imp {
             }
             Err(e) => {
                 log::error!("write to CAN: {e} (dropping frame)");
-                tx_buf.pop_sent();
+                tx_buf.pop_sent(now_ms());
                 false
             }
         }
@@ -653,7 +653,7 @@ mod imp {
             };
             // ISO TP: the next BAM packet, or a CTS / EOMA timeout.
             tx_buf.poll_tp(now);
-            if let Some(at) = tx_buf.tp.next_deadline() {
+            if let Some(at) = tx_buf.next_tp_deadline() {
                 wait = wait.min(at.saturating_sub(now));
             }
             if !tx_buf.is_empty() && wait > 5 {

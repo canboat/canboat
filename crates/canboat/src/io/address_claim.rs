@@ -208,6 +208,19 @@ impl AddressClaim {
         self.deadline
     }
 
+    /// The address we claimed and may still lose to another.
+    pub(crate) fn pending_address(&self) -> Option<u8> {
+        (self.state == ClaimState::Pending).then_some(self.address)
+    }
+
+    /// Our claim went out at `now`, later than it was returned: others have
+    /// from then to contest it.
+    pub(crate) fn claim_sent(&mut self, now: u64) {
+        if self.state == ClaimState::Pending {
+            self.deadline = now + CLAIM_TIMEOUT_MS;
+        }
+    }
+
     /// True while a scan/claim deadline is running.
     pub fn is_timing(&self) -> bool {
         matches!(self.state, ClaimState::Scanning | ClaimState::Pending)

@@ -342,9 +342,23 @@ impl TpSender {
     /// RTS window a CTS asked for, and Aborts for receivers that timed
     /// out.
     pub fn poll(&mut self, now: u64) -> Vec<RawFrame> {
+        self.poll_except(now, |_, _| false)
+    }
+
+    /// [`Self::poll`], but not for the transfers whose earlier frames still
+    /// wait to be written: `waits` tells by source and destination.
+    pub(crate) fn poll_except(
+        &mut self,
+        now: u64,
+        waits: impl Fn(u8, u8) -> bool,
+    ) -> Vec<RawFrame> {
         let mut out = Vec::new();
         let mut i = 0;
         while i < self.active.len() {
+            if waits(self.active[i].src, self.active[i].dst) {
+                i += 1;
+                continue;
+            }
             let packets = self.active[i].packets();
             let t = &mut self.active[i];
             match t.state {
@@ -390,14 +404,32 @@ impl TpSender {
     /// When [`Self::poll`] next has something to do; `None` when idle
     /// apart from frames the bus has to deliver first.
     pub fn next_deadline(&self) -> Option<u64> {
+        self.next_deadline_except(|_, _| false)
+    }
+
+    /// [`Self::next_deadline`] for [`Self::poll_except`].
+    pub(crate) fn next_deadline_except(&self, waits: impl Fn(u8, u8) -> bool) -> Option<u64> {
         self.active
             .iter()
+            .filter(|t| !waits(t.src, t.dst))
             .map(|t| match t.state {
                 State::BamNext { at, .. } => at,
                 State::SendWindow { .. } => 0,
                 State::AwaitCts { deadline } | State::AwaitEoma { deadline } => deadline,
             })
             .min()
+    }
+
+    /// The last frame returned for the transfer from `src` to `dst` went out
+    /// at `now`, later than it was returned: the gap to the next packet and
+    /// the wait for the receiver begin only then.
+    pub(crate) fn sent(&mut self, now: u64, src: u8, dst: u8) {
+        let Some(i) = self.find(src, dst) else { return };
+        match &mut self.active[i].state {
+            State::BamNext { at, .. } => *at = now + BAM_GAP_MS,
+            State::AwaitCts { deadline } | State::AwaitEoma { deadline } => *deadline = now + T3_MS,
+            State::SendWindow { .. } => {}
+        }
     }
 
     /// Whether any transfer is running or queued.

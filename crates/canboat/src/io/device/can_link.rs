@@ -445,11 +445,7 @@ impl<L: Link> Worker<L> {
         }
         loop {
             let now = now_ms();
-            // Not while its last packets still wait: the receiver cannot have
-            // answered them yet.
-            if self.tx_buf.is_empty() {
-                self.tx_buf.poll_tp(now);
-            }
+            self.tx_buf.poll_tp(now);
             let due = self.write_due().map_err(Self::write_failed)?;
             let claim = &self.node.claim;
             let mut wait = if claim.is_timing() && claim.deadline() > now {
@@ -459,7 +455,7 @@ impl<L: Link> Worker<L> {
             } else {
                 MAX_POLL_MS
             };
-            if let Some(at) = self.tx_buf.tp.next_deadline() {
+            if let Some(at) = self.tx_buf.next_tp_deadline() {
                 wait = wait.min(at.saturating_sub(now));
             }
             let mut got = match due {
@@ -607,26 +603,56 @@ impl<L: Link> Worker<L> {
             // From now: a pause before the write gave the adapter no time.
             self.pace.wrote(&batch, Instant::now());
         }
+        let left = self.pace.left(Instant::now()).as_micros().div_ceil(1000);
+        let sent = now_ms() + left as u64;
         for _ in 0..n {
             let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
             Counters::count(&self.counters.tx_bytes, &self.counters.tx_packets, len);
-            self.tx_buf.pop_sent();
+            self.tx_buf.pop_sent(sent);
         }
         self.progress.fetch_add(n as u64, Ordering::Relaxed);
         Ok(Some(Duration::ZERO))
     }
 
-    /// Write everything queued. What comes in meanwhile only counts for
-    /// the pace.
+    /// Write everything queued.
     fn write_all_queued(&mut self, input: &mpsc::Receiver<Input>) -> io::Result<()> {
         while let Some(due) = self.write_due()? {
-            match next_or_sleep(input, due) {
+            self.pass_closing(input, due)?;
+        }
+        Ok(())
+    }
+
+    /// Wait until the adapter has sent all that was written.
+    fn wait_until_sent(&mut self, input: &mpsc::Receiver<Input>) -> io::Result<()> {
+        loop {
+            // First what has come in: it may take longer for that.
+            self.pass_closing(input, Duration::ZERO)?;
+            let left = self.pace.left(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            self.pass_closing(input, left)?;
+        }
+    }
+
+    /// Wait for `due`, or less, while closing. What comes in only counts for
+    /// the pace.
+    fn pass_closing(&mut self, input: &mpsc::Receiver<Input>, due: Duration) -> io::Result<()> {
+        let mut got = next_or_sleep(input, due);
+        for _ in 0..MAX_INPUTS {
+            match got {
                 Ok(Input::Rx(frames, _)) => self.pace.others(&frames, Instant::now()),
                 Ok(Input::Gone(e)) => return Err(e),
+                Ok(Input::Ended(why)) => return Err(io::Error::other(why)),
                 Ok(Input::Cmd(WriterCmd::Shutdown(done))) => self.closers.extend(done),
-                Err(mpsc::RecvTimeoutError::Disconnected) => thread::sleep(due),
-                _ => {}
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    thread::sleep(due);
+                    break;
+                }
             }
+            got = next_or_sleep(input, Duration::ZERO);
         }
         Ok(())
     }
@@ -646,9 +672,9 @@ impl<L: Link> Worker<L> {
             }
             queued = queued.and_then(|()| self.write_all_queued(input));
         }
-        if L::AHEAD.is_some() && queued.is_ok() {
+        if L::AHEAD.is_some() {
             // An slcan adapter told to close drops what it still holds.
-            thread::sleep(self.pace.left(Instant::now()));
+            queued = queued.and_then(|()| self.wait_until_sent(input));
         }
         let last = L::shutdown_bytes();
         let closed = if last.is_empty() {
@@ -712,6 +738,71 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A link that is written to by the time, and closed with a 0.
+    struct Paced;
+
+    impl Link for Paced {
+        const NAME: &'static str = "paced";
+        const FRAMES_PER_WRITE: usize = 1;
+        const AHEAD: Option<Duration> = Some(Duration::from_millis(2));
+        const READ_LEN: usize = 16;
+        const CLOSE: &'static [u8] = &[0];
+        type Decoder = ();
+
+        fn decode(_: &mut (), _bytes: &[u8], _frames: &mut Vec<CanFrame>) {}
+
+        fn encode(frames: &[CanFrame], out: &mut Vec<u8>) {
+            out.extend(frames.iter().map(|f| f.data[0]));
+        }
+    }
+
+    /// The adapter still sends the last frame when the close begins: one
+    /// that goes away then has not sent it, and frames of others hold it up.
+    #[test]
+    fn the_last_frame_is_waited_for_with_an_ear_to_the_bus() {
+        let config = Config {
+            bitrate: 10_000,
+            protocol: BusProtocol::J1939,
+            ..Config::default()
+        };
+        let other = || CanFrame {
+            id: 1,
+            extended: true,
+            data: SmallVec::from_slice(&[0x55; 8]),
+        };
+        // A full frame takes some 14 ms at this bit rate.
+        let shut = |then: fn(&mpsc::Sender<Input>, CanFrame)| {
+            let (frames_tx, _frames_rx) = mpsc::channel();
+            let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+            let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+            worker
+                .tx_buf
+                .push_frame(&RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
+            let (tx, rx) = mpsc::channel();
+            let begin = Instant::now();
+            let feeder = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(5));
+                then(&tx, other());
+                // Held open for the whole close.
+                tx
+            });
+            let sent = worker.shutdown(&rx);
+            drop(feeder.join());
+            (sent, begin.elapsed())
+        };
+        let (sent, alone) = shut(|_, _| ());
+        assert!(sent && alone >= Duration::from_millis(12), "{alone:?}");
+        let (sent, shared) = shut(|tx, other| {
+            let _ = tx.send(Input::Rx(vec![other], 0));
+        });
+        // As much as has passed since the write is the other's at most.
+        assert!(sent && shared >= Duration::from_millis(17), "{shared:?}");
+        let (sent, _) = shut(|tx, _| {
+            let _ = tx.send(Input::Gone(io::ErrorKind::BrokenPipe.into()));
+        });
+        assert!(!sent);
     }
 
     fn rx_data(input: &Input) -> Option<Vec<u8>> {
