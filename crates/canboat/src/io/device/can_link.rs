@@ -5,8 +5,9 @@
 //! Requests, sends the Heartbeat and Product Information, and frames what
 //! the application sends. The node itself is [`super::iso11783_node`];
 //! this module moves its frames over the adapter's [`Link`]: the CANalyst-II
-//! ([`super::canalyst`]), the Waveshare USB-CAN-A ([`super::usb_can_a`])
-//! and the SLCAN adapters ([`super::slcan`]).
+//! ([`super::canalyst`]), the Waveshare USB-CAN-A ([`super::usb_can_a`]),
+//! the SLCAN adapters ([`super::slcan`])
+//! and the adapters with candleLight firmware ([`super::gs_usb`]).
 //!
 //! A reader thread turns packets into CAN frames; a worker thread owns
 //! the node and the writer, and takes both the received frames and the
@@ -67,6 +68,12 @@ pub(crate) trait Link: Send + 'static {
 
     /// Append the bytes that carry `frames`.
     fn encode(frames: &[CanFrame], out: &mut Vec<u8>);
+
+    /// Bytes to write last when closing on purpose; their write failing
+    /// means output was left behind. Empty for most.
+    fn shutdown_bytes() -> Vec<u8> {
+        Vec::new()
+    }
 }
 
 /// What wakes the worker.
@@ -496,8 +503,9 @@ impl<L: Link> Worker<L> {
         Ok(())
     }
 
-    /// Send what is queued and leave the bus (dropping the writer stops
-    /// the channel). Whether nothing was left behind.
+    /// Send what is queued and leave the bus (with the link's
+    /// [`Link::shutdown_bytes`], or else by dropping the writer). Whether
+    /// nothing was left behind.
     fn shutdown(&mut self) -> bool {
         // An ISO TP transfer still running is not waited for; abort the
         // RTS/CTS ones so their receivers know.
@@ -508,7 +516,15 @@ impl<L: Link> Worker<L> {
                 self.tx_buf.push_frame(&f);
             }
         }
-        let flushed = self.write_queued().is_ok();
-        self.writer.close().is_ok() && flushed && !tp_unfinished
+        let queued = self.write_queued();
+        let last = L::shutdown_bytes();
+        let closed = if last.is_empty() {
+            self.writer.close()
+        } else {
+            self.writer.write(&last)
+        }
+        .map_err(|e| log::warn!("{}: closing: {e}", L::NAME))
+        .is_ok();
+        queued.is_ok() && closed && !tp_unfinished
     }
 }

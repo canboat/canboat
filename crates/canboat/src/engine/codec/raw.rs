@@ -17,6 +17,7 @@
 //! | [`Canalyst`] | CANalyst-II, Waveshare USB-CAN-B | both | both |
 //! | [`UsbCanA`] | Waveshare USB-CAN-A | both | both |
 //! | [`Slcan`] | SLCAN adapters: CANable, CANtact, USBtin, Lawicel | both | both |
+//! | [`GsUsb`] | `gs_usb` adapters: those with candleLight firmware | both | both |
 //! | [`Ydwg`] | Yacht Devices RAW: YDWG-02, YDEN-02, YDNR-02, YDNU-02 | 29-bit | no |
 //! | [`Mxpgn`] | ShipModul MiniPlex `$MXPGN`, and Actisense's | 29-bit | no |
 //!
@@ -42,6 +43,7 @@ use crate::engine::format::ydwg02::YDNU_RAW_MODE;
 
 use super::Refused;
 use super::canalyst::{Message, PACKET_LEN, Packets, encode_packets, messages};
+use super::gs_usb::{self, Record, Records};
 use super::slcan;
 use super::usb_can_a::{self, Frames, bitrates, config_packet, encode_frame};
 
@@ -256,6 +258,49 @@ impl RawCodec for Canalyst {
             &mut out,
         );
         Ok(out)
+    }
+}
+
+/// `gs_usb` adapters, a CANable or CANtact with candleLight firmware among
+/// them: raw CAN frames in 20-byte records, one to a USB transfer. The caller
+/// starts the channel, which sets the bit rate; [`GsUsb`] sends as frame 0 on
+/// channel 0, so a caller that has more than one frame on its way numbers
+/// them (bytes 0 to 3). Remote, CAN FD and error frames, and the adapter's
+/// word that a frame was sent, are skipped.
+#[derive(Debug, Default)]
+pub struct GsUsb {
+    records: Records,
+}
+
+impl GsUsb {
+    /// A codec with nothing received yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Bytes in one record.
+    pub const FRAME_LEN: usize = gs_usb::FRAME_LEN;
+}
+
+impl RawCodec for GsUsb {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            sends: true,
+            standard_frames: true,
+        }
+    }
+
+    fn receive(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
+        self.records.push(bytes, |r| match gs_usb::parse(r) {
+            Record::Frame(f) => events.push(Event::Frame(f)),
+            Record::BusOff => events.push(Event::Error("the adapter is off the bus".into())),
+            Record::Sent(_) | Record::Other => {}
+        });
+    }
+
+    fn send(&mut self, frame: &CanFrame) -> Result<Vec<u8>, Refused> {
+        check(frame, true)?;
+        Ok(gs_usb::encode_frame(frame).to_vec())
     }
 }
 
@@ -841,6 +886,21 @@ mod tests {
         // Opening again starts afresh.
         codec.open();
         assert_eq!(codec.failed(), None);
+    }
+
+    #[test]
+    fn gs_usb_reads_what_it_sends_only_once_it_is_received() {
+        let mut codec = GsUsb::new();
+        for f in [
+            ext(MASTERBUS_ID, &[0; 8]),
+            CanFrame::standard(0x7e6, &[9]).unwrap(),
+        ] {
+            let mut wire = codec.send(&f).unwrap();
+            assert_eq!(wire.len(), GsUsb::FRAME_LEN);
+            assert_eq!(receive(&mut codec, &wire), [], "sent");
+            wire[..4].fill(0xFF);
+            assert_eq!(receive(&mut codec, &wire), [f]);
+        }
     }
 
     #[test]

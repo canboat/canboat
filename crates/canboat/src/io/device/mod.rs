@@ -43,6 +43,8 @@ pub mod canboat_csv;
 #[cfg(feature = "io")]
 pub mod candump;
 #[cfg(feature = "io")]
+pub mod gs_usb;
+#[cfg(feature = "io")]
 pub mod ikonvert;
 #[cfg(feature = "io")]
 mod iso11783_node;
@@ -483,18 +485,22 @@ pub fn run<F: Send + 'static, D: DeviceDecoder<F>, E: DeviceEncoder<F>>(
     let keepalive = encoder.keepalive();
     let progress = Arc::new(AtomicU64::new(0));
     let writer_progress = progress.clone();
+    let closed = Arc::new(AtomicBool::new(false));
+    let reader_closed = closed.clone();
 
     let writer_join = thread::Builder::new()
         .name("device-writer".into())
         .spawn(move || {
-            writer_thread(
+            let on_purpose = writer_thread(
                 &mut *writer,
                 encoder,
                 init,
                 keepalive,
                 cmd_rx,
                 &writer_progress,
-            )
+            );
+            // Before the writer is dropped, which may end the reader.
+            closed.store(on_purpose, Ordering::Release);
         })
         .expect("spawn device writer");
 
@@ -512,6 +518,7 @@ pub fn run<F: Send + 'static, D: DeviceDecoder<F>, E: DeviceEncoder<F>>(
                 cmd_tx_for_reader,
                 &reader_failure,
                 &reader_lost,
+                &reader_closed,
             )
         })
         .expect("spawn device reader");
@@ -671,6 +678,7 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
     cmd_tx: mpsc::Sender<WriterCmd<F>>,
     failure: &DeviceFailure,
     lost: &DeviceFailure,
+    closed: &AtomicBool,
 ) {
     let mut buf = [0u8; 4096];
     let mut events: Vec<DeviceEvent<F>> = Vec::with_capacity(8);
@@ -705,8 +713,11 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
     };
     loop {
         match reader.read(&mut buf) {
+            // The stream of a device that was closed ends too.
             Ok(0) => {
-                lost.set("the device ended the connection");
+                if !closed.load(Ordering::Acquire) {
+                    lost.set("the device ended the connection");
+                }
                 return;
             }
             Ok(n) => {
@@ -745,6 +756,8 @@ fn is_read_timeout(e: &io::Error) -> bool {
     }
 }
 
+/// Write what comes in on `rx`. True when that ended because the device was
+/// closed, false when a write failed or nobody can send any more.
 fn writer_thread<F, E: DeviceEncoder<F>>(
     writer: &mut dyn Write,
     encoder: E,
@@ -752,13 +765,13 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
     keepalive: Option<(Duration, Vec<u8>)>,
     rx: mpsc::Receiver<WriterCmd<F>>,
     progress: &AtomicU64,
-) {
+) -> bool {
     let gap = encoder.write_gap();
     let mut last_frame: Option<Instant> = None;
     if !init.is_empty() {
         if let Err(e) = writer.write_all(&init) {
             log::error!("device init write failed: {e}");
-            return;
+            return false;
         }
         let _ = writer.flush();
     }
@@ -790,17 +803,17 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                     };
                     if let Err(e) = writer.write_all(payload) {
                         log::warn!("device keepalive failed: {e}");
-                        return;
+                        return false;
                     }
                     let _ = writer.flush();
                     next_keepalive = Some(Instant::now() + *interval);
                     continue;
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
             },
             None => match rx.recv() {
                 Ok(cmd) => cmd,
-                Err(_) => return,
+                Err(_) => return false,
             },
         };
 
@@ -835,12 +848,12 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                 if let Some(done) = done {
                     let _ = done.send(sent);
                 }
-                return;
+                return true;
             }
         };
         if let Err(e) = writer.write_all(&bytes) {
             log::error!("device write failed: {e}");
-            return;
+            return false;
         }
         let _ = writer.flush();
         progress.fetch_add(1, Ordering::Relaxed);
@@ -1157,6 +1170,50 @@ mod tests {
         assert!(!is_read_timeout(&io::Error::from_raw_os_error(
             libc::ETIMEDOUT
         )));
+    }
+
+    /// A stream that ends because the device was closed is no loss; one that
+    /// ends because a write failed is.
+    #[test]
+    fn a_closed_device_is_not_lost() {
+        /// Ends when the writer is dropped.
+        struct UntilGone(mpsc::Receiver<()>);
+        impl Read for UntilGone {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(0)
+            }
+        }
+        struct Holding(bool, #[allow(dead_code)] mpsc::Sender<()>);
+        impl Write for Holding {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if self.0 {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        struct OneByte;
+        impl DeviceEncoder for OneByte {
+            fn encode_frame(&self, _frame: &RawFrame) -> Option<Vec<u8>> {
+                Some(vec![1])
+            }
+        }
+        for fails in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            let writer = Box::new(Holding(fails, tx));
+            let mut handle = run(Ticker, OneByte, Box::new(UntilGone(rx)), writer);
+            let lost = handle.lost();
+            let reader = handle.joins.remove(0);
+            let frame = RawFrame::new(None, 0, 1, 0, 0, std::iter::empty());
+            handle.send_frame(frame).unwrap();
+            handle.close();
+            reader.join().unwrap();
+            assert_eq!(lost.get().is_some(), fails);
+        }
     }
 
     /// A device that ends its stream is gone too.
