@@ -225,8 +225,7 @@ port that speaks SLCAN. canboat opens it as such on macOS, Windows and Linux:
 `canboat interface --kind slcan COM5`, or `/dev/cu.usbmodem…` on macOS.
 
 - A CANable with **candleLight** firmware is not a serial port and does not
-  speak SLCAN. On Linux it is a SocketCAN interface; elsewhere, put SLCAN
-  firmware on it.
+  speak SLCAN: see [candleLight adapters](#candlelight-adapters).
 - macOS has no driver for a LAWICEL CANUSB, so canboat opens it directly over
   USB: `canboat interface --kind slcan usb`, or `usb:SERIAL` when there are more.
 - On Linux `slcand` can make a SocketCAN interface of the adapter instead.
@@ -250,9 +249,12 @@ name one by its serial number, `usb:SERIAL`, or by its USB ids if it has none,
   so use `--kind socketcan can0`. `--kind gs-usb` is for a system without that
   driver, or with it unbound, and needs write access to the USB device: a udev
   rule such as candleLight's `70-candle-usb.rules`.
-- CAN FD is not used.
-- With **SLCAN** firmware the same boards are serial ports instead, which canboat
-  does not support: put candleLight on them.
+- With **SLCAN** firmware the same boards are serial ports instead: see
+  [SLCAN adapters](#slcan-adapters). There is no need to change the firmware.
+- The candleLight project linked above does not support the **CANable 2**
+  (STM32G431). We tested that board with
+  [another developer's build](https://github.com/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight),
+  which has no license.
 
 ### The CANalyst-II on Windows
 

@@ -203,7 +203,7 @@ fn find(selector: &Selector) -> io::Result<nusb::DeviceInfo> {
 fn not_found(slcan: bool) -> &'static str {
     if slcan {
         "the adapter attached has SLCAN firmware, not candleLight: \
-         canboat needs candleLight on it"
+         use --kind slcan with its serial port"
     } else {
         "no such gs_usb (candleLight) adapter is attached"
     }
