@@ -387,6 +387,8 @@ enum Swap<T> {
     Ready(T),
     /// Opening it again failed: the reader stops too.
     Failed,
+    /// The writer is gone, for good: the stream ends for the reader.
+    Closed,
 }
 
 /// The hand-over of the reader's [`Link`] (`T`) to an adapter opened again.
@@ -415,6 +417,17 @@ impl<T> Handover<T> {
         matches!(*self.lock(), Swap::Release | Swap::Failed)
     }
 
+    /// For the writer: it is done with the adapter.
+    fn close(&self) {
+        *self.lock() = Swap::Closed;
+        self.changed.notify_all();
+    }
+
+    /// Whether the writer is gone.
+    fn closed(&self) -> bool {
+        matches!(*self.lock(), Swap::Closed)
+    }
+
     /// For the reader: let go of `held` if the writer asks, then wait at
     /// most `wait` for the new link. `Ok(None)` while there is none yet.
     fn exchange(&self, held: Option<T>, wait: Duration) -> io::Result<Option<T>> {
@@ -428,7 +441,9 @@ impl<T> Handover<T> {
         }
         let (mut swap, _) = self
             .changed
-            .wait_timeout_while(swap, wait, |s| !matches!(s, Swap::Ready(_) | Swap::Failed))
+            .wait_timeout_while(swap, wait, |s| {
+                !matches!(s, Swap::Ready(_) | Swap::Failed | Swap::Closed)
+            })
             .unwrap_or_else(PoisonError::into_inner);
         match std::mem::take(&mut *swap) {
             Swap::Ready(link) => Ok(Some(link)),
@@ -590,6 +605,12 @@ impl Read for RecordReader {
         let deadline = std::time::Instant::now() + READ_TIMEOUT;
         while self.pos == FRAME_LEN {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if self.handover.closed() {
+                if let Some(mut link) = self.link.take() {
+                    end_transfers(&mut link, READ_TIMEOUT);
+                }
+                return Ok(0);
+            }
             if self.link.is_none() || self.handover.asked() {
                 if let Some(link) = self.link.as_mut() {
                     end_transfers(link, READ_TIMEOUT);
@@ -834,11 +855,13 @@ impl Write for RecordWriter {
 
 impl Drop for RecordWriter {
     /// Take the channel off the bus, once the last frames are sent, if no
-    /// [`close_record`] did. Best effort: the adapter may be gone.
+    /// [`close_record`] did. Best effort: the adapter may be gone. The
+    /// reader, which had to see the last frames sent, then lets go of it.
     fn drop(&mut self) {
         if let Some((control, _)) = &self.conn {
             stop_on_drop(&self.room, self.state, READ_TIMEOUT, || control.stop());
         }
+        self.handover.close();
     }
 }
 
@@ -1114,6 +1137,22 @@ mod tests {
                 .is_err()
         );
         assert_eq!(Arc::strong_count(&link), 1);
+    }
+
+    /// The writer goes: a reader that waits for a link does not wait on, and
+    /// one that has its link learns of it, now and at every later read.
+    #[test]
+    fn the_reader_learns_that_the_writer_is_gone() {
+        let handover = Arc::new(Handover::<u8>::default());
+        assert!(!handover.closed());
+        let other = handover.clone();
+        let start = std::time::Instant::now();
+        let reader = std::thread::spawn(move || other.exchange(None, Duration::from_secs(10)));
+        std::thread::sleep(Duration::from_millis(20));
+        handover.close();
+        assert_eq!(reader.join().unwrap().unwrap(), None);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(handover.closed() && handover.closed());
     }
 
     #[test]
