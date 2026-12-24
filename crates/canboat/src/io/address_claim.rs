@@ -81,6 +81,8 @@ pub struct AddressClaim {
     /// Pending only because we won a contest for an address we already
     /// owned: it stays ours, so we may go on sending from it.
     defending: bool,
+    /// The claim that we wait to settle went out.
+    announced: bool,
     /// When each address was last claimed by someone else (a 60928 heard,
     /// or a contest lost), and with which NAME; `None` if never. See
     /// [`USED_TTL_MS`].
@@ -123,6 +125,7 @@ impl AddressClaim {
             deadline: 0,
             arbitrary,
             defending: false,
+            announced: false,
             last_seen: [None; 256],
             rename_from: None,
             alternate: 0,
@@ -208,17 +211,33 @@ impl AddressClaim {
         self.deadline
     }
 
-    /// The address we claimed and may still lose to another.
-    pub(crate) fn pending_address(&self) -> Option<u8> {
-        (self.state == ClaimState::Pending).then_some(self.address)
+    /// The address and NAME we claim, settled or not.
+    pub(crate) fn claiming(&self) -> Option<(u8, u64)> {
+        matches!(self.state, ClaimState::Claimed | ClaimState::Pending)
+            .then_some((self.address, self.name))
+    }
+
+    /// The address and NAME of a claim that we wait to settle, but that did
+    /// not go out yet as far as [`claim_sent`](Self::claim_sent) told.
+    pub(crate) fn unsent_claim(&self) -> Option<(u8, u64)> {
+        (self.state == ClaimState::Pending && !self.announced).then_some((self.address, self.name))
     }
 
     /// Our claim went out at `now`, later than it was returned: others have
-    /// from then to contest it.
+    /// from then to contest it. Repeating it, as a request for it makes us
+    /// do, gives them no more time.
     pub(crate) fn claim_sent(&mut self, now: u64) {
-        if self.state == ClaimState::Pending {
+        if self.unsent_claim().is_some() {
+            self.announced = true;
             self.deadline = now + CLAIM_TIMEOUT_MS;
         }
+    }
+
+    /// Wait whether anyone contests the claim that we return next.
+    fn settle(&mut self, now: u64) {
+        self.state = ClaimState::Pending;
+        self.announced = false;
+        self.deadline = now + CLAIM_TIMEOUT_MS;
     }
 
     /// True while a scan/claim deadline is running.
@@ -272,8 +291,7 @@ impl AddressClaim {
             // Already ours (claimed, or defended before), or still
             // settling a claim for a new address.
             self.defending = self.send_address().is_some();
-            self.state = ClaimState::Pending;
-            self.deadline = now + CLAIM_TIMEOUT_MS;
+            self.settle(now);
             return vec![self.claim_frame()];
         }
         // We lost: yield the address.
@@ -289,8 +307,7 @@ impl AddressClaim {
                 describe_name(self.name)
             );
             self.address = next;
-            self.state = ClaimState::Pending;
-            self.deadline = now + CLAIM_TIMEOUT_MS;
+            self.settle(now);
             return vec![self.claim_frame()];
         }
         // Nowhere to go (bus full or not arbitrary-address-capable).
@@ -351,7 +368,7 @@ impl AddressClaim {
             self.give_up_claim(now);
             self.rename(now, src, unique);
         }
-        self.deadline = now + CLAIM_TIMEOUT_MS;
+        self.settle(now);
         vec![self.claim_frame()]
     }
 
@@ -446,9 +463,8 @@ impl AddressClaim {
         } else {
             self.address = self.preferred;
         }
-        self.state = ClaimState::Pending;
         self.defending = false;
-        self.deadline = now + CLAIM_TIMEOUT_MS;
+        self.settle(now);
         vec![self.claim_frame()]
     }
 

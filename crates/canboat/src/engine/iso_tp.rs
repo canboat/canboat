@@ -79,9 +79,9 @@ const TP_PRIORITY: u8 = 7;
 
 const CM_RTS: u8 = 16;
 const CM_CTS: u8 = 17;
-const CM_EOMA: u8 = 19;
+pub(crate) const CM_EOMA: u8 = 19;
 const CM_BAM: u8 = 32;
-const CM_ABORT: u8 = 255;
+pub(crate) const CM_ABORT: u8 = 255;
 
 /// Abort reason: the sender needed its resources for another task.
 const ABORT_RESOURCES: u8 = 2;
@@ -263,6 +263,31 @@ impl TpSender {
             .position(|t| t.src == src && t.dst == dst)
     }
 
+    /// Whether `f` is about a running transfer: from its destination, for
+    /// its PGN.
+    pub(crate) fn concerns(&self, f: &RawFrame) -> bool {
+        self.answered(f).is_some()
+    }
+
+    /// The running transfer that `f` is about.
+    fn answered(&self, f: &RawFrame) -> Option<usize> {
+        if f.pgn != PGN_TP_CM || f.data.len() < 8 {
+            return None;
+        }
+        let pgn = u32::from_le_bytes([f.data[5], f.data[6], f.data[7], 0]);
+        // Our transfer from f.dst to f.src, for that PGN.
+        self.active
+            .iter()
+            .position(|t| t.src == f.dst && t.dst == f.src && t.pgn == pgn && !t.is_bam())
+    }
+
+    /// Drop all transfers from `src`, without telling their receivers: we
+    /// may not send from it any more.
+    pub(crate) fn forget(&mut self, src: u8) {
+        self.active.retain(|t| t.src != src);
+        self.queued.retain(|t| t.src != src);
+    }
+
     /// End transfer `i` and start the next one queued for its pair.
     fn finish(&mut self, now: u64, i: usize) -> Vec<RawFrame> {
         let done = self.active.swap_remove(i);
@@ -283,16 +308,7 @@ impl TpSender {
     /// transfer's source *by* its destination drive that transfer;
     /// everything else is ignored. Returns frames due now.
     pub fn on_frame(&mut self, now: u64, f: &RawFrame) -> Vec<RawFrame> {
-        if f.pgn != PGN_TP_CM || f.data.len() < 8 {
-            return Vec::new();
-        }
-        let pgn = u32::from_le_bytes([f.data[5], f.data[6], f.data[7], 0]);
-        // Our transfer from f.dst to f.src, for that PGN.
-        let Some(i) = self
-            .active
-            .iter()
-            .position(|t| t.src == f.dst && t.dst == f.src && t.pgn == pgn && !t.is_bam())
-        else {
+        let Some(i) = self.answered(f) else {
             return Vec::new();
         };
         let packets = self.active[i].packets();
