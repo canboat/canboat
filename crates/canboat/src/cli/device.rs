@@ -340,9 +340,10 @@ pub struct DeviceArgs {
     /// The default is stable across restarts; on a machine that can't be
     /// identified it is a random one, stored with the state files. Two
     /// nodes on one computer start with the same number. If they are on the
-    /// same bus, the one that comes second takes another by itself; give
-    /// each its own to fix which has which. The NAME holds 21 bits, so a
-    /// larger number is refused, not truncated.
+    /// same bus, the second takes another by itself, and each keeps its own
+    /// from then on (`node-numbers` in the state files). Only nodes with
+    /// the same device and address need a --unique each. The NAME holds 21
+    /// bits, so a larger number is refused, not truncated.
     #[arg(
         short = 'u',
         long,

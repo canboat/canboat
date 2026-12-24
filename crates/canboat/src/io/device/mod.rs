@@ -53,6 +53,8 @@ pub mod line_gateway;
 pub mod maretron;
 #[cfg(feature = "io")]
 pub mod ngt1;
+#[cfg(feature = "io")]
+mod node_numbers;
 pub mod open;
 pub mod raw;
 #[cfg(feature = "io")]

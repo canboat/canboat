@@ -199,9 +199,15 @@ address and answers ISO Requests.
 The ISO NAME of such a node is derived from the computer's machine id, so it
 is the same after every restart. A second canboat node on the same computer
 and bus finds that NAME taken, takes another unique number and logs a warning;
-the node that was there first keeps its NAME. Which one that is depends on
-which starts first, so when other devices select sources by NAME, give each
-node its own `--unique <N>`. A number given that way is never changed.
+the node that was there first keeps its NAME.
+
+Each node's number is stored in the file `node-numbers`, in
+`/etc/default/canboat` if that is writable, otherwise `~/.local/canboat` (for
+`canboat server`, in its `--config-dir`). So each node has the same NAME the
+next time, whichever starts first. A node is known there by its kind, device,
+channel and preferred address; two nodes that share all of those need their
+own `--unique <N>`. A number given that way is never changed or stored. The
+file is ignored when it was copied from another computer.
 
 A CSS Electronics [CANsub](https://www.csselectronics.com/products/can-fd-usb-interface-ethernet-cansub-2)
 works through SocketCAN on Linux in [two ways](https://canlogger.csselectronics.com/cansub-intro/software-tools/socketcan/):

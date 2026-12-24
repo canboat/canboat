@@ -322,8 +322,9 @@ impl Device {
     /// The ISO NAME unique number. Defaults to one derived from the
     /// machine id, stable across restarts. When another node on the bus
     /// already has the NAME that gives, as a second canboat node on the
-    /// same computer finds, the node takes another number; one given here
-    /// is never changed.
+    /// same computer finds, the node takes another number, and keeps it if
+    /// there is a [`state_dir`](Self::state_dir). One given here is never
+    /// changed.
     pub fn unique(mut self, unique: u32) -> Self {
         self.node.unique = unique;
         self.with(Setting::Node)
@@ -390,8 +391,9 @@ impl Device {
         self
     }
 
-    /// Where canboat's node keeps a random unique number, on a machine
-    /// that cannot be identified, where it runs one.
+    /// Where canboat's node, where it runs one, keeps its unique number, so
+    /// that several nodes on one computer each have the same one after a
+    /// restart; also a random one, on a machine that cannot be identified.
     pub fn state_dir(mut self, dir: PathBuf) -> Self {
         self.node.state_dir = Some(dir);
         self
@@ -698,8 +700,23 @@ impl Device {
             protocol,
             bitrate: self.bitrate.unwrap_or(NMEA_2000_BITRATE),
             state_dir: self.node.state_dir.clone(),
+            node: Some(self.node_id()),
             on_name: self.node.on_name.clone(),
         }
+    }
+
+    /// What tells canboat's node here from the computer's others.
+    #[cfg(feature = "io")]
+    fn node_id(&self) -> String {
+        let channel = if self.kind.takes(Setting::Channel) {
+            format!(" channel {}", self.channel)
+        } else {
+            String::new()
+        };
+        format!(
+            "{} {}{channel} address {}",
+            self.kind, self.address, self.node.address
+        )
     }
 
     /// The ISO NAME canboat's node starts out with on this gateway; `None`

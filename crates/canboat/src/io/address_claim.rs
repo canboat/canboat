@@ -88,6 +88,9 @@ pub struct AddressClaim {
     /// The unique number to take others from when our NAME turns out to be
     /// in use, see [`renaming`](Self::renaming); `None`: keep the NAME.
     rename_from: Option<u32>,
+    /// Unique numbers not to take then: other nodes of this computer have
+    /// them, on the bus now or not.
+    reserved: Vec<u32>,
     /// Added to the scan, see [`SCAN_JITTER_MS`].
     scan_jitter: u64,
     /// We have owned an address under this NAME, so others know us by it:
@@ -119,6 +122,7 @@ impl AddressClaim {
             defending: false,
             last_seen: [None; 256],
             rename_from: None,
+            reserved: Vec::new(),
             scan_jitter: 0,
             settled: false,
             insisted: false,
@@ -133,7 +137,9 @@ impl AddressClaim {
     /// derived from the machine, which every node on one computer shares;
     /// not for one the user chose. The node that is on the bus already
     /// keeps the NAME, so a node on its own always has the same one.
-    pub(crate) fn renaming(mut self) -> Self {
+    /// It takes none of the `reserved` unique numbers.
+    pub(crate) fn renaming(mut self, reserved: Vec<u32>) -> Self {
+        self.reserved = reserved;
         self.rename_from = Some((self.name & UNIQUE_MASK) as u32);
         self.scan_jitter = crate::engine::os::random_delay_ms(SCAN_JITTER_MS);
         self
@@ -334,10 +340,9 @@ impl AddressClaim {
     fn rename(&mut self, now: u64, src: u8, unique: u32) {
         let old = self.name;
         let free = (1..=1000)
-            .map(|n| {
-                (old & !UNIQUE_MASK)
-                    | u64::from(crate::engine::os::alternate_unique_number(unique, n))
-            })
+            .map(|n| crate::engine::os::alternate_unique_number(unique, n))
+            .filter(|n| !self.reserved.contains(n))
+            .map(|n| (old & !UNIQUE_MASK) | u64::from(n))
             .find(|&name| !self.name_in_use(name, now));
         let Some(name) = free else { return };
         self.name = name;
@@ -345,8 +350,7 @@ impl AddressClaim {
         log::warn!(
             "address claim: the node at address {src} on this bus already uses our NAME ({}); \
              using unique number {} instead. This happens when two canboat nodes on one \
-             computer are on the same bus. Which node gets which number depends on which \
-             starts first; to fix it, give each its own with --unique <N>",
+             computer are on the same bus",
             describe_name(old),
             name & UNIQUE_MASK
         );
@@ -728,7 +732,7 @@ mod tests {
     #[test]
     fn a_node_on_its_own_keeps_its_name() {
         let mut bus = TestBus::new();
-        bus.join(AddressClaim::new(LOW, 42, true).renaming(), 0);
+        bus.join(AddressClaim::new(LOW, 42, true).renaming(Vec::new()), 0);
         bus.run(2000);
         assert_eq!(bus.nodes[0].name(), LOW);
         assert_eq!(bus.nodes[0].address(), Some(42));
@@ -741,7 +745,10 @@ mod tests {
         let run = |second: u8, third: u8| {
             let mut bus = TestBus::new();
             for address in [40, second, third] {
-                bus.join(AddressClaim::new(LOW, address, true).renaming(), 0);
+                bus.join(
+                    AddressClaim::new(LOW, address, true).renaming(Vec::new()),
+                    0,
+                );
                 bus.run(2000);
             }
             bus.assert_all_distinct();
@@ -762,8 +769,8 @@ mod tests {
     fn of_two_nodes_starting_together_one_keeps_the_name() {
         for (a, b, jitter) in [(40, 121, 0), (121, 40, 0), (40, 121, 5), (40, 40, 5)] {
             let mut bus = TestBus::new();
-            bus.join(AddressClaim::new(LOW, a, true).renaming(), 0);
-            bus.join(AddressClaim::new(LOW, b, true).renaming(), jitter);
+            bus.join(AddressClaim::new(LOW, a, true).renaming(Vec::new()), 0);
+            bus.join(AddressClaim::new(LOW, b, true).renaming(Vec::new()), jitter);
             bus.run(3000);
             bus.assert_all_distinct();
             let kept = bus.nodes.iter().filter(|n| n.name() == LOW).count();
@@ -777,9 +784,9 @@ mod tests {
     fn a_newcomer_that_missed_the_scan_changes_its_name() {
         for address in [3, 121] {
             let mut bus = TestBus::new();
-            bus.join(AddressClaim::new(LOW, 40, true).renaming(), 0);
+            bus.join(AddressClaim::new(LOW, 40, true).renaming(Vec::new()), 0);
             bus.run(2000);
-            let mut late = AddressClaim::new(LOW, address, true).renaming();
+            let mut late = AddressClaim::new(LOW, address, true).renaming(Vec::new());
             late.scan_jitter = 0;
             late.start(bus.now); // the request is lost
             bus.nodes.push(late);
@@ -793,7 +800,7 @@ mod tests {
     /// each other for ever.
     #[test]
     fn settled_nodes_keep_their_name() {
-        let mut c = AddressClaim::new(LOW, 42, true).renaming();
+        let mut c = AddressClaim::new(LOW, 42, true).renaming(Vec::new());
         let t = c.scan_jitter + SCAN_TIMEOUT_MS;
         c.start(0);
         c.tick(t);
@@ -824,7 +831,7 @@ mod tests {
     /// still ours, not a node to give way to.
     #[test]
     fn ignores_an_echo_of_a_claim_it_gave_up() {
-        let mut c = AddressClaim::new(LOW, 42, true).renaming();
+        let mut c = AddressClaim::new(LOW, 42, true).renaming(Vec::new());
         let t = c.scan_jitter + SCAN_TIMEOUT_MS;
         c.start(0);
         c.tick(t);
@@ -844,6 +851,21 @@ mod tests {
             "our claim for 42"
         );
         assert!(!c.clash_warned);
+    }
+
+    /// The number of a node that is not on the bus now is left for it.
+    #[test]
+    fn takes_no_reserved_number() {
+        let renamed = |reserved: Vec<u32>| {
+            let mut c = AddressClaim::new(LOW, 42, true).renaming(reserved);
+            c.start(0);
+            c.on_address_claim(10, 7, LOW);
+            (c.name() & UNIQUE_MASK) as u32
+        };
+        let first = renamed(Vec::new());
+        let second = renamed(vec![first]);
+        assert_ne!(first, second);
+        assert_eq!(second, renamed(vec![first, 1234]));
     }
 
     #[test]
