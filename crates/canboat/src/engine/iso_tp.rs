@@ -121,6 +121,8 @@ enum State {
     BamNext { at: u64, seq: u8 },
     /// RTS: waiting for a CTS (or an EOMA after the last window).
     AwaitCts { deadline: u64 },
+    /// RTS: the receiver asked to wait for its next CTS.
+    Held { deadline: u64 },
     /// RTS: a CTS asked for packets `from..=to`; they go out on the
     /// next poll.
     SendWindow { from: u8, to: u8 },
@@ -318,7 +320,7 @@ impl TpSender {
                 let t = &mut self.active[i];
                 if count == 0 {
                     // Hold: the receiver will ask again.
-                    t.state = State::AwaitCts {
+                    t.state = State::Held {
                         deadline: now + T4_MS,
                     };
                 } else if next == 0 || next > packets {
@@ -405,7 +407,11 @@ impl TpSender {
                         }
                     };
                 }
-                State::AwaitCts { deadline } | State::AwaitEoma { deadline } if now >= deadline => {
+                State::AwaitCts { deadline }
+                | State::Held { deadline }
+                | State::AwaitEoma { deadline }
+                    if now >= deadline =>
+                {
                     out.push(t.abort(ABORT_TIMEOUT));
                     out.extend(self.finish(now, i));
                     continue;
@@ -431,7 +437,9 @@ impl TpSender {
             .map(|t| match t.state {
                 State::BamNext { at, .. } => at,
                 State::SendWindow { .. } => 0,
-                State::AwaitCts { deadline } | State::AwaitEoma { deadline } => deadline,
+                State::AwaitCts { deadline }
+                | State::Held { deadline }
+                | State::AwaitEoma { deadline } => deadline,
             })
             .min()
     }
@@ -444,7 +452,8 @@ impl TpSender {
         match &mut self.active[i].state {
             State::BamNext { at, .. } => *at = now + BAM_GAP_MS,
             State::AwaitCts { deadline } | State::AwaitEoma { deadline } => *deadline = now + T3_MS,
-            State::SendWindow { .. } => {}
+            // The receiver counts from its own frame.
+            State::Held { .. } | State::SendWindow { .. } => {}
         }
     }
 
@@ -594,6 +603,9 @@ mod tests {
             [17, 0, 0, 0xFF, 0xFF, 0x00, 0xDA, 0x00],
         );
         tp.on_frame(100, &hold);
+        assert_eq!(tp.next_deadline(), Some(100 + T4_MS));
+        // Also when frames of ours go out after it.
+        tp.sent(5000, SRC, DST);
         assert_eq!(tp.next_deadline(), Some(100 + T4_MS));
     }
 

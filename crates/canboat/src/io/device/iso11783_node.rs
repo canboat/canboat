@@ -825,12 +825,23 @@ impl NmeaDevice {
         emit(bus, self.claim.start(now_ms()));
     }
 
+    /// Tell the state machine when its claim went out.
+    fn note_claims_sent(&mut self, bus: &mut Bus<'_>) {
+        for (src, name, when) in bus.tx_buf.claims_sent.drain(..) {
+            if self.claim.unsent_claim() == Some((src, name)) {
+                self.claim.claim_sent(when);
+            }
+        }
+    }
+
     /// Feed an inbound PGN 60928 Address Claim to the state machine.
     fn on_claim(&mut self, bus: &mut Bus<'_>, src: u8, data: &[u8]) {
         if data.len() < 8 {
             return;
         }
         let their_name = u64::from_le_bytes(data[..8].try_into().unwrap());
+        // What went out before this one came does not answer it.
+        self.note_claims_sent(bus);
         let (claim, owned) = (self.claim.claiming(), self.claim.send_address().is_some());
         let answer = self.claim.on_address_claim(now_ms(), src, their_name);
         if let Some(claim) = claim
@@ -1004,11 +1015,7 @@ impl NmeaDevice {
         // Advance the shared claim state machine and put any claim
         // frames it produced on the wire.
         let was_claimed = self.claim.is_claimed();
-        for (src, name, when) in bus.tx_buf.claims_sent.drain(..) {
-            if self.claim.unsent_claim() == Some((src, name)) {
-                self.claim.claim_sent(when);
-            }
-        }
+        self.note_claims_sent(bus);
         // Nobody can contest a claim that is still queued.
         let unsent = self.claim.unsent_claim();
         if !unsent.is_some_and(|claim| bus.tx_buf.claim_waits(claim)) {
@@ -2048,6 +2055,32 @@ mod tests {
         // Also with one on its way.
         dev.on_request(&mut bus, 9, ADDR_GLOBAL, &[0x00, 0xEE, 0x00]);
         dev.tick(&mut bus, settles);
+        assert!(dev.claim.is_claimed());
+    }
+
+    /// A claim that went out before another node contested it is no answer to
+    /// that node: the next one is.
+    #[test]
+    fn a_contested_claim_settles_only_after_it_went_out_again() {
+        let mut dev = NmeaDevice::new(&Config::default(), Box::new(NoStats));
+        let mut tx_buf = TxBuffer::new();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let mut bus = Bus {
+            tx_buf: &mut tx_buf,
+            frames_tx: &frames_tx,
+        };
+        dev.start(&mut bus);
+        run_to_deadline(&mut dev, &mut bus);
+        let (address, _) = dev.claim.unsent_claim().unwrap();
+        let sent = now_ms();
+        bus.tx_buf.pop_sent(sent);
+        dev.on_claim(&mut bus, address, &u64::MAX.to_le_bytes());
+        dev.tick(&mut bus, sent + 60_000);
+        assert_eq!(dev.claim.state(), ClaimState::Pending);
+        bus.tx_buf.pop_sent(sent + 60_000);
+        dev.tick(&mut bus, sent + 60_000);
+        assert_eq!(dev.claim.state(), ClaimState::Pending);
+        dev.tick(&mut bus, sent + 120_000);
         assert!(dev.claim.is_claimed());
     }
 
