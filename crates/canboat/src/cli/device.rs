@@ -343,7 +343,8 @@ pub struct DeviceArgs {
     /// same bus, the second takes another by itself, and each keeps its own
     /// from then on (`node-numbers` in the state files). Only nodes with
     /// the same device and address need a --unique each. The NAME holds 21
-    /// bits, so a larger number is refused, not truncated.
+    /// bits, so a larger number is refused, not truncated; 0 stands for the
+    /// default.
     #[arg(
         short = 'u',
         long,

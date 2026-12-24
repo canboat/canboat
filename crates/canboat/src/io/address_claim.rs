@@ -88,6 +88,9 @@ pub struct AddressClaim {
     /// The unique number to take others from when our NAME turns out to be
     /// in use, see [`renaming`](Self::renaming); `None`: keep the NAME.
     rename_from: Option<u32>,
+    /// How many of those numbers we went through. We never go back to one,
+    /// so nodes that keep meeting each other run out of the same ones.
+    alternate: u32,
     /// Unique numbers not to take then: other nodes of this computer have
     /// them, on the bus now or not.
     reserved: Vec<u32>,
@@ -122,6 +125,7 @@ impl AddressClaim {
             defending: false,
             last_seen: [None; 256],
             rename_from: None,
+            alternate: 0,
             reserved: Vec::new(),
             scan_jitter: 0,
             settled: false,
@@ -291,7 +295,9 @@ impl AddressClaim {
     /// Whether a claim is our own coming back to us: it has the address and
     /// NAME we claim now, or ones we gave up a moment ago. While scanning we
     /// have no claim out, so our NAME is then another node's, whatever the
-    /// address.
+    /// address. Another node that claims the same address with the same NAME
+    /// in the same instant can't be told from an echo; [`SCAN_JITTER_MS`]
+    /// makes that unlikely.
     fn is_echo(&self, now: u64, src: u8, name: u64) -> bool {
         let claiming = matches!(self.state, ClaimState::Pending | ClaimState::Claimed);
         (claiming && src == self.address && name == self.name)
@@ -339,12 +345,18 @@ impl AddressClaim {
     /// Take the first of our other unique numbers that is not on the bus.
     fn rename(&mut self, now: u64, src: u8, unique: u32) {
         let old = self.name;
-        let free = (1..=1000)
-            .map(|n| crate::engine::os::alternate_unique_number(unique, n))
-            .filter(|n| !self.reserved.contains(n))
-            .map(|n| (old & !UNIQUE_MASK) | u64::from(n))
-            .find(|&name| !self.name_in_use(name, now));
-        let Some(name) = free else { return };
+        let free = (self.alternate + 1..=1000)
+            .map(|n| {
+                (
+                    n,
+                    crate::engine::os::alternate_unique_number(unique, self.preferred, n),
+                )
+            })
+            .filter(|(_, number)| !self.reserved.contains(number))
+            .map(|(n, number)| (n, (old & !UNIQUE_MASK) | u64::from(number)))
+            .find(|&(_, name)| !self.name_in_use(name, now));
+        let Some((n, name)) = free else { return };
+        self.alternate = n;
         self.name = name;
         self.insisted = false;
         log::warn!(
@@ -760,8 +772,9 @@ mod tests {
             [bus.nodes[1].name(), bus.nodes[2].name()]
         };
         // Higher, lower and the same preferred address.
-        assert_eq!(run(121, 122), run(3, 2));
-        assert_eq!(run(121, 122), run(40, 40));
+        for (second, third) in [(121, 122), (3, 2), (40, 40)] {
+            assert_eq!(run(second, third), run(second, third));
+        }
     }
 
     /// Started together: one of the two keeps the NAME.
@@ -775,6 +788,42 @@ mod tests {
             bus.assert_all_distinct();
             let kept = bus.nodes.iter().filter(|n| n.name() == LOW).count();
             assert_eq!(kept, 1, "{a} {b} {jitter}");
+        }
+    }
+
+    /// Four nodes started within a millisecond, in every combination of
+    /// neighbouring addresses: all end up with an address and a NAME of
+    /// their own. Two that claim the same address in the same instant are
+    /// left out: their claims are one frame on the wire, and neither can
+    /// know of the other. The random scan time keeps them apart.
+    #[test]
+    fn many_nodes_starting_together_all_settle() {
+        for combination in 0..8u32.pow(4) {
+            let starts: Vec<(u8, u64)> = (0..4)
+                .map(|i| combination >> (3 * i) & 7)
+                .map(|c| (40 + (c >> 1) as u8, u64::from(c & 1)))
+                .collect();
+            if (1..4).any(|i| starts[..i].contains(&starts[i])) {
+                continue;
+            }
+            let mut bus = TestBus::new();
+            for &(address, jitter) in &starts {
+                bus.join(
+                    AddressClaim::new(LOW, address, true).renaming(Vec::new()),
+                    jitter,
+                );
+            }
+            // Nothing happens before the first scan ends.
+            bus.now = SCAN_TIMEOUT_MS - 1;
+            bus.run(1500);
+            let ends: Vec<_> = bus.nodes.iter().map(|n| (n.address(), n.name())).collect();
+            for (i, end) in ends.iter().enumerate() {
+                assert!(end.0.is_some(), "{starts:?}: {ends:x?}");
+                assert!(
+                    ends[..i].iter().all(|e| e.0 != end.0 && e.1 != end.1),
+                    "{starts:?}: {ends:x?}"
+                );
+            }
         }
     }
 

@@ -32,9 +32,11 @@ const ALL_ONES: u32 = 0x1f_ffff;
 
 /// Another unique number for a node whose own, `unique`, is already on the
 /// bus: the `n`th of a fixed series, so a second node on one computer gets
-/// the same one each time. Never all ones, nor 0 (which reads as unset).
-pub(crate) fn alternate_unique_number(unique: u32, n: u32) -> u32 {
-    let hash = fnv1a_64(format!("{APP_SALT}|{unique}|{n}").as_bytes());
+/// the same one each time. The series differs per preferred `address`, so
+/// that two nodes looking for a number at the same moment don't pick the
+/// same one. Never all ones, nor 0 (which reads as unset).
+pub(crate) fn alternate_unique_number(unique: u32, address: u8, n: u32) -> u32 {
+    let hash = fnv1a_64(format!("{APP_SALT}|{unique}|{address}|{n}").as_bytes());
     1 + (hash % u64::from(ALL_ONES - 1)) as u32
 }
 
@@ -244,18 +246,14 @@ mod tests {
     #[test]
     fn alternate_unique_numbers_are_fixed_and_valid() {
         for n in 1..2000 {
-            let alt = alternate_unique_number(1234, n);
+            let alt = alternate_unique_number(1234, 40, n);
             assert!(alt != 0 && alt < ALL_ONES, "{alt:#x}");
-            assert_eq!(alt, alternate_unique_number(1234, n));
+            assert_eq!(alt, alternate_unique_number(1234, 40, n));
         }
-        assert_ne!(
-            alternate_unique_number(1234, 1),
-            alternate_unique_number(1234, 2)
-        );
-        assert_ne!(
-            alternate_unique_number(1234, 1),
-            alternate_unique_number(1235, 1)
-        );
+        let first = alternate_unique_number(1234, 40, 1);
+        assert_ne!(first, alternate_unique_number(1234, 40, 2));
+        assert_ne!(first, alternate_unique_number(1234, 41, 1));
+        assert_ne!(first, alternate_unique_number(1235, 40, 1));
     }
 
     #[test]

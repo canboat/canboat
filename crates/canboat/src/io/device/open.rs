@@ -324,7 +324,7 @@ impl Device {
     /// already has the NAME that gives, as a second canboat node on the
     /// same computer finds, the node takes another number, and keeps it if
     /// there is a [`state_dir`](Self::state_dir). One given here is never
-    /// changed.
+    /// changed; 0 stands for the default.
     pub fn unique(mut self, unique: u32) -> Self {
         self.node.unique = unique;
         self.with(Setting::Node)

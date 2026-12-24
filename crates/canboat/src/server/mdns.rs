@@ -46,11 +46,19 @@ impl Txt {
     /// Set `key` to `value`, or remove it with `None`. A running advert
     /// announces the change.
     pub fn set(&self, key: &str, value: Option<String>) {
+        self.set_all(vec![(key, value)]);
+    }
+
+    /// [`set`](Self::set) several keys, with one announcement for all.
+    fn set_all(&self, values: Vec<(&str, Option<String>)>) {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = match value {
-            Some(v) => state.keys.insert(key.to_string(), v.clone()) != Some(v),
-            None => state.keys.remove(key).is_some(),
-        };
+        let mut changed = false;
+        for (key, value) in values {
+            changed |= match value {
+                Some(v) => state.keys.insert(key.to_string(), v.clone()) != Some(v),
+                None => state.keys.remove(key).is_some(),
+            };
+        }
         #[cfg(feature = "mdns")]
         if changed {
             let state = &mut *state;
@@ -70,10 +78,8 @@ impl Txt {
         } else {
             node_keys(&Identity { name, nmea2000 })
         };
-        for key in ["name", "serial"] {
-            let value = keys.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
-            self.set(key, value);
-        }
+        let value = |key| keys.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        self.set_all(vec![("name", value("name")), ("serial", value("serial"))]);
     }
 
     /// Start advertising `base` (see [`txt_record`]) on `port`, plus the
