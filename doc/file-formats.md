@@ -31,6 +31,7 @@ The full list of understood formats:
 | Actisense EBL | Actisense `.ebl` log files | _(binary)_ | `actisense-serial -r <file.ebl> \| analyzer` |
 | Actisense W2K-1 | W2K-1 gateway capture | `{"pgn":60928,"payload":[147,19,6,0,238,…]}` | `actisense-serial -r <file> \| analyzer` |
 | Waveshare USB-CAN-A | The 20-byte frames the adapter sends on its serial port | _(binary)_ | `canboat convert --from usb-can-a <file>` |
+| EByte ECAN-E01, ECAN-W01 | The 13-byte records the gateway sends over TCP | _(binary)_ | `canboat convert --from ebyte <file>` |
 | candump (Angstrom) | Linux can-utils | `<0x18eeff01> [8] 05 a0 be 1c 00 a0 a0 c0` | `candump2analyzer <file> \| analyzer` |
 | candump (Debian) | Linux can-utils | `can0  09F8027F  [8]  00 FC FF FF 00 00 FF FF` | `candump2analyzer <file> \| analyzer` |
 | candump with time (Debian) | Linux can-utils (`candump -ta`, `-tA`, `-td`, `-tz`); `-tA`'s local time is read in the host's zone (`TZ` on Unix) | `(1502979132.106111)  can0  09F8027F  [8]  00 FC FF FF 00 00 FF FF` | `candump2analyzer <file> \| analyzer` |

@@ -26,8 +26,9 @@ use crate::engine::manufacturer_filter::{
 use crate::engine::output::{GeoFormat, JsonOptions, TextOptions, write_json, write_text};
 use crate::engine::{BusProtocol, FramePacketType, RawFrame, Reassembled, Reassembler};
 use crate::io::{
-    BstD0Reader, BstReader, EblReader, EblWriter, FrameReader, FrameWriter, LineFrameReader,
-    MxpgnWriter, PlainWriter, TextLineWriter, UsbCanAReader, analyze, container, copy,
+    BstD0Reader, BstReader, EblReader, EblWriter, EbyteReader, FrameReader, FrameWriter,
+    LineFrameReader, MxpgnWriter, PlainWriter, TextLineWriter, UsbCanAReader, analyze, container,
+    copy,
 };
 
 /// Output format for `convert --to`.
@@ -155,6 +156,10 @@ enum FromFormat {
     /// as `cat /dev/ttyUSB0 > capture.bin` saves them. Binary too.
     #[value(name = "usb-can-a")]
     UsbCanA,
+    /// EByte ECAN-E01/W01: the 13-byte records it sends over TCP, as
+    /// `nc host 8881 > capture.bin` saves them. Binary too.
+    #[value(name = "ebyte")]
+    Ebyte,
 }
 
 impl FromFormat {
@@ -178,6 +183,7 @@ impl FromFormat {
             | FromFormat::BstD0
             | FromFormat::Bst95
             | FromFormat::UsbCanA
+            | FromFormat::Ebyte
             | FromFormat::Json => {
                 return None;
             }
@@ -205,6 +211,8 @@ Binary input formats (forced with --from; a .ebl file is recognised by name):
   actisense-ebl  Actisense .ebl binary log
   n2k-actisense  Actisense N2K Actisense (BST-D0): a W2K-1 or PRO-NDC-1E2K in Actisense mode
   raw-actisense  Actisense RAW Actisense (BST-95): a PRO-NDC-1E2K or W2K-1 in CAN Actisense mode
+  usb-can-a      Waveshare USB-CAN-A frames, as its serial port sends them
+  ebyte          EByte ECAN-E01/ECAN-W01 records, as the gateway sends them over TCP
 
 Container files (unwrapped automatically by file extension):
   .pcap / .pcap.gz   libpcap SocketCAN capture (link-type 227)
@@ -437,6 +445,8 @@ enum Binary {
     Bst,
     /// Waveshare USB-CAN-A frames.
     UsbCanA,
+    /// EByte ECAN-E01/W01 records.
+    Ebyte,
 }
 
 impl Binary {
@@ -451,6 +461,7 @@ impl Binary {
             Binary::BstD0 => Box::new(BstD0Reader::new(source)),
             Binary::Bst => Box::new(BstReader::with_protocol(source, protocol)),
             Binary::UsbCanA => Box::new(UsbCanAReader::with_protocol(source, protocol)),
+            Binary::Ebyte => Box::new(EbyteReader::with_protocol(source, protocol)),
         }
     }
 }
@@ -463,6 +474,7 @@ fn binary_input(args: &Args) -> Option<Binary> {
         Some(FromFormat::BstD0) => Some(Binary::BstD0),
         Some(FromFormat::Bst95) => Some(Binary::Bst),
         Some(FromFormat::UsbCanA) => Some(Binary::UsbCanA),
+        Some(FromFormat::Ebyte) => Some(Binary::Ebyte),
         Some(_) => None,
         None => args
             .input()

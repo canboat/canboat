@@ -38,7 +38,7 @@ impl Link for Slcan {
         crate::engine::codec::usb_can_a::write_gap(bitrate)
     }
 
-    fn ended(decoder: &Lines) -> Option<String> {
+    fn refused(decoder: &Lines) -> Option<String> {
         decoder.open_failed.then(|| OPEN_FAILED.into())
     }
 

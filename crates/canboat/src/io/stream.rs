@@ -768,6 +768,87 @@ impl<R: Read> FrameReader for UsbCanAReader<R> {
     }
 }
 
+/// Reads a capture of EByte ECAN-E01/W01 records, as `nc gateway 8881 >
+/// capture.bin` writes it.
+pub struct EbyteReader<R: Read> {
+    inner: R,
+    records: crate::engine::codec::ebyte::Records,
+    protocol: BusProtocol,
+    reassembler: crate::engine::Reassembler,
+    queue: VecDeque<RawFrame>,
+    buf: Box<[u8; 8192]>,
+    eof: bool,
+}
+
+impl<R: Read> EbyteReader<R> {
+    /// A reader of an NMEA 2000 capture.
+    pub fn new(inner: R) -> Self {
+        Self::with_protocol(inner, BusProtocol::Nmea2000)
+    }
+
+    /// A reader of a capture of a bus carrying `protocol`.
+    pub fn with_protocol(inner: R, protocol: BusProtocol) -> Self {
+        Self {
+            inner,
+            records: Default::default(),
+            protocol,
+            reassembler: crate::engine::Reassembler::new(),
+            queue: VecDeque::new(),
+            buf: Box::new([0u8; 8192]),
+            eof: false,
+        }
+    }
+}
+
+impl<R: Read> FrameReader for EbyteReader<R> {
+    fn read_frame(&mut self) -> io::Result<Option<RawFrame>> {
+        use crate::engine::codec::{Event, raw_can};
+        loop {
+            if let Some(frame) = self.queue.pop_front() {
+                return Ok(Some(frame));
+            }
+            if self.eof {
+                return Ok(None);
+            }
+            // The gateway answering instead of a capture: what came before it
+            // is still read, then this ends the conversion with the reason
+            // rather than looking like a short capture.
+            if self.records.saturated {
+                return Err(io::Error::other(crate::engine::codec::ebyte::SATURATED));
+            }
+            let n = self.inner.read(&mut self.buf[..])?;
+            let (protocol, reassembler) = (self.protocol, &mut self.reassembler);
+            let mut events = Vec::new();
+            let each = |f: raw_can::CanFrame| {
+                raw_can::receive(
+                    protocol,
+                    reassembler,
+                    f.id,
+                    f.extended,
+                    &f.data,
+                    None,
+                    &mut events,
+                )
+            };
+            if n == 0 {
+                // The end of the capture decides the records still
+                // waiting to see what follows them.
+                self.eof = true;
+                self.records.finish(each);
+            } else {
+                self.records.push(&self.buf[..n], each);
+            }
+            for event in events {
+                match event {
+                    Event::Frame(f) => self.queue.push_back(f),
+                    Event::Error(e) => log::warn!("ebyte: {e}"),
+                    Event::Send(_) => {}
+                }
+            }
+        }
+    }
+}
+
 /// The receiving end of a device's frame channel is a blocking
 /// A device's [`FrameSender`](crate::io::device::FrameSender) is a
 /// [`FrameWriter`]: each frame is queued to the device's writer
@@ -816,6 +897,31 @@ mod tests {
         let back = r.read_frame().unwrap().expect("the 244-byte message");
         assert_eq!(back.data.len(), crate::engine::format::ebl::MAX_DATA_LEN);
         assert!(r.read_frame().unwrap().is_none());
+    }
+
+    /// A capture with only the gateway's reply must not read as a short
+    /// capture with nothing in it: it is an error that says why.
+    #[test]
+    fn the_ebyte_reader_reports_the_saturation_reply() {
+        let mut r = EbyteReader::new(Cursor::new(b"Sorry,Limited".to_vec()));
+        let err = r.read_frame().expect_err("the reply is not a capture");
+        assert!(err.to_string().contains("Sorry,Limited"), "{err}");
+    }
+
+    /// A capture that does hold frames before the reply still reads them.
+    #[test]
+    fn the_ebyte_reader_reads_past_the_records_before_the_reply() {
+        let mut bytes = vec![
+            0x88, 0x1c, 0xff, 0x00, 0x09, 0x3f, 0x9f, 0xdc, 0xff, 0xff, 0xff, 0xff, 0xff,
+        ];
+        bytes.extend_from_slice(b"Sorry,Limited");
+        let mut r = EbyteReader::new(Cursor::new(bytes));
+        let frame = r
+            .read_frame()
+            .unwrap()
+            .expect("the record before the reply");
+        assert_eq!((frame.pgn, frame.src), (65280, 0x09));
+        assert!(r.read_frame().is_err(), "the reply ends it");
     }
 
     #[test]

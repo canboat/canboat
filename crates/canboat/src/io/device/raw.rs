@@ -35,14 +35,41 @@ struct Decoder<C> {
 
 impl<C: RawCodec + Send + 'static> DeviceDecoder<CanFrame> for Decoder<C> {
     fn decode(&mut self, bytes: &[u8], events: &mut Vec<DeviceEvent<CanFrame>>) {
-        let mut codec = lock(&self.codec);
-        codec.receive(bytes, &mut self.events);
-        if let Some(why) = codec.failed() {
+        let failed = {
+            let mut codec = lock(&self.codec);
+            codec.receive(bytes, &mut self.events);
+            codec.failed()
+        };
+        if let Some(why) = failed {
             // Nothing that came with the refusal is worth passing on.
             self.events.clear();
             events.push(DeviceEvent::Fatal(why));
             return;
         }
+        self.deliver(events);
+    }
+
+    /// A quiet gateway lets out what the codec held back for bytes that
+    /// did not come.
+    fn tick(&mut self, events: &mut Vec<DeviceEvent<CanFrame>>) {
+        lock(&self.codec).idle(&mut self.events);
+        self.deliver(events);
+    }
+
+    /// So does the end of the stream, with nothing more to wait for.
+    fn finish(&mut self, events: &mut Vec<DeviceEvent<CanFrame>>) {
+        lock(&self.codec).end(&mut self.events);
+        self.deliver(events);
+    }
+
+    fn ended(&self) -> Option<String> {
+        lock(&self.codec).ended()
+    }
+}
+
+impl<C> Decoder<C> {
+    /// Hand the codec's events on.
+    fn deliver(&mut self, events: &mut Vec<DeviceEvent<CanFrame>>) {
         events.extend(self.events.drain(..).map(|ev| match ev {
             Event::Frame(f) => DeviceEvent::Frame(f),
             Event::Error(e) => DeviceEvent::Error(e),
@@ -418,6 +445,49 @@ mod tests {
             .map(|(_, b)| b.clone())
             .collect();
         assert_eq!(written, [want]);
+    }
+
+    /// An EByte gateway with no free client slot answers instead of
+    /// passing frames on: the frames before the answer still come out, and
+    /// the handle says why the session ended rather than only that the
+    /// connection closed.
+    #[test]
+    fn a_full_ebyte_gateway_is_lost_with_its_reason() {
+        use crate::engine::codec::ebyte::{LIMITED, SATURATED};
+        let record = [
+            0x88, 0x1c, 0xff, 0x00, 0x09, 0x3f, 0x9f, 0xdc, 0xff, 0xff, 0xff, 0xff, 0xff,
+        ];
+        let mut wire = record.repeat(2);
+        wire.extend_from_slice(LIMITED);
+        let handle = run(
+            crate::engine::codec::raw::Ebyte::new(250_000),
+            Box::new(Once(Some(wire))),
+            Box::new(io::sink()),
+        );
+        let (failure, lost) = (handle.failure(), handle.lost());
+        assert_eq!(handle.frames_rx.iter().count(), 2);
+        assert_eq!(lost.get(), Some(SATURATED));
+        assert_eq!(failure.get(), None);
+    }
+
+    /// A lone EByte record waits to see the next one start; on a quiet
+    /// connection the read timing out lets it out instead.
+    #[test]
+    fn a_lone_ebyte_record_comes_out_when_the_gateway_goes_quiet() {
+        let record = [
+            0x88, 0x1c, 0xff, 0x00, 0x09, 0x3f, 0x9f, 0xdc, 0xff, 0xff, 0xff, 0xff, 0xff,
+        ];
+        let handle = run(
+            crate::engine::codec::raw::Ebyte::new(250_000),
+            Box::new(Once(Some(record.to_vec()))),
+            Box::new(io::sink()),
+        );
+        let got = handle
+            .frames_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        assert_eq!((got.id, got.data.len()), (0x1cff0009, 8));
+        assert_eq!(handle.close(), crate::io::device::Closed::Confirmed);
     }
 
     #[test]

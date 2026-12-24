@@ -6,8 +6,8 @@
 //! the application sends. The node itself is [`super::iso11783_node`];
 //! this module moves its frames over the adapter's [`Link`]: the CANalyst-II
 //! ([`super::canalyst`]), the Waveshare USB-CAN-A ([`super::usb_can_a`]),
-//! the SLCAN adapters ([`super::slcan`])
-//! and the adapters with candleLight firmware ([`super::gs_usb`]).
+//! the SLCAN adapters ([`super::slcan`]), those with candleLight firmware
+//! ([`super::gs_usb`]) and the EByte ECAN gateways ([`super::ebyte`]).
 //!
 //! A reader thread turns packets into CAN frames; a worker thread owns
 //! the node and the writer, and takes both the received frames and the
@@ -52,9 +52,32 @@ pub(crate) trait Link: Send + 'static {
     /// Add the frames `bytes` complete to `frames`.
     fn decode(decoder: &mut Self::Decoder, bytes: &[u8], frames: &mut Vec<CanFrame>);
 
-    /// Why the decoder has given up on the stream, if it has: an adapter
-    /// that refused to start. Reading stops with that.
-    fn ended(_decoder: &Self::Decoder) -> Option<String> {
+    /// The adapter has gone quiet (a read timed out): add the frames the
+    /// decoder still holds back, waiting on bytes that have not come, to
+    /// `frames`. Nothing by default.
+    fn idle(decoder: &mut Self::Decoder, frames: &mut Vec<CanFrame>) {
+        let _ = (decoder, frames);
+    }
+
+    /// The stream ended: add the frames the decoder still holds back, with
+    /// no more bytes to wait for. The same as [`idle`](Self::idle) by
+    /// default.
+    fn end(decoder: &mut Self::Decoder, frames: &mut Vec<CanFrame>) {
+        Self::idle(decoder, frames)
+    }
+
+    /// Why the adapter cannot be used, if it refused to start: the device is
+    /// then given up on, for opening it again gives the same.
+    fn refused(decoder: &Self::Decoder) -> Option<String> {
+        let _ = decoder;
+        None
+    }
+
+    /// Why the decoder has given up on the stream, if it has: a gateway that
+    /// answered instead of passing frames on. The link counts as lost, and
+    /// may work when opened again.
+    fn ended(decoder: &Self::Decoder) -> Option<String> {
+        let _ = decoder;
         None
     }
 
@@ -85,7 +108,7 @@ enum Input {
     CmdClosed,
     /// The adapter went away.
     Gone(io::Error),
-    /// The adapter refused to start ([`Link::ended`]): opening it again
+    /// The adapter refused to start ([`Link::refused`]): opening it again
     /// would only be refused again.
     Ended(String),
 }
@@ -214,24 +237,42 @@ fn read_frames<L: Link>(
 ) {
     let mut decoder = L::Decoder::default();
     let mut buf = vec![0u8; L::READ_LEN];
+    // The frames the decoder held back for bytes that did not come;
+    // `false` once the worker is gone.
+    let idle = |decoder: &mut L::Decoder| -> bool {
+        let mut frames = Vec::new();
+        L::idle(decoder, &mut frames);
+        frames.is_empty() || input.send(Input::Rx(frames, now_ms())).is_ok()
+    };
+    let end = |decoder: &mut L::Decoder| {
+        let mut frames = Vec::new();
+        L::end(decoder, &mut frames);
+        if !frames.is_empty() {
+            let _ = input.send(Input::Rx(frames, now_ms()));
+        }
+    };
     while !stop.load(Ordering::Relaxed) {
         let n = match reader.read(&mut buf) {
             Ok(0) => {
+                end(&mut decoder);
                 let _ = input.send(Input::Gone(io::ErrorKind::UnexpectedEof.into()));
                 return;
             }
             Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e)
                 if matches!(
                     e.kind(),
-                    io::ErrorKind::TimedOut
-                        | io::ErrorKind::WouldBlock
-                        | io::ErrorKind::Interrupted
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
                 ) =>
             {
+                if !idle(&mut decoder) {
+                    return;
+                }
                 continue;
             }
             Err(e) => {
+                end(&mut decoder);
                 let _ = input.send(Input::Gone(e));
                 return;
             }
@@ -240,11 +281,15 @@ fn read_frames<L: Link>(
         let mut frames = Vec::new();
         L::decode(&mut decoder, &buf[..n], &mut frames);
         // First: nothing that came with a refusal is worth passing on.
-        if let Some(why) = L::ended(&decoder) {
+        if let Some(why) = L::refused(&decoder) {
             let _ = input.send(Input::Ended(why));
             return;
         }
         if !frames.is_empty() && input.send(Input::Rx(frames, when)).is_err() {
+            return;
+        }
+        if let Some(why) = L::ended(&decoder) {
+            let _ = input.send(Input::Gone(io::Error::other(why)));
             return;
         }
     }
@@ -526,5 +571,96 @@ impl<L: Link> Worker<L> {
         .map_err(|e| log::warn!("{}: closing: {e}", L::NAME))
         .is_ok();
         queued.is_ok() && closed && !tp_unfinished
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smallvec::SmallVec;
+
+    /// A link whose decoder holds every byte back until the adapter goes
+    /// quiet: one frame per byte, its data that byte.
+    struct Held;
+
+    impl Link for Held {
+        const NAME: &'static str = "held";
+        const FRAMES_PER_WRITE: usize = 1;
+        const READ_LEN: usize = 16;
+        type Decoder = Vec<u8>;
+
+        fn decode(decoder: &mut Vec<u8>, bytes: &[u8], _frames: &mut Vec<CanFrame>) {
+            decoder.extend_from_slice(bytes);
+        }
+
+        fn idle(decoder: &mut Vec<u8>, frames: &mut Vec<CanFrame>) {
+            frames.extend(decoder.drain(..).map(|b| CanFrame {
+                id: 1,
+                extended: true,
+                data: SmallVec::from_slice(&[b]),
+            }));
+        }
+
+        fn encode(_frames: &[CanFrame], _out: &mut Vec<u8>) {}
+    }
+
+    /// Reads that hand out `reads` one by one, then `last` for ever.
+    struct Script(
+        std::collections::VecDeque<io::Result<Vec<u8>>>,
+        io::ErrorKind,
+    );
+
+    impl Read for Script {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop_front() {
+                Some(Ok(b)) => {
+                    buf[..b.len()].copy_from_slice(&b);
+                    Ok(b.len())
+                }
+                Some(Err(e)) => Err(e),
+                None => {
+                    thread::sleep(Duration::from_millis(5));
+                    Err(self.1.into())
+                }
+            }
+        }
+    }
+
+    fn rx_data(input: &Input) -> Option<Vec<u8>> {
+        match input {
+            Input::Rx(frames, _) => Some(frames.iter().map(|f| f.data[0]).collect()),
+            _ => None,
+        }
+    }
+
+    /// What the decoder holds back comes out when a read times out, so a
+    /// quiet bus does not keep the last frame until the next one.
+    #[test]
+    fn a_read_timeout_lets_held_frames_out() {
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader = Script(vec![Ok(vec![7, 8])].into(), io::ErrorKind::WouldBlock);
+        let thread = {
+            let stop = stop.clone();
+            thread::spawn(move || read_frames::<Held>(Box::new(reader), &tx, &stop))
+        };
+        let got = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(rx_data(&got), Some(vec![7, 8]));
+        stop.store(true, Ordering::Relaxed);
+        thread.join().unwrap();
+    }
+
+    /// And when the stream ends or fails: before the adapter is gone.
+    #[test]
+    fn the_end_of_the_stream_lets_held_frames_out() {
+        for end in [Ok(vec![]), Err(io::ErrorKind::ConnectionReset.into())] {
+            let (tx, rx) = mpsc::channel();
+            let reader = Script(vec![Ok(vec![9]), end].into(), io::ErrorKind::WouldBlock);
+            read_frames::<Held>(Box::new(reader), &tx, &AtomicBool::new(false));
+            let got: Vec<Input> = rx.try_iter().collect();
+            assert_eq!(got.len(), 2);
+            assert_eq!(rx_data(&got[0]), Some(vec![9]));
+            assert!(matches!(got[1], Input::Gone(_)));
+        }
     }
 }

@@ -718,6 +718,7 @@ impl Device {
             Kind::UsbCanA => Some("canboat-usb-can-a"),
             Kind::Slcan => Some("canboat-slcan"),
             Kind::GsUsb => Some("canboat-gs-usb"),
+            Kind::Ebyte => Some("canboat-ebyte"),
             Kind::Candump => Some("canboat-candump"),
             _ => None,
         });
@@ -944,6 +945,16 @@ impl Device {
                 })?;
                 super::slcan::run(reader, writer, self.node_config(protocol), claim())?
             }
+            Kind::Ebyte => {
+                let (reader, writer) = crate::io::net::open_tcp(&self.address, self.tcp_port())
+                    .map_err(|e| {
+                        io::Error::new(
+                            e.kind(),
+                            format!("opening EByte gateway {}: {e}", self.address),
+                        )
+                    })?;
+                super::ebyte::run(reader, writer, self.node_config(protocol), claim())?
+            }
         })
     }
 
@@ -1023,6 +1034,9 @@ impl Device {
             Kind::Slcan => Box::new(raw_codec::Slcan::new(
                 self.bitrate.unwrap_or(NMEA_2000_BITRATE),
             )?),
+            Kind::Ebyte => Box::new(raw_codec::Ebyte::new(
+                self.bitrate.unwrap_or(NMEA_2000_BITRATE),
+            )),
             _ => return None,
         })
     }
@@ -1075,6 +1089,7 @@ impl Device {
                 ));
             }
             Kind::UsbCanA => self.usb_can_a_rw()?,
+            Kind::Ebyte => crate::io::net::open_tcp(&self.address, self.tcp_port())?,
             Kind::Actisense(ActisenseFormat::RawActisense) if !self.is_network() => {
                 crate::io::open_serial_rw(&self.address, self.serial_baud())?
             }
