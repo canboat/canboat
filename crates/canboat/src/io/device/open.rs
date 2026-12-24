@@ -534,6 +534,39 @@ impl Device {
                 describe_transports(transports)
             )));
         }
+        self.check_usb_selector()
+    }
+
+    /// Refuse a `usb` spelling that is malformed, or that names a device the
+    /// kind cannot drive, here and not on every retry of a supervised open.
+    #[cfg(feature = "raw-usb")]
+    fn check_usb_selector(&self) -> io::Result<()> {
+        let Some(selector) = crate::io::usb::Selector::parse(&self.address) else {
+            return Ok(());
+        };
+        let selector =
+            selector.map_err(|e| invalid(format!("{}: {}: {e}", self.kind, self.address)))?;
+        if self.kind == Kind::UsbCanA {
+            crate::io::ch34x::check(&selector)
+                .and_then(|()| crate::io::ch34x::check_baud(self.serial_baud()))
+                .map_err(|e| invalid(format!("{}: {}: {e}", self.kind, self.address)))?;
+        }
+        Ok(())
+    }
+
+    /// Without `raw-usb` nothing opens a `usb` address: say so here, and
+    /// not on every retry of a supervised open.
+    #[cfg(not(feature = "raw-usb"))]
+    fn check_usb_selector(&self) -> io::Result<()> {
+        if self.address == "usb" || self.address.starts_with("usb:") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "{}: opening it over USB needs canboat built with the raw-usb feature",
+                    self.kind
+                ),
+            ));
+        }
         Ok(())
     }
 
@@ -899,10 +932,7 @@ impl Device {
                 ));
             }
             Kind::UsbCanA => {
-                let (reader, writer) = super::usb_can_a::open_rw(&self.address, self.baud)
-                    .map_err(|e| {
-                        io::Error::new(e.kind(), format!("opening USB-CAN-A {}: {e}", self.address))
-                    })?;
+                let (reader, writer) = self.usb_can_a_rw()?;
                 super::usb_can_a::run(reader, writer, self.node_config(protocol), claim())?
             }
             Kind::Slcan => {
@@ -954,6 +984,24 @@ impl Device {
                 format!("opening CANalyst-II {}: {e}", self.address),
             )
         })
+    }
+
+    /// A USB-CAN-A's serial port, or its serial chip over USB.
+    fn usb_can_a_rw(&self) -> io::Result<crate::io::net::Pair> {
+        #[cfg(feature = "raw-usb")]
+        let usb = crate::io::usb::Selector::parse(&self.address)
+            .map(|selector| crate::io::ch34x::open_rw(&selector?, self.serial_baud()));
+        #[cfg(not(feature = "raw-usb"))]
+        let usb = (self.address == "usb" || self.address.starts_with("usb:")).then(|| {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "opening it over USB needs canboat built with the raw-usb feature",
+            ))
+        });
+        usb.unwrap_or_else(|| crate::io::open_serial_rw(&self.address, self.serial_baud()))
+            .map_err(|e| {
+                io::Error::new(e.kind(), format!("opening USB-CAN-A {}: {e}", self.address))
+            })
     }
 
     /// The codec [`open_raw`](Self::open_raw) runs: `None` for SocketCAN,
@@ -1026,7 +1074,7 @@ impl Device {
                     "a gs_usb adapter needs canboat built with the raw-usb feature",
                 ));
             }
-            Kind::UsbCanA => crate::io::open_serial_rw(&self.address, self.serial_baud())?,
+            Kind::UsbCanA => self.usb_can_a_rw()?,
             Kind::Actisense(ActisenseFormat::RawActisense) if !self.is_network() => {
                 crate::io::open_serial_rw(&self.address, self.serial_baud())?
             }
@@ -1204,6 +1252,47 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "raw-usb")]
+    #[test]
+    fn a_usb_selector_that_cannot_work_is_refused_up_front() {
+        let check = |kind, address| Device::new(kind, address).check(None);
+        let why = check(Kind::UsbCanA, "usb:0403:6001").expect_err("not a CH340");
+        assert_eq!(why.kind(), io::ErrorKind::InvalidInput);
+        assert!(why.to_string().contains("0403:6001"), "{why}");
+        assert!(check(Kind::UsbCanA, "usb:zz:7523").is_err());
+        assert!(check(Kind::UsbCanA, "usb:1a86:7523:x:y").is_err());
+        assert!(check(Kind::Canalyst, "usb:zz:0053").is_err());
+        // Whether one is attached is left to the open, which may retry.
+        assert!(check(Kind::UsbCanA, "usb").is_ok());
+        assert!(check(Kind::UsbCanA, "usb:1a86:7523").is_ok());
+        assert!(check(Kind::UsbCanA, "/dev/ttyUSB0").is_ok());
+        assert!(check(Kind::Canalyst, "usb:04d8:0053").is_ok());
+        // A speed the chip has none near would fail on every retry too.
+        let baud = |address, baud| Device::new(Kind::UsbCanA, address).baud(baud).check(None);
+        let why = baud("usb", 3_000_001).expect_err("too fast for a CH340");
+        assert_eq!(why.kind(), io::ErrorKind::InvalidInput);
+        assert!(why.to_string().contains("3000001"), "{why}");
+        assert!(baud("usb:1a86:7523", 45).is_err());
+        assert!(baud("usb", 2_000_000).is_ok());
+        assert!(baud("usb", 3_000_000).is_ok());
+        // A serial port's speed is its driver's business.
+        assert!(baud("/dev/ttyUSB0", 4_000_000).is_ok());
+    }
+
+    #[cfg(not(feature = "raw-usb"))]
+    #[test]
+    fn a_usb_address_without_raw_usb_is_refused_up_front() {
+        let check = |kind, address| Device::new(kind, address).check(None);
+        for address in ["usb", "usb:1a86:7523"] {
+            let why = check(Kind::UsbCanA, address).expect_err(address);
+            assert_eq!(why.kind(), io::ErrorKind::Unsupported, "{address}");
+            assert!(why.to_string().contains("raw-usb"), "{why}");
+        }
+        assert!(check(Kind::UsbCanA, "/dev/ttyUSB0").is_ok());
+        assert!(check(Kind::UsbCanA, "COM3").is_ok());
+        assert!(check(Kind::UsbCanA, "usb-can-a").is_ok());
+    }
+
     #[test]
     fn a_bit_rate_the_adapter_lacks_is_refused() {
         let why = Device::new(Kind::UsbCanA, "/dev/ttyUSB0")
@@ -1212,18 +1301,24 @@ mod tests {
             .expect_err("refused")
             .to_string();
         assert!(why.contains("300000") && why.contains("250000"), "{why}");
-        assert!(
-            Device::new(Kind::Canalyst, "usb")
-                .bitrate(500_000)
-                .check(None)
-                .is_ok()
+        // A rate it runs at passes the bit-rate check; without raw-usb the
+        // usb address is then refused, which is a different error.
+        let runs_at = Device::new(Kind::Canalyst, "usb")
+            .bitrate(500_000)
+            .check(None);
+        #[cfg(feature = "raw-usb")]
+        assert!(runs_at.is_ok(), "{runs_at:?}");
+        #[cfg(not(feature = "raw-usb"))]
+        assert_eq!(
+            runs_at.expect_err("usb needs raw-usb").kind(),
+            io::ErrorKind::Unsupported
         );
-        assert!(
-            Device::new(Kind::Canalyst, "usb")
-                .bitrate(300_000)
-                .check(None)
-                .is_err()
-        );
+        let why = Device::new(Kind::Canalyst, "usb")
+            .bitrate(300_000)
+            .check(None)
+            .expect_err("refused")
+            .to_string();
+        assert!(why.contains("300000"), "{why}");
         assert!(
             Device::new(Kind::SocketCan, "can0")
                 .bitrate(300_000)

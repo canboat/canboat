@@ -67,7 +67,7 @@ Each program is described in [doc/programs.md](./doc/programs.md) and
 | [doc/using.md](./doc/using.md) | Worked examples, from decoding a capture to writing to the bus; [doc/c/using.md](./doc/c/using.md) with the C programs |
 | [doc/programs.md](./doc/programs.md) | The `canboat` binary and each of its subcommands, and which C program does the same |
 | [doc/c/programs.md](./doc/c/programs.md) | Each C program and helper script, with its options |
-| [doc/gateways.md](./doc/gateways.md) | The supported gateways and CAN adapters: `--kind` and `--data-format`, what each reads and writes, J1939 and 11-bit, device notes, the NGT-1's driver, the AOS simulator, the CANalyst-II on Windows, the transmit and receive PGN lists and `--rx-filter` |
+| [doc/gateways.md](./doc/gateways.md) | The supported gateways and CAN adapters: `--kind` and `--data-format`, what each reads and writes, J1939 and 11-bit, device notes, the NGT-1's driver, the AOS simulator, the WinUSB driver on Windows, the transmit and receive PGN lists and `--rx-filter` |
 | [doc/server.md](./doc/server.md) | `canboat server`: its ports, running it as a service, the device quirks, a capture as a live bus (`--replay`), performance |
 | [doc/file-formats.md](./doc/file-formats.md) | The capture formats `analyzer` and `canboat convert` read |
 | [doc/definitions.md](./doc/definitions.md) | Using the XML and JSON definitions in your own project, and writing a decoder |

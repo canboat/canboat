@@ -3,7 +3,7 @@
 //! Waveshare USB-CAN-A device: a full NMEA 2000 or J1939 node on the
 //! adapter ([`super::can_link`]), as on a CANalyst-II, its frames in the
 //! 20-byte packets of [`crate::engine::codec::usb_can_a`] over the
-//! adapter's serial port (see [`open_rw`]).
+//! adapter's serial port, or its serial chip over USB.
 
 use std::io::{self, Read, Write};
 use std::sync::Arc;
@@ -17,8 +17,6 @@ use crate::engine::codec::usb_can_a::{FRAME_LEN, Frames, bitrates, config_packet
 use super::DeviceHandle;
 use super::can_link::{self, Link};
 use super::iso11783_node::Config;
-
-pub use crate::engine::codec::usb_can_a::BAUD;
 
 /// How long the adapter is given to take a new configuration.
 const SETTLE: Duration = Duration::from_millis(100);
@@ -53,15 +51,6 @@ impl Link for UsbCanA {
             encode_frame(f, out);
         }
     }
-}
-
-/// Open the adapter's serial port, at [`BAUD`] unless `baud` names another
-/// speed (one the adapter was switched to).
-pub fn open_rw(
-    path: &str,
-    baud: Option<u32>,
-) -> io::Result<(Box<dyn Read + Send>, Box<dyn Write + Send>)> {
-    crate::io::open_serial_rw(path, baud.unwrap_or(BAUD))
 }
 
 /// Configure the adapter for `config.bitrate` and `config.protocol`, and run
