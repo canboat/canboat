@@ -14,6 +14,7 @@
 //! application's commands from one queue, so it sleeps until there is
 //! something to do or a timer is due.
 
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -21,7 +22,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::codec::raw_can::CanFrame;
+use crate::engine::format::iso11783_decompose;
 use crate::engine::frame::RawFrame;
+use crate::engine::iso_tp::{PGN_TP_CM, PGN_TP_DT};
 use crate::engine::{ADDR_GLOBAL, BusProtocol, Reassembler};
 use crate::io::address_claim::ClaimState;
 
@@ -29,6 +32,7 @@ use super::iso11783_node::{
     Bus, Config, LinkStats, LoadSample, MAX_POLL_MS, NmeaDevice, TxBuffer, dispatch_cmd,
     format_iso, handle_frame, now_ms,
 };
+use super::pace::Pace;
 use super::socketcan::CLAIM_UNCLAIMED;
 use super::{DeviceFailure, DeviceHandle, WriterCmd, from_parts};
 
@@ -38,11 +42,14 @@ pub(crate) trait Link: Send + 'static {
     const NAME: &'static str;
     /// Frames written at once at most.
     const FRAMES_PER_WRITE: usize;
-    /// The least time from one write to the next on a bus at `bitrate`, for
-    /// an adapter that loses frames written faster than it sends them.
-    fn write_gap(_bitrate: u32) -> Duration {
-        Duration::ZERO
-    }
+    /// For an adapter that loses frames written faster than it sends them,
+    /// how much time on the bus it may hold: see [`Pace`].
+    const AHEAD: Option<Duration> = None;
+    /// The least time such an adapter needs for a frame, however short its
+    /// time on the bus.
+    const LEAST: Duration = Duration::ZERO;
+    /// The time the adapter needs for a frame besides that on the bus.
+    const OWN_TIME: Duration = Duration::ZERO;
     /// Bytes read at once.
     const READ_LEN: usize;
 
@@ -348,14 +355,47 @@ impl<L: Link> Drop for Output<L> {
     }
 }
 
+/// The most inputs taken before the next write.
+const MAX_INPUTS: usize = 1000;
+
+/// The most commands that wait to be sent: some 10 s of a full bus at 250
+/// kbit/s. An application that keeps sending more than the bus takes loses
+/// the rest, rather than have it arrive ever later.
+const MAX_PENDING: usize = 16_384;
+
+/// The next input, or a timeout once a write may be `due`, but at most 2 ms:
+/// what comes in is not kept waiting. A sleep, as the timeout of a channel
+/// lasts up to 16 ms on Windows.
+fn next_or_sleep(
+    input: &mpsc::Receiver<Input>,
+    due: Duration,
+) -> Result<Input, mpsc::RecvTimeoutError> {
+    input.try_recv().map_err(|e| match e {
+        mpsc::TryRecvError::Disconnected => mpsc::RecvTimeoutError::Disconnected,
+        mpsc::TryRecvError::Empty => {
+            if !due.is_zero() {
+                thread::sleep(due.min(Duration::from_millis(2)));
+            }
+            mpsc::RecvTimeoutError::Timeout
+        }
+    })
+}
+
 struct Worker<L: Link> {
     writer: Output<L>,
-    /// When the last write was, and the least time to the next one
-    /// ([`Link::write_gap`]).
-    last_write: Option<Instant>,
-    write_gap: Duration,
+    pace: Pace,
     node: NmeaDevice,
     tx_buf: TxBuffer,
+    /// Commands that wait until `tx_buf`, which drops what does not fit, is
+    /// empty.
+    pending: VecDeque<WriterCmd>,
+    /// How many did not fit there either since it was last half empty.
+    refused: u64,
+    /// The source of the ISO TP broadcast that the last frame written is of,
+    /// while the adapter may still hold that frame.
+    broadcast: Option<u8>,
+    /// Who else asked to close while the last frames were written.
+    closers: Vec<mpsc::Sender<bool>>,
     reasm: Reassembler,
     frames_tx: mpsc::Sender<RawFrame>,
     counters: Arc<Counters>,
@@ -376,10 +416,14 @@ impl<L: Link> Worker<L> {
         };
         Self {
             writer,
-            last_write: None,
-            write_gap: L::write_gap(config.bitrate),
+            pace: Pace::new(config.bitrate, L::AHEAD.unwrap_or_default())
+                .a_frame_takes(L::LEAST, L::OWN_TIME),
             node: NmeaDevice::new(config, Box::new(stats)),
             tx_buf: TxBuffer::with_protocol(config.protocol),
+            pending: VecDeque::new(),
+            refused: 0,
+            broadcast: None,
+            closers: Vec::new(),
             reasm: Reassembler::new(),
             frames_tx,
             counters,
@@ -415,13 +459,9 @@ impl<L: Link> Worker<L> {
         }
         loop {
             let now = now_ms();
+            self.follow_broadcast(now, Instant::now());
             self.tx_buf.poll_tp(now);
-            if let Err(e) = self.write_queued() {
-                return Err(Stop::Lost(format!(
-                    "{}: writing to the adapter: {e}",
-                    L::NAME
-                )));
-            }
+            let due = self.write_due().map_err(Self::write_failed)?;
             let claim = &self.node.claim;
             let mut wait = if claim.is_timing() && claim.deadline() > now {
                 claim.deadline() - now
@@ -430,34 +470,61 @@ impl<L: Link> Worker<L> {
             } else {
                 MAX_POLL_MS
             };
-            if let Some(at) = self.tx_buf.tp.next_deadline() {
+            if let Some(at) = self.tx_buf.next_tp_deadline() {
                 wait = wait.min(at.saturating_sub(now));
             }
-            match input.recv_timeout(Duration::from_millis(wait.min(MAX_POLL_MS))) {
-                Ok(Input::Rx(frames, when)) => {
-                    last_frame = now_ms();
-                    self.receive(config, frames, when);
-                }
-                Ok(Input::Cmd(WriterCmd::Shutdown(done))) => {
-                    let flushed = self.shutdown();
-                    if let Some(done) = done {
-                        let _ = done.send(flushed);
+            let mut got = match due {
+                None => input.recv_timeout(Duration::from_millis(wait.min(MAX_POLL_MS))),
+                Some(due) => next_or_sleep(input, due),
+            };
+            // All that waits, before the next write: frames of others among
+            // the commands of a burst count for when that may be.
+            for taken in 1.. {
+                match got {
+                    Ok(Input::Rx(frames, when)) => {
+                        last_frame = now_ms();
+                        self.receive(config, frames, when);
                     }
-                    return Ok(());
+                    Ok(Input::Cmd(WriterCmd::Shutdown(done))) => {
+                        let flushed = self.shutdown(input);
+                        // Those that came with the last write, too.
+                        while let Ok(next) = input.try_recv() {
+                            if let Input::Cmd(WriterCmd::Shutdown(done)) = next {
+                                self.closers.extend(done);
+                            }
+                        }
+                        for done in done.into_iter().chain(self.closers.drain(..)) {
+                            let _ = done.send(flushed);
+                        }
+                        return Ok(());
+                    }
+                    Ok(Input::Cmd(cmd)) => self.hold(cmd),
+                    Ok(Input::Gone(e)) => {
+                        return Err(Stop::Lost(format!(
+                            "{}: the adapter went away: {e}",
+                            L::NAME
+                        )));
+                    }
+                    Ok(Input::Ended(why)) => {
+                        return Err(Stop::Failed(format!("{}: {why}", L::NAME)));
+                    }
+                    Ok(Input::CmdClosed) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        // The adapter is closed after this.
+                        return self
+                            .write_all_queued(input)
+                            .and_then(|()| self.wait_until_sent(input))
+                            .map_err(Self::write_failed);
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
-                Ok(Input::Cmd(cmd)) => {
-                    let (mut bus, node) = self.bus();
-                    dispatch_cmd(&mut bus, node, cmd);
+                // Not after taking the next one: that would be lost.
+                if taken == MAX_INPUTS {
+                    break;
                 }
-                Ok(Input::Gone(e)) => {
-                    return Err(Stop::Lost(format!(
-                        "{}: the adapter went away: {e}",
-                        L::NAME
-                    )));
+                match input.try_recv() {
+                    Ok(next) => got = Ok(next),
+                    Err(_) => break,
                 }
-                Ok(Input::Ended(why)) => return Err(Stop::Failed(format!("{}: {why}", L::NAME))),
-                Ok(Input::CmdClosed) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if timeout_ms > 0 && now_ms().saturating_sub(last_frame) >= timeout_ms {
                 return Err(Stop::Lost(format!(
@@ -477,6 +544,7 @@ impl<L: Link> Worker<L> {
     }
 
     fn receive(&mut self, config: &Config, frames: Vec<CanFrame>, when: u64) {
+        self.pace.others(&frames, Instant::now());
         for f in frames {
             Counters::count(
                 &self.counters.rx_bytes,
@@ -514,40 +582,144 @@ impl<L: Link> Worker<L> {
         }
     }
 
-    /// Write everything queued, [`Link::FRAMES_PER_WRITE`] frames at a
-    /// time, [`Link::write_gap`] apart.
-    fn write_queued(&mut self) -> io::Result<()> {
+    /// Let `cmd` wait for its turn, if there is room.
+    fn hold(&mut self, mut cmd: WriterCmd) {
+        // From our address is from us, whatever that is when it goes out.
+        if let WriterCmd::Frame(f) = &mut cmd
+            && self.node.claim.send_address() == Some(f.src)
+        {
+            f.src = 0;
+        }
+        if self.refused > 0 && self.pending.len() <= MAX_PENDING / 2 {
+            log::warn!(
+                "{}: sending all again; {} messages were dropped",
+                L::NAME,
+                self.refused
+            );
+            self.refused = 0;
+        }
+        // Once full, until half of it has gone: one gap rather than many.
+        if self.refused == 0 && self.pending.len() < MAX_PENDING {
+            self.pending.push_back(cmd);
+            return;
+        }
+        if self.refused == 0 {
+            log::error!(
+                "{}: {MAX_PENDING} messages wait for the bus, dropping what comes next",
+                L::NAME
+            );
+        }
+        self.refused += 1;
+    }
+
+    fn write_failed(e: io::Error) -> Stop {
+        Stop::Lost(format!("{}: writing to the adapter: {e}", L::NAME))
+    }
+
+    /// Write the next [`Link::FRAMES_PER_WRITE`] of the frames queued, unless
+    /// it is too early for them by [`Link::AHEAD`]. How long to wait before
+    /// the next call, `None` when nothing is queued.
+    fn write_due(&mut self) -> io::Result<Option<Duration>> {
+        while self.tx_buf.is_empty() {
+            let Some(cmd) = self.pending.pop_front() else {
+                return Ok(None);
+            };
+            let (mut bus, node) = self.bus();
+            dispatch_cmd(&mut bus, node, cmd);
+        }
+        let n = self.tx_buf.queue.len().min(L::FRAMES_PER_WRITE);
+        let batch: Vec<CanFrame> = self
+            .tx_buf
+            .queue
+            .iter()
+            .take(n)
+            .map(|f| CanFrame {
+                id: f.id,
+                extended: !f.standard,
+                data: f.data.iter().copied().collect(),
+            })
+            .collect();
+        if L::AHEAD.is_some() {
+            let wait = self.pace.wait(Instant::now());
+            if !wait.is_zero() {
+                return Ok(Some(wait));
+            }
+        }
         let mut out = Vec::new();
-        while !self.tx_buf.is_empty() {
-            let n = self.tx_buf.queue.len().min(L::FRAMES_PER_WRITE);
-            let batch: Vec<CanFrame> = self
-                .tx_buf
-                .queue
-                .iter()
-                .take(n)
-                .map(|f| CanFrame {
-                    id: f.id,
-                    extended: !f.standard,
-                    data: f.data.iter().copied().collect(),
-                })
-                .collect();
-            out.clear();
-            L::encode(&batch, &mut out);
-            if let Some(last) = self.last_write {
-                let next = last + self.write_gap;
-                let now = Instant::now();
-                if next > now {
-                    thread::sleep(next - now);
+        L::encode(&batch, &mut out);
+        self.writer.write(&out)?;
+        if L::AHEAD.is_some() {
+            // From now: a pause before the write gave the adapter no time.
+            self.pace.wrote(&batch, Instant::now());
+        }
+        let left = self.pace.left(Instant::now()).as_micros().div_ceil(1000);
+        let sent = now_ms() + left as u64;
+        for _ in 0..n {
+            let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
+            Counters::count(&self.counters.tx_bytes, &self.counters.tx_packets, len);
+            self.tx_buf.pop_sent(sent);
+        }
+        self.broadcast = batch.last().and_then(|f| match iso11783_decompose(f.id) {
+            (_, PGN_TP_CM | PGN_TP_DT, src, ADDR_GLOBAL) if f.extended => Some(src),
+            _ => None,
+        });
+        self.progress.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(Some(Duration::ZERO))
+    }
+
+    /// Frames of others may hold up the last packet of an ISO TP broadcast
+    /// in the adapter: the gap to the next one runs from when it is out.
+    /// `at` is `now`, on the clock of the pace.
+    fn follow_broadcast(&mut self, now: u64, at: Instant) {
+        let Some(src) = self.broadcast else { return };
+        let left = self.pace.left(at);
+        if left.is_zero() {
+            self.broadcast = None;
+        } else {
+            let out = now + left.as_micros().div_ceil(1000) as u64;
+            self.tx_buf.tp.sent(out, src, ADDR_GLOBAL);
+        }
+    }
+
+    /// Write everything queued.
+    fn write_all_queued(&mut self, input: &mpsc::Receiver<Input>) -> io::Result<()> {
+        while let Some(due) = self.write_due()? {
+            self.pass_closing(input, due)?;
+        }
+        Ok(())
+    }
+
+    /// Wait until the adapter has sent all that was written.
+    fn wait_until_sent(&mut self, input: &mpsc::Receiver<Input>) -> io::Result<()> {
+        loop {
+            // First what has come in: it may take longer for that.
+            self.pass_closing(input, Duration::ZERO)?;
+            let left = self.pace.left(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            self.pass_closing(input, left)?;
+        }
+    }
+
+    /// Wait for `due`, or less, while closing. What comes in only counts for
+    /// the pace.
+    fn pass_closing(&mut self, input: &mpsc::Receiver<Input>, due: Duration) -> io::Result<()> {
+        for taken in 0..MAX_INPUTS {
+            // What else waits is taken without waiting again.
+            let wait = if taken == 0 { due } else { Duration::ZERO };
+            match next_or_sleep(input, wait) {
+                Ok(Input::Rx(frames, _)) => self.pace.others(&frames, Instant::now()),
+                Ok(Input::Gone(e)) => return Err(e),
+                Ok(Input::Ended(why)) => return Err(io::Error::other(why)),
+                Ok(Input::Cmd(WriterCmd::Shutdown(done))) => self.closers.extend(done),
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    thread::sleep(wait);
+                    break;
                 }
             }
-            self.writer.write(&out)?;
-            self.last_write = Some(Instant::now());
-            for _ in 0..n {
-                let len = self.tx_buf.queue.front().map_or(0, |f| f.data.len());
-                Counters::count(&self.counters.tx_bytes, &self.counters.tx_packets, len);
-                self.tx_buf.pop_sent();
-            }
-            self.progress.fetch_add(n as u64, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -555,17 +727,22 @@ impl<L: Link> Worker<L> {
     /// Send what is queued and leave the bus (with the link's
     /// [`Link::shutdown_bytes`], or else by dropping the writer). Whether
     /// nothing was left behind.
-    fn shutdown(&mut self) -> bool {
-        // An ISO TP transfer still running is not waited for; abort the
-        // RTS/CTS ones so their receivers know.
+    fn shutdown(&mut self, input: &mpsc::Receiver<Input>) -> bool {
+        let mut queued = self.write_all_queued(input);
+        // An ISO TP transfer still running, perhaps begun just now, is not
+        // waited for; abort the RTS/CTS ones so their receivers know.
         let tp_unfinished = !self.tx_buf.tp.is_idle();
         if tp_unfinished {
             log::warn!("{}: leaving with an ISO TP transfer unfinished", L::NAME);
             for f in self.tx_buf.tp.abort_all() {
                 self.tx_buf.push_frame(&f);
             }
+            queued = queued.and_then(|()| self.write_all_queued(input));
         }
-        let queued = self.write_queued();
+        if L::AHEAD.is_some() {
+            // An slcan adapter told to close drops what it still holds.
+            queued = queued.and_then(|()| self.wait_until_sent(input));
+        }
         let last = L::shutdown_bytes();
         let closed = if last.is_empty() {
             self.writer.close()
@@ -628,6 +805,181 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A link that is written to by the time, and closed with a 0.
+    struct Paced;
+
+    impl Link for Paced {
+        const NAME: &'static str = "paced";
+        const FRAMES_PER_WRITE: usize = 1;
+        const AHEAD: Option<Duration> = Some(Duration::from_millis(2));
+        const READ_LEN: usize = 16;
+        const CLOSE: &'static [u8] = &[0];
+        type Decoder = ();
+
+        fn decode(_: &mut (), _bytes: &[u8], _frames: &mut Vec<CanFrame>) {}
+
+        fn encode(frames: &[CanFrame], out: &mut Vec<u8>) {
+            out.extend(frames.iter().map(|f| f.data[0]));
+        }
+    }
+
+    /// The gap to the next packet of a broadcast runs from when the adapter
+    /// has sent the one before, also when others hold that up.
+    #[test]
+    fn a_broadcast_waits_for_a_packet_that_is_held_up() {
+        let config = Config {
+            bitrate: 10_000,
+            protocol: BusProtocol::J1939,
+            ..Config::default()
+        };
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let long = RawFrame::new(None, 6, 65280, 7, ADDR_GLOBAL, [1; 20]);
+        let (mut bus, node) = worker.bus();
+        dispatch_cmd(&mut bus, node, WriterCmd::Frame(long));
+        // Some 14 ms each.
+        let frame = CanFrame {
+            id: 1,
+            extended: true,
+            data: SmallVec::from_slice(&[0x55; 8]),
+        };
+        let (begin, now) = (Instant::now(), now_ms());
+        worker.pace.wrote(std::slice::from_ref(&frame), begin);
+        worker.tx_buf.pop_sent(now);
+        worker.broadcast = Some(7);
+        let before = worker.tx_buf.next_tp_deadline().unwrap();
+        let later = begin + Duration::from_millis(12);
+        worker.pace.others(&[frame], later);
+        worker.follow_broadcast(now + 12, later);
+        let after = worker.tx_buf.next_tp_deadline().unwrap();
+        assert!(after >= before + 20, "{before} {after}");
+        // Once it is out the gap stays as it is.
+        worker.follow_broadcast(now + 1000, begin + Duration::from_secs(1));
+        assert_eq!(worker.broadcast, None);
+        assert_eq!(worker.tx_buf.next_tp_deadline(), Some(after));
+    }
+
+    /// The application may name the node's address as the source: a message
+    /// that waits goes out as the node, wherever that has moved to.
+    #[test]
+    fn a_waiting_message_of_the_node_moves_with_it() {
+        let config = Config::default();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let (mut bus, node) = worker.bus();
+        node.start(&mut bus);
+        for _ in 0..2 {
+            while !bus.tx_buf.is_empty() {
+                bus.tx_buf.pop_sent(now_ms());
+            }
+            // The claim's time starts with the first of these.
+            node.tick(&mut bus, now_ms());
+            let deadline = node.claim.deadline();
+            node.tick(&mut bus, deadline);
+        }
+        let own = worker.node.claim.send_address().unwrap();
+        for src in [own, own + 1] {
+            worker.hold(WriterCmd::Frame(RawFrame::new(
+                None, 6, 61184, src, 40, [1; 8],
+            )));
+        }
+        let sources: Vec<u8> = worker
+            .pending
+            .iter()
+            .map(|cmd| match cmd {
+                WriterCmd::Frame(f) => f.src,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(sources, [0, own + 1]);
+    }
+
+    /// More than the bus takes does not pile up for ever, and sending starts
+    /// again once there is room.
+    #[test]
+    fn a_backlog_has_an_end() {
+        let config = Config::default();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let cmd = || WriterCmd::Frame(RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
+        for _ in 0..MAX_PENDING + 10 {
+            worker.hold(cmd());
+        }
+        assert_eq!((worker.pending.len(), worker.refused), (MAX_PENDING, 10));
+        worker.pending.pop_front();
+        worker.hold(cmd());
+        assert_eq!(worker.refused, 11, "not until half of it has gone");
+        worker.pending.truncate(MAX_PENDING / 2);
+        worker.hold(cmd());
+        assert_eq!(worker.pending.len(), MAX_PENDING / 2 + 1);
+        assert_eq!(worker.refused, 0);
+    }
+
+    /// The adapter still sends the last frame when the close begins: one
+    /// that goes away then has not sent it, and frames of others hold it up.
+    #[test]
+    fn the_last_frame_is_waited_for_with_an_ear_to_the_bus() {
+        let config = Config {
+            bitrate: 10_000,
+            protocol: BusProtocol::J1939,
+            ..Config::default()
+        };
+        let other = CanFrame {
+            id: 1,
+            extended: true,
+            data: SmallVec::from_slice(&[0x55; 8]),
+        };
+        // A full frame takes some 14 ms at this bit rate.
+        let wait = |meanwhile: Option<Input>| {
+            let (frames_tx, _frames_rx) = mpsc::channel();
+            let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+            let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+            worker
+                .tx_buf
+                .push_frame(&RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
+            let (tx, rx) = mpsc::channel();
+            let begin = Instant::now();
+            worker.write_all_queued(&rx).unwrap();
+            thread::sleep(Duration::from_millis(5));
+            if let Some(input) = meanwhile {
+                tx.send(input).unwrap();
+            }
+            (worker.wait_until_sent(&rx).is_ok(), begin.elapsed())
+        };
+        let (sent, alone) = wait(None);
+        assert!(sent && alone >= Duration::from_millis(12), "{alone:?}");
+        // The other's frame counts for the time since the write, at most.
+        let (sent, shared) = wait(Some(Input::Rx(vec![other], 0)));
+        assert!(sent && shared >= Duration::from_millis(17), "{shared:?}");
+        let gone = Input::Gone(io::ErrorKind::BrokenPipe.into());
+        assert!(!wait(Some(gone)).0);
+    }
+
+    /// So it is when nobody can send any more, and nobody asked to close.
+    #[test]
+    fn the_last_frame_is_waited_for_without_senders() {
+        let config = Config {
+            bitrate: 10_000,
+            protocol: BusProtocol::J1939,
+            no_claim: true,
+            ..Config::default()
+        };
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let frame = RawFrame::new(None, 6, 61184, 7, 200, [1; 8]);
+        let (tx, rx) = mpsc::channel();
+        tx.send(Input::Cmd(WriterCmd::Frame(frame))).unwrap();
+        tx.send(Input::CmdClosed).unwrap();
+        let begin = Instant::now();
+        assert!(worker.run(&config, &rx, &AtomicU8::new(0)).is_ok());
+        let took = begin.elapsed();
+        assert!(took >= Duration::from_millis(12), "{took:?}");
     }
 
     fn rx_data(input: &Input) -> Option<Vec<u8>> {

@@ -26,14 +26,15 @@ struct UsbCanA;
 impl Link for UsbCanA {
     const NAME: &'static str = "usb-can-a";
     // The adapter loses frames written faster than it sends them, so they
-    // go one at a time; see `write_gap`.
+    // go one at a time; see `AHEAD`.
     const FRAMES_PER_WRITE: usize = 1;
     const READ_LEN: usize = 64 * FRAME_LEN;
     type Decoder = Frames;
 
-    fn write_gap(bitrate: u32) -> Duration {
-        crate::engine::codec::usb_can_a::write_gap(bitrate)
-    }
+    /// It holds next to nothing: with 0.3 ms ahead it lost frames.
+    const AHEAD: Option<Duration> = Some(Duration::ZERO);
+    /// Without it, it lost 1 of 5,000 frames at 500 kbit/s and 15 at 1 Mbit/s.
+    const LEAST: Duration = Duration::from_micros(500);
 
     fn decode(decoder: &mut Frames, bytes: &[u8], frames: &mut Vec<CanFrame>) {
         let skipped = decoder.skipped;
@@ -84,8 +85,8 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
     use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, mpsc};
 
     use crate::engine::format::{iso11783_compose, iso11783_decompose};
     use crate::engine::frame::RawFrame;
@@ -239,6 +240,136 @@ mod tests {
         assert_eq!(&sent[0].4[2..], &data[..6]);
     }
 
+    /// The application may send faster than the bus takes the frames, and
+    /// more than the node's own queue holds: they wait, and none is lost.
+    #[test]
+    fn a_burst_waits_for_the_bus() {
+        const COUNT: usize = 1500;
+        let adapter = Adapter::default();
+        let claim = Arc::new(AtomicU8::new(CLAIM_UNCLAIMED));
+        let config = Config {
+            address: 77,
+            unique: 1234,
+            heartbeat_ms: 0,
+            bitrate: 1_000_000,
+            ..Config::default()
+        };
+        let handle = run(
+            Box::new(Feed(Default::default())),
+            Box::new(adapter.clone()),
+            config,
+            claim.clone(),
+        )
+        .unwrap();
+        wait_for_claim(&claim, 77);
+        for i in 0..COUNT {
+            let data = [i as u8, (i >> 8) as u8];
+            handle
+                .send_frame(RawFrame::new(None, 6, 61184, 0, 200, data))
+                .unwrap();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let sent = loop {
+            let mut frames = adapter.written().1;
+            frames.retain(|f| f.1 == 61184);
+            if frames.len() >= COUNT || std::time::Instant::now() > deadline {
+                break frames;
+            }
+            thread::sleep(Duration::from_millis(100));
+        };
+        handle.join();
+        let order: Vec<usize> = sent
+            .iter()
+            .map(|f| usize::from(f.4[0]) | usize::from(f.4[1]) << 8)
+            .collect();
+        let missing: Vec<usize> = (0..COUNT).filter(|i| !order.contains(i)).collect();
+        assert!(missing.is_empty(), "{missing:?} of {COUNT}");
+        assert!(order.is_sorted());
+    }
+
+    /// Who closes while another close still writes the last frames hears of
+    /// it when they are written, not before.
+    #[test]
+    fn a_second_close_waits_for_the_first() {
+        const COUNT: usize = 400;
+        let adapter = Adapter::default();
+        let claim = Arc::new(AtomicU8::new(CLAIM_UNCLAIMED));
+        let config = Config {
+            address: 77,
+            unique: 1234,
+            heartbeat_ms: 0,
+            ..Config::default()
+        };
+        let handle = run(
+            Box::new(Feed(Default::default())),
+            Box::new(adapter.clone()),
+            config,
+            claim.clone(),
+        )
+        .unwrap();
+        wait_for_claim(&claim, 77);
+        // No write gets through until everything is queued.
+        let held = adapter.written.lock().unwrap();
+        for _ in 0..COUNT {
+            handle
+                .send_frame(RawFrame::new(None, 6, 61184, 0, 200, [1; 8]))
+                .unwrap();
+        }
+        let closes = [(); 2].map(|()| ask_to_close(&handle));
+        drop(held);
+        for done in closes {
+            assert_eq!(done.recv_timeout(Duration::from_secs(20)), Ok(true));
+            let mut sent = adapter.written().1;
+            sent.retain(|f| f.1 == 61184);
+            assert_eq!(sent.len(), COUNT);
+        }
+    }
+
+    /// Queue a close; what it returns gets the outcome.
+    fn ask_to_close(handle: &DeviceHandle) -> mpsc::Receiver<bool> {
+        let (done, outcome) = mpsc::channel();
+        let close = super::super::WriterCmd::Shutdown(Some(done));
+        handle.cmd_tx.send(close).unwrap();
+        outcome
+    }
+
+    /// A long message still waiting for its turn at the close is not taken
+    /// for sent.
+    #[test]
+    fn a_close_that_cuts_off_a_long_message_is_not_confirmed() {
+        let adapter = Adapter::default();
+        let claim = Arc::new(AtomicU8::new(CLAIM_UNCLAIMED));
+        let config = Config {
+            address: 77,
+            unique: 1234,
+            heartbeat_ms: 0,
+            protocol: BusProtocol::J1939,
+            ..Config::default()
+        };
+        let handle = run(
+            Box::new(Feed(Default::default())),
+            Box::new(adapter.clone()),
+            config,
+            claim.clone(),
+        )
+        .unwrap();
+        wait_for_claim(&claim, 77);
+        // Short ones first, and no write gets through until all is queued: the
+        // long one waits when the close comes.
+        let held = adapter.written.lock().unwrap();
+        for _ in 0..50 {
+            handle
+                .send_frame(RawFrame::new(None, 6, 61184, 0, 200, [1; 8]))
+                .unwrap();
+        }
+        handle
+            .send_frame(RawFrame::new(None, 6, 65260, 0, 255, [2; 20]))
+            .unwrap();
+        let done = ask_to_close(&handle);
+        drop(held);
+        assert_eq!(done.recv_timeout(Duration::from_secs(20)), Ok(false));
+    }
+
     /// A J1939-14 bus at 500 kbit/s: a long message goes out over ISO TP.
     #[test]
     fn a_long_j1939_message_goes_out_over_iso_tp() {
@@ -282,13 +413,6 @@ mod tests {
         assert_eq!(config[3], 0x03, "500 kbit/s");
         let bam = frames.iter().find(|f| f.1 == iso_tp::PGN_TP_CM).unwrap();
         assert_eq!(bam.4[..4], [32, 20, 0, 3]);
-    }
-
-    #[test]
-    fn frames_go_out_a_frame_time_apart() {
-        assert_eq!(UsbCanA::write_gap(250_000), Duration::from_micros(700));
-        assert_eq!(UsbCanA::write_gap(500_000), Duration::from_micros(700));
-        assert_eq!(UsbCanA::write_gap(125_000), Duration::from_micros(1400));
     }
 
     #[test]

@@ -177,16 +177,20 @@ mod imp {
     /// (the frame stays queued, retried on the next wakeup).
     /// Write out everything in the TX ring, for a close. Gives up after
     /// [`super::super::CLOSE_TIMEOUT`] without a frame going out; returns
-    /// whether the ring emptied.
+    /// whether every frame went out.
     ///
     /// Each frame written bumps `progress`, which the closer watches: a
     /// backlog longer than the timeout keeps the close waiting.
     fn flush_tx(sock: &CanSocket, tx_buf: &mut TxBuffer, progress: &AtomicU64) -> bool {
         let mut last_progress = std::time::Instant::now();
+        let mut lost = false;
         while !tx_buf.queue.is_empty() {
+            let queued = tx_buf.queue.len();
             if tx_drain_one(sock, tx_buf) {
                 progress.fetch_add(1, Ordering::Relaxed);
                 last_progress = std::time::Instant::now();
+            } else if tx_buf.queue.len() < queued {
+                lost = true;
             } else if last_progress.elapsed() >= crate::io::device::CLOSE_TIMEOUT {
                 log::warn!(
                     "socketcan: closing with {} frames unsent",
@@ -197,7 +201,7 @@ mod imp {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
         }
-        true
+        !lost
     }
 
     fn tx_drain_one(sock: &CanSocket, tx_buf: &mut TxBuffer) -> bool {
@@ -206,12 +210,12 @@ mod imp {
         };
         let Some(frame) = can_frame(frame) else {
             log::error!("could not build CAN frame for id {:#x}", frame.id);
-            tx_buf.pop_sent();
+            tx_buf.pop_dropped();
             return false;
         };
         match sock.write_frame(&frame) {
             Ok(()) => {
-                tx_buf.pop_sent();
+                tx_buf.pop_sent(now_ms());
                 true
             }
             Err(e)
@@ -222,7 +226,7 @@ mod imp {
             }
             Err(e) => {
                 log::error!("write to CAN: {e} (dropping frame)");
-                tx_buf.pop_sent();
+                tx_buf.pop_dropped();
                 false
             }
         }
@@ -653,7 +657,7 @@ mod imp {
             };
             // ISO TP: the next BAM packet, or a CTS / EOMA timeout.
             tx_buf.poll_tp(now);
-            if let Some(at) = tx_buf.tp.next_deadline() {
+            if let Some(at) = tx_buf.next_tp_deadline() {
                 wait = wait.min(at.saturating_sub(now));
             }
             if !tx_buf.is_empty() && wait > 5 {

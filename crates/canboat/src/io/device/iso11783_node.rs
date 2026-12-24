@@ -34,7 +34,7 @@ use crate::engine::fastpacket;
 use crate::engine::format::ikonvert::{NetworkStatus, build_network_status};
 use crate::engine::format::{days_to_ymd, iso11783_compose, iso11783_decompose};
 use crate::engine::frame::RawFrame;
-use crate::engine::iso_tp::{PGN_TP_CM, TpSender};
+use crate::engine::iso_tp::{CM_ABORT, CM_EOMA, PGN_TP_CM, PGN_TP_DT, TpSender};
 use crate::engine::pgn_list::{self, PgnLists};
 use crate::engine::{
     ADDR_GLOBAL, ADDR_NULL, BusProtocol, FramePacketType, Reassembled, Reassembler,
@@ -256,6 +256,9 @@ const TX_INTERVAL_RESTORE_DEFAULT: u32 = 0xffff_fffe;
 /// bus time at 250 kbit/s with the default txqueuelen.
 pub(super) const TX_BUFFER_CAPACITY: usize = 1024;
 
+/// How many address claims fit in the buffer on top of that.
+const CLAIM_ROOM: usize = 16;
+
 /// Worst-case latency for a user-side `send_frame` to reach the bus.
 /// The worker drains `cmd_rx` after each `poll()` wakeup; a 100 ms
 /// cap keeps stdin / quirk-synthesiser sends prompt without burning
@@ -346,6 +349,9 @@ pub(super) struct TxBuffer {
     protocol: BusProtocol,
     /// J1939 messages over 8 bytes, going out over ISO TP.
     pub(super) tp: TpSender,
+    /// The address claims that went out since the node last looked: the
+    /// address, the NAME, and when. The application may claim for others.
+    claims_sent: Vec<(u8, u64, u64)>,
     /// Whole messages waiting to go out, for a gateway that frames them
     /// itself ([`Self::whole_messages`]); `queue` then stays empty.
     pub(super) messages: Option<VecDeque<RawFrame>>,
@@ -364,6 +370,7 @@ impl TxBuffer {
             fast_seq: HashMap::new(),
             protocol,
             tp: TpSender::new(),
+            claims_sent: Vec::new(),
             messages: None,
         }
     }
@@ -382,11 +389,71 @@ impl TxBuffer {
         self.push(iso11783_compose(f.prio, f.pgn, f.src, f.dst), &f.data);
     }
 
-    /// Queue whatever ISO TP has due at `now`.
+    /// Queue whatever ISO TP has due at `now`. A transfer whose last frames
+    /// are still queued has nothing due: its receiver cannot have answered
+    /// them.
     pub(super) fn poll_tp(&mut self, now: u64) {
-        for f in self.tp.poll(now) {
+        let queue = &self.queue;
+        let due = self
+            .tp
+            .poll_except(now, |src, dst| tp_waits(queue, src, dst));
+        for f in due {
+            // A receiver held us too long: what is still queued for it is
+            // of no use.
+            if f.pgn == PGN_TP_CM && f.data[0] == CM_ABORT {
+                self.queue.retain(|q| !is_tp(q, f.src, f.dst));
+            }
             self.push_frame(&f);
         }
+    }
+
+    /// When [`Self::poll_tp`] next has something to do; `None` also while it
+    /// is for the queue to move on first.
+    pub(super) fn next_tp_deadline(&self) -> Option<u64> {
+        self.tp
+            .next_deadline_except(|src, dst| tp_waits(&self.queue, src, dst))
+    }
+
+    /// Feed ISO TP a frame from the bus that may be a receiver's answer,
+    /// and queue what that brings about.
+    fn on_tp_frame(&mut self, when: u64, f: &RawFrame) {
+        if !self.tp.concerns(f) {
+            return;
+        }
+        let (src, dst) = (f.dst, f.src);
+        // The receiver cannot have what is still queued.
+        if f.data[0] == CM_EOMA && tp_waits(&self.queue, src, dst) {
+            return;
+        }
+        let next = self.tp.on_frame(when, f);
+        // It ended early, by the receiver's Abort or by ours: the packets
+        // that did not go out are of no use.
+        let aborted = |f: &RawFrame| f.data[0] == CM_ABORT;
+        if aborted(f) || next.first().is_some_and(aborted) {
+            self.queue.retain(|f| !is_tp(f, src, dst));
+        }
+        for f in next {
+            self.push_frame(&f);
+        }
+    }
+
+    /// Take back what is queued of a claim that we gave up, and, if we
+    /// `owned` its address, all else from that address: it is another
+    /// node's now.
+    fn withdraw(&mut self, claim: (u8, u64), owned: bool) {
+        let (address, _) = claim;
+        self.queue.retain(|f| match claim_in(f) {
+            Some(queued) => queued != claim,
+            None => f.standard || !owned || iso11783_decompose(f.id).2 != address,
+        });
+        if owned {
+            self.tp.forget(address);
+        }
+    }
+
+    /// Whether the claim of an address for a NAME is still queued.
+    fn claim_waits(&self, claim: (u8, u64)) -> bool {
+        self.queue.iter().any(|f| claim_in(f) == Some(claim))
     }
 
     /// Returns the next fast-packet sequence number for
@@ -431,7 +498,12 @@ impl TxBuffer {
     }
 
     fn enqueue(&mut self, frame: TxFrame) {
-        if self.queue.len() >= TX_BUFFER_CAPACITY {
+        // The node counts on its address claim going out.
+        let room = match claim_in(&frame) {
+            Some(_) => TX_BUFFER_CAPACITY + CLAIM_ROOM,
+            None => TX_BUFFER_CAPACITY,
+        };
+        if self.queue.len() >= room {
             if self.overflowed == 0 {
                 log::error!(
                     "CAN TX buffer full ({TX_BUFFER_CAPACITY} frames), dropping outbound frame"
@@ -443,10 +515,35 @@ impl TxBuffer {
         self.queue.push_back(frame);
     }
 
-    /// Take the oldest frame off the queue: it went out, or it never
-    /// will. Clears the overflow once the queue has drained to half.
-    pub(super) fn pop_sent(&mut self) {
+    /// Take the oldest frame off the queue: it went out at `now`. What waits
+    /// for others to answer it waits from then.
+    pub(super) fn pop_sent(&mut self, now: u64) {
+        if let Some(f) = self.queue.pop_front()
+            && !f.standard
+        {
+            match iso11783_decompose(f.id) {
+                (_, PGN_TP_CM | PGN_TP_DT, src, dst) if !tp_waits(&self.queue, src, dst) => {
+                    self.tp.sent(now, src, dst);
+                }
+                _ => {
+                    let claim = claim_in(&f);
+                    self.claims_sent
+                        .extend(claim.map(|(src, name)| (src, name, now)));
+                }
+            }
+        }
+        self.recovered();
+    }
+
+    /// Take the oldest frame off the queue: it cannot be sent.
+    #[cfg(target_os = "linux")]
+    pub(super) fn pop_dropped(&mut self) {
         self.queue.pop_front();
+        self.recovered();
+    }
+
+    /// Clear the overflow once the queue has drained to half.
+    fn recovered(&mut self) {
         if self.overflowed > 0 && self.queue.len() < TX_BUFFER_CAPACITY / 2 {
             log::info!(
                 "CAN TX buffer recovered ({} frames had been dropped)",
@@ -459,6 +556,27 @@ impl TxBuffer {
     pub(super) fn is_empty(&self) -> bool {
         self.queue.is_empty()
     }
+}
+
+/// The address and the NAME of the address claim in `f`, if it is one.
+fn claim_in(f: &TxFrame) -> Option<(u8, u64)> {
+    let (_, pgn, src, _) = iso11783_decompose(f.id);
+    if f.standard || pgn != PGN_ISO_ADDRESS_CLAIM {
+        return None;
+    }
+    Some((src, u64::from_le_bytes(f.data[..].try_into().ok()?)))
+}
+
+/// Whether `f` is an ISO TP frame from `src` to `dst`.
+fn is_tp(f: &TxFrame, src: u8, dst: u8) -> bool {
+    !f.standard
+        && matches!(iso11783_decompose(f.id),
+            (_, PGN_TP_CM | PGN_TP_DT, s, d) if (s, d) == (src, dst))
+}
+
+/// Whether ISO TP frames from `src` to `dst` are in `queue`.
+fn tp_waits(queue: &VecDeque<TxFrame>, src: u8, dst: u8) -> bool {
+    queue.iter().any(|f| is_tp(f, src, dst))
 }
 
 /// Bundles the resources every send-path needs: the socket, the TX
@@ -731,13 +849,31 @@ impl NmeaDevice {
         emit(bus, self.claim.start(now_ms()));
     }
 
+    /// Tell the state machine when its claim went out.
+    fn note_claims_sent(&mut self, bus: &mut Bus<'_>) {
+        for (src, name, when) in bus.tx_buf.claims_sent.drain(..) {
+            if self.claim.unsent_claim() == Some((src, name)) {
+                self.claim.claim_sent(when);
+            }
+        }
+    }
+
     /// Feed an inbound PGN 60928 Address Claim to the state machine.
     fn on_claim(&mut self, bus: &mut Bus<'_>, src: u8, data: &[u8]) {
         if data.len() < 8 {
             return;
         }
         let their_name = u64::from_le_bytes(data[..8].try_into().unwrap());
-        emit(bus, self.claim.on_address_claim(now_ms(), src, their_name));
+        // What went out before this one came does not answer it.
+        self.note_claims_sent(bus);
+        let (claim, owned) = (self.claim.claiming(), self.claim.send_address().is_some());
+        let answer = self.claim.on_address_claim(now_ms(), src, their_name);
+        if let Some(claim) = claim
+            && self.claim.claiming() != Some(claim)
+        {
+            bus.tx_buf.withdraw(claim, owned);
+        }
+        emit(bus, answer);
     }
 
     fn on_request(&mut self, bus: &mut Bus<'_>, src: u8, dst: u8, data: &[u8]) {
@@ -903,7 +1039,16 @@ impl NmeaDevice {
         // Advance the shared claim state machine and put any claim
         // frames it produced on the wire.
         let was_claimed = self.claim.is_claimed();
-        emit(bus, self.claim.tick(now));
+        self.note_claims_sent(bus);
+        // Nobody can contest a claim that is still queued, or that was lost.
+        // A gateway of whole messages does not tell when one goes out.
+        let unsent = self.claim.unsent_claim();
+        match unsent.filter(|_| bus.tx_buf.messages.is_none()) {
+            Some(claim) if bus.tx_buf.claim_waits(claim) => {}
+            Some(_) if now < self.claim.deadline() => {}
+            Some(_) => emit(bus, self.claim.claim_again(now)),
+            None => emit(bus, self.claim.tick(now)),
+        }
         // The moment we take ownership: announce ourselves once and
         // arm the heartbeat / network-status timers.
         if !was_claimed && self.claim.is_claimed() {
@@ -1085,9 +1230,7 @@ pub(super) fn handle_frame(
 
     // A CTS, EOMA or Abort for one of our ISO TP transfers.
     if claimer.protocol == BusProtocol::J1939 && pgn == PGN_TP_CM {
-        for f in bus.tx_buf.tp.on_frame(when, &single_frame) {
-            bus.tx_buf.push_frame(&f);
-        }
+        bus.tx_buf.on_tp_frame(when, &single_frame);
     }
 
     on_frame(bus, claimer, pgn, src, dst, data);
@@ -1482,8 +1625,7 @@ mod tests {
             };
             dev.start(&mut bus);
             for _ in 0..2 {
-                let deadline = dev.claim.deadline();
-                dev.tick(&mut bus, deadline);
+                run_to_deadline(&mut dev, &mut bus);
             }
             assert!(dev.claim.is_claimed());
             dev
@@ -1579,8 +1721,7 @@ mod tests {
             dev.start(&mut bus);
             dev.on_claim(&mut bus, 40, &name.to_le_bytes());
             for _ in 0..2 {
-                let deadline = dev.claim.deadline();
-                dev.tick(&mut bus, deadline);
+                run_to_deadline(&mut dev, &mut bus);
             }
             assert_eq!(*told.lock().unwrap(), [dev.name()]);
             assert_eq!(dev.name() == name, unique != 0);
@@ -1614,8 +1755,7 @@ mod tests {
                 dev.on_claim(&mut bus, 40, &name.to_le_bytes());
             }
             for _ in 0..2 {
-                let deadline = dev.claim.deadline();
-                dev.tick(&mut bus, deadline);
+                run_to_deadline(&mut dev, &mut bus);
             }
             assert!(dev.claim.is_claimed());
             dev.name()
@@ -1761,16 +1901,15 @@ mod tests {
         );
         let id = tx_buf.queue.back().unwrap().id;
         assert_eq!((id >> 8) & 0x3FFFF, 0xECFF, "TP.CM to global");
-        let at = tx_buf.tp.next_deadline().unwrap();
-        let before = tx_buf.queue.len();
-        tx_buf.poll_tp(at);
-        tx_buf.poll_tp(at + crate::engine::iso_tp::BAM_GAP_MS);
-        let packets: Vec<Vec<u8>> = tx_buf
-            .queue
-            .iter()
-            .skip(before)
-            .map(|f| f.data.to_vec())
-            .collect();
+        let mut packets = Vec::new();
+        while !tx_buf.is_empty() {
+            packets.push(tx_buf.queue[0].data.to_vec());
+            tx_buf.pop_sent(now_ms());
+            if let Some(at) = tx_buf.next_tp_deadline() {
+                tx_buf.poll_tp(at);
+            }
+        }
+        let packets = packets.split_off(1);
         assert_eq!(
             packets,
             vec![
@@ -1807,8 +1946,7 @@ mod tests {
         dev.start(&mut bus);
         // Scan window, then the claim window, each run to its deadline.
         for _ in 0..2 {
-            let deadline = dev.claim.deadline();
-            dev.tick(&mut bus, deadline);
+            run_to_deadline(&mut dev, &mut bus);
         }
         assert!(dev.claim.is_claimed());
         while frames_rx.try_recv().is_ok() {}
@@ -1837,11 +1975,11 @@ mod tests {
         };
         let frame = |src| WriterCmd::Frame(RawFrame::new(None, 2, 127250, src, 255, [0; 8]));
         let sources = |bus: &mut Bus<'_>| -> Vec<u8> {
-            bus.tx_buf
-                .queue
-                .drain(..)
-                .map(|f| (f.id & 0xff) as u8)
-                .collect()
+            let written = bus.tx_buf.queue.iter().map(|f| f.id as u8).collect();
+            while !bus.tx_buf.is_empty() {
+                bus.tx_buf.pop_sent(now_ms());
+            }
+            written
         };
 
         dev.start(&mut bus);
@@ -1850,8 +1988,7 @@ mod tests {
         dispatch_cmd(&mut bus, &mut dev, frame(ADDR_GLOBAL));
         assert_eq!(sources(&mut bus), Vec::<u8>::new(), "scanning");
 
-        let deadline = dev.claim.deadline();
-        dev.tick(&mut bus, deadline);
+        run_to_deadline(&mut dev, &mut bus);
         sources(&mut bus);
         dispatch_cmd(&mut bus, &mut dev, frame(0));
         assert_eq!(sources(&mut bus), Vec::<u8>::new(), "claim settling");
@@ -1867,12 +2004,303 @@ mod tests {
         dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(request));
         assert_eq!(sources(&mut bus), vec![ADDR_NULL, ADDR_NULL]);
 
-        let deadline = dev.claim.deadline();
-        dev.tick(&mut bus, deadline);
+        run_to_deadline(&mut dev, &mut bus);
         assert!(dev.claim.is_claimed());
         sources(&mut bus);
         dispatch_cmd(&mut bus, &mut dev, frame(0));
         assert_eq!(sources(&mut bus), vec![dev.addr()]);
         assert_eq!(dev.dropped_unclaimed, 0, "reset once sending again");
+    }
+
+    /// Write what is queued, and wait out the scan or the claim.
+    fn run_to_deadline(dev: &mut NmeaDevice, bus: &mut Bus<'_>) {
+        while !bus.tx_buf.is_empty() {
+            bus.tx_buf.pop_sent(now_ms());
+        }
+        for (_, _, when) in bus.tx_buf.claims_sent.drain(..) {
+            dev.claim.claim_sent(when);
+        }
+        let deadline = dev.claim.deadline();
+        dev.tick(bus, deadline);
+    }
+
+    /// Others have the whole time to contest a claim from when it went out:
+    /// one that waits behind other frames does not settle meanwhile.
+    #[test]
+    fn a_claim_settles_only_after_it_went_out() {
+        let mut dev = NmeaDevice::new(&Config::default(), Box::new(NoStats));
+        let mut tx_buf = TxBuffer::new();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let mut bus = Bus {
+            tx_buf: &mut tx_buf,
+            frames_tx: &frames_tx,
+        };
+        dev.start(&mut bus);
+        let scanned = dev.claim.deadline();
+        dev.tick(&mut bus, scanned);
+        let window = dev.claim.deadline() - scanned;
+        let late = scanned + 10 * window;
+        dev.tick(&mut bus, late);
+        assert_eq!(dev.claim.state(), ClaimState::Pending);
+        while !bus.tx_buf.is_empty() {
+            bus.tx_buf.pop_sent(late);
+        }
+        dev.tick(&mut bus, late + window - 1);
+        assert_eq!(dev.claim.state(), ClaimState::Pending);
+        // One the application makes for another node changes nothing.
+        let other = RawFrame::new(None, 6, PGN_ISO_ADDRESS_CLAIM, 52, 255, [1; 8]);
+        dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(other));
+        bus.tx_buf.pop_sent(late + window - 1);
+        dev.tick(&mut bus, late + window);
+        assert!(dev.claim.is_claimed());
+    }
+
+    /// Requests for our claim make us repeat it, which must not keep it from
+    /// settling.
+    #[test]
+    fn repeating_a_claim_does_not_put_off_its_settling() {
+        let mut dev = NmeaDevice::new(&Config::default(), Box::new(NoStats));
+        let mut tx_buf = TxBuffer::new();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let mut bus = Bus {
+            tx_buf: &mut tx_buf,
+            frames_tx: &frames_tx,
+        };
+        dev.start(&mut bus);
+        run_to_deadline(&mut dev, &mut bus);
+        assert_eq!(dev.claim.state(), ClaimState::Pending);
+        let sent = dev.claim.deadline();
+        bus.tx_buf.pop_sent(sent);
+        dev.tick(&mut bus, sent);
+        let settles = dev.claim.deadline();
+        assert!(settles > sent);
+        for now in (sent..settles).step_by(100) {
+            dev.on_request(&mut bus, 9, ADDR_GLOBAL, &[0x00, 0xEE, 0x00]);
+            bus.tx_buf.pop_sent(now);
+            dev.tick(&mut bus, now);
+            assert_eq!(dev.claim.deadline(), settles);
+        }
+        // Also with one on its way.
+        dev.on_request(&mut bus, 9, ADDR_GLOBAL, &[0x00, 0xEE, 0x00]);
+        dev.tick(&mut bus, settles);
+        assert!(dev.claim.is_claimed());
+    }
+
+    /// A claim that went out before another node contested it is no answer to
+    /// that node: the next one is.
+    #[test]
+    fn a_contested_claim_settles_only_after_it_went_out_again() {
+        let mut dev = NmeaDevice::new(&Config::default(), Box::new(NoStats));
+        let mut tx_buf = TxBuffer::new();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let mut bus = Bus {
+            tx_buf: &mut tx_buf,
+            frames_tx: &frames_tx,
+        };
+        dev.start(&mut bus);
+        run_to_deadline(&mut dev, &mut bus);
+        let (address, _) = dev.claim.unsent_claim().unwrap();
+        let sent = now_ms();
+        bus.tx_buf.pop_sent(sent);
+        dev.on_claim(&mut bus, address, &u64::MAX.to_le_bytes());
+        dev.tick(&mut bus, sent + 60_000);
+        assert_eq!(dev.claim.state(), ClaimState::Pending);
+        bus.tx_buf.pop_sent(sent + 60_000);
+        dev.tick(&mut bus, sent + 60_000);
+        assert_eq!(dev.claim.state(), ClaimState::Pending);
+        dev.tick(&mut bus, sent + 120_000);
+        assert!(dev.claim.is_claimed());
+    }
+
+    /// A queue full of other frames does not keep our claim from going out.
+    #[test]
+    fn a_full_queue_has_room_for_a_claim() {
+        let mut tx_buf = TxBuffer::new();
+        for _ in 0..TX_BUFFER_CAPACITY + 1 {
+            tx_buf.push_frame(&RawFrame::new(None, 6, 61184, 7, 40, [1; 8]));
+        }
+        assert_eq!(tx_buf.queue.len(), TX_BUFFER_CAPACITY);
+        let claim = RawFrame::new(None, 6, PGN_ISO_ADDRESS_CLAIM, 7, 255, [1; 8]);
+        for _ in 0..CLAIM_ROOM + 1 {
+            tx_buf.push_frame(&claim);
+        }
+        assert_eq!(tx_buf.queue.len(), TX_BUFFER_CAPACITY + CLAIM_ROOM);
+        assert!(tx_buf.claim_waits((7, u64::from_le_bytes([1; 8]))));
+    }
+
+    /// A claim that did not go out does not count: it is made again.
+    #[test]
+    fn a_lost_claim_is_made_again() {
+        let mut dev = NmeaDevice::new(&Config::default(), Box::new(NoStats));
+        let mut tx_buf = TxBuffer::new();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let mut bus = Bus {
+            tx_buf: &mut tx_buf,
+            frames_tx: &frames_tx,
+        };
+        dev.start(&mut bus);
+        run_to_deadline(&mut dev, &mut bus);
+        let claim = dev.claim.unsent_claim().unwrap();
+        for _ in 0..3 {
+            assert!(bus.tx_buf.claim_waits(claim));
+            bus.tx_buf.queue.clear();
+            let deadline = dev.claim.deadline();
+            dev.tick(&mut bus, deadline - 1);
+            assert!(bus.tx_buf.is_empty(), "not at once");
+            dev.tick(&mut bus, deadline);
+            assert_eq!(dev.claim.state(), ClaimState::Pending);
+        }
+        run_to_deadline(&mut dev, &mut bus);
+        assert!(dev.claim.is_claimed());
+    }
+
+    /// What is queued from an address does not go out once that is another
+    /// node's; what the application sends for others does.
+    #[test]
+    fn a_lost_address_takes_its_queued_frames_along() {
+        let mut dev = NmeaDevice::new(&j1939_config(), Box::new(NoStats));
+        let mut tx_buf = TxBuffer::with_protocol(BusProtocol::J1939);
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let mut bus = Bus {
+            tx_buf: &mut tx_buf,
+            frames_tx: &frames_tx,
+        };
+        dev.start(&mut bus);
+        run_to_deadline(&mut dev, &mut bus);
+        run_to_deadline(&mut dev, &mut bus);
+        assert!(dev.claim.is_claimed());
+        let old = dev.addr();
+        for src in [0, 52] {
+            for len in [8, 20] {
+                let f = RawFrame::new(None, 6, 61184, src, 40, vec![1; len]);
+                dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(f));
+            }
+        }
+        let theirs = 1u64.to_le_bytes();
+        let other = RawFrame::new(None, 6, PGN_ISO_ADDRESS_CLAIM, old, 255, theirs);
+        dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(other));
+        dev.on_claim(&mut bus, old, &theirs);
+        let new = dev.claim.claiming().unwrap().0;
+        assert_ne!(new, old);
+        let queued: Vec<(u32, u8)> = bus
+            .tx_buf
+            .queue
+            .iter()
+            .map(|f| iso11783_decompose(f.id))
+            .map(|(_, pgn, src, _)| (pgn, src))
+            .collect();
+        assert_eq!(
+            queued,
+            [
+                (61184, 52),
+                (PGN_TP_CM, 52),
+                (PGN_ISO_ADDRESS_CLAIM, old),
+                (PGN_ISO_ADDRESS_CLAIM, new),
+            ]
+        );
+        assert!(!bus.tx_buf.tp.is_idle(), "the other node's goes on");
+        bus.tx_buf.tp.forget(52);
+        assert!(bus.tx_buf.tp.is_idle());
+    }
+
+    /// The packets of a transfer that its receiver aborts stay here; those
+    /// for another receiver go out, and so does the next message.
+    #[test]
+    fn an_aborted_transfer_takes_its_queued_packets_along() {
+        use crate::engine::iso_tp::T4_MS;
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let mut tx_buf = TxBuffer::with_protocol(BusProtocol::J1939);
+        let answer = |from: u8, data: [u8; 5]| {
+            let data = [&data[..], &[0x00, 0xEF, 0x00]].concat();
+            RawFrame::new(None, 7, PGN_TP_CM, from, 7, data)
+        };
+        for dst in [40, 50, 40] {
+            let mut bus = Bus {
+                tx_buf: &mut tx_buf,
+                frames_tx: &frames_tx,
+            };
+            bus.send_pgn(6, 61184, 7, dst, &[1; 20], false);
+        }
+        let now = now_ms();
+        while !tx_buf.is_empty() {
+            tx_buf.pop_sent(now);
+        }
+        for from in [40, 50] {
+            tx_buf.on_tp_frame(now, &answer(from, [17, 3, 1, 0xFF, 0xFF]));
+        }
+        tx_buf.poll_tp(now);
+        assert_eq!(tx_buf.queue.len(), 6);
+        tx_buf.pop_sent(now);
+        // Nobody can have a message of which packets are still queued.
+        tx_buf.on_tp_frame(now, &answer(40, [CM_EOMA, 20, 0, 3, 0xFF]));
+        assert_eq!(tx_buf.queue.len(), 5);
+        tx_buf.on_tp_frame(now, &answer(40, [CM_ABORT, 2, 0xFF, 0xFF, 0xFF]));
+        let queued: Vec<(u32, u8)> = tx_buf
+            .queue
+            .iter()
+            .map(|f| iso11783_decompose(f.id))
+            .map(|(_, pgn, _, dst)| (pgn, dst))
+            .collect();
+        let packet = (PGN_TP_DT, 50);
+        assert_eq!(queued, [packet, packet, packet, (PGN_TP_CM, 40)]);
+        // One that asks us to wait, and then never comes back.
+        tx_buf.on_tp_frame(now, &answer(50, [17, 0, 0xFF, 0xFF, 0xFF]));
+        tx_buf.poll_tp(now + T4_MS - 1);
+        assert_eq!(tx_buf.queue.len(), 4);
+        assert_eq!(tx_buf.next_tp_deadline(), Some(now + T4_MS));
+        tx_buf.poll_tp(now + T4_MS);
+        let last = tx_buf.queue.back().unwrap();
+        assert_eq!((tx_buf.queue.len(), last.data[0]), (2, CM_ABORT));
+    }
+
+    /// The gap between the packets of a broadcast runs from when one went
+    /// out, not from when it was queued.
+    #[test]
+    fn broadcast_packets_keep_their_gap_when_written_late() {
+        use crate::engine::iso_tp::BAM_GAP_MS;
+        let mut tx_buf = TxBuffer::with_protocol(BusProtocol::J1939);
+        send(&mut tx_buf, 130816, &[1; 20]);
+        let mut now = now_ms() + 1000;
+        for _ in 0..3 {
+            // The frame before is written long after its time.
+            tx_buf.poll_tp(now);
+            assert_eq!(tx_buf.queue.len(), 1, "the one before still waits");
+            assert_eq!(tx_buf.next_tp_deadline(), None);
+            tx_buf.pop_sent(now);
+            tx_buf.poll_tp(now + BAM_GAP_MS - 1);
+            assert!(tx_buf.is_empty());
+            assert_eq!(tx_buf.next_tp_deadline(), Some(now + BAM_GAP_MS));
+            tx_buf.poll_tp(now + BAM_GAP_MS);
+            now += 1000;
+        }
+        assert!(tx_buf.tp.is_idle());
+    }
+
+    /// A receiver has its time to answer from when the frames went out, and
+    /// what waits for one receiver does not give another more.
+    #[test]
+    fn a_receiver_times_out_from_the_write_and_on_its_own() {
+        use crate::engine::iso_tp::T3_MS;
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let mut tx_buf = TxBuffer::with_protocol(BusProtocol::J1939);
+        for dst in [40, 50] {
+            let mut bus = Bus {
+                tx_buf: &mut tx_buf,
+                frames_tx: &frames_tx,
+            };
+            bus.send_pgn(6, 61184, 7, dst, &[1; 20], false);
+        }
+        // The RTS to 40 goes out, that to 50 waits.
+        let sent = now_ms() + 5000;
+        tx_buf.pop_sent(sent);
+        tx_buf.poll_tp(sent + T3_MS - 1);
+        assert_eq!(tx_buf.queue.len(), 1);
+        tx_buf.poll_tp(sent + T3_MS);
+        let queued: Vec<(u8, u8)> = tx_buf
+            .queue
+            .iter()
+            .map(|f| (iso11783_decompose(f.id).3, f.data[0]))
+            .collect();
+        assert_eq!(queued, [(50, 16), (40, 255)], "an abort to 40 only");
     }
 }
