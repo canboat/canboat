@@ -38,6 +38,15 @@ pub(crate) fn open_tcp(device: &str, default_port: u16) -> io::Result<Pair> {
     pair(connect(device, default_port)?)
 }
 
+/// [`open_tcp`] for a gateway that needs time between messages: each goes
+/// out at once. The kernel would otherwise join those written while the
+/// last one is on its way, and the gateway get them together.
+pub(crate) fn open_tcp_undelayed(device: &str, default_port: u16) -> io::Result<Pair> {
+    let stream = connect(device, default_port)?;
+    stream.set_nodelay(true)?;
+    pair(stream)
+}
+
 /// [`open_tcp`] for a gateway whose frames are read and written by one
 /// thread: a write fails when the gateway takes nothing for
 /// [`WRITE_TIMEOUT`], instead of holding up what it sends.
@@ -88,7 +97,7 @@ pub(crate) fn open_line_endpoint_sends(
     default_tcp_port: u16,
 ) -> io::Result<(Pair, bool)> {
     let Some(rest) = device.strip_prefix("udp://") else {
-        return Ok((open_tcp(device, default_tcp_port)?, true));
+        return Ok((open_tcp_undelayed(device, default_tcp_port)?, true));
     };
     let (pair, sends) = open_udp(rest)?;
     if sends {

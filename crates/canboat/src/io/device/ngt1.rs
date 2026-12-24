@@ -184,6 +184,11 @@ impl Ngt1Node {
 }
 
 impl Codec for Ngt1Node {
+    /// Not measured on an AOS simulator.
+    fn takes_back_to_back(&self) -> bool {
+        !matches!(self.only, Only::Aos)
+    }
+
     fn open(&mut self) -> Vec<u8> {
         self.codec.open()
     }

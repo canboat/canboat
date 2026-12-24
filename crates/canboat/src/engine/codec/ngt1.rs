@@ -682,6 +682,12 @@ fn send_all(events: &mut Vec<Event>, commands: Vec<Vec<u8>>) {
 }
 
 impl Codec for Ngt1 {
+    /// 550 frames a second at 115200 baud, all of which reached the bus,
+    /// where waiting for the port gave 125.
+    fn takes_back_to_back(&self) -> bool {
+        true
+    }
+
     /// Product Info and Get Operating Mode: the mode is set only when the
     /// answer shows another one. Frames for the bus are held until that
     /// answer, at most [`MODE_ANSWER_MS`] after the first

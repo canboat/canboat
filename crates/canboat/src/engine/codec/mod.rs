@@ -141,6 +141,13 @@ pub trait Codec {
         None
     }
 
+    /// Whether the gateway takes frames as fast as its serial port carries
+    /// them. By default the writer lets the port finish each write first,
+    /// which takes longer.
+    fn takes_back_to_back(&self) -> bool {
+        false
+    }
+
     /// Why the link is no use, once the codec has found that out (the
     /// device is not the one it is for): the caller should stop. `None`
     /// while all is well, and always for most codecs.

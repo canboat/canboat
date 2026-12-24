@@ -69,6 +69,7 @@ pub mod replay;
 pub mod slcan;
 #[cfg(feature = "io")]
 pub mod socketcan;
+mod spaced;
 pub mod supervisor;
 #[cfg(feature = "io")]
 pub mod usb_can_a;
@@ -160,6 +161,13 @@ pub trait DeviceEncoder<F = RawFrame>: Send + Sync + 'static {
     /// default.
     fn write_gap(&self) -> Duration {
         Duration::ZERO
+    }
+
+    /// Whether the device takes frames as fast as its serial port carries
+    /// them. By default the writer lets the port finish each write first,
+    /// which takes longer.
+    fn takes_back_to_back(&self) -> bool {
+        false
     }
 
     /// When [`Self::poll`] next has bytes to write, in Unix milliseconds
@@ -668,6 +676,10 @@ impl<C: Codec + Send + 'static> DeviceEncoder for CodecEncoder<C> {
         lock(&self.codec).close()
     }
 
+    fn takes_back_to_back(&self) -> bool {
+        lock(&self.codec).takes_back_to_back()
+    }
+
     fn next_deadline(&self) -> Option<u64> {
         lock(&self.codec).next_deadline()
     }
@@ -802,6 +814,9 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
         let _ = writer.flush();
     }
 
+    let back_to_back = encoder.takes_back_to_back();
+    // Written, but perhaps still on its way out of a serial port.
+    let mut unflushed = false;
     let mut next_keepalive = keepalive.as_ref().map(|(d, _)| Instant::now() + *d);
 
     loop {
@@ -814,8 +829,13 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
             (Some(d), Some(k)) => Some(d.min(k)),
             (d, k) => d.or(k),
         };
-        let cmd = match wake {
-            Some(wake) => match rx.recv_timeout(wake.saturating_duration_since(now)) {
+        let waiting = rx.try_recv().ok();
+        if (waiting.is_none() || !back_to_back) && std::mem::take(&mut unflushed) {
+            let _ = writer.flush();
+        }
+        let cmd = match (waiting, wake) {
+            (Some(cmd), _) => cmd,
+            (None, Some(wake)) => match rx.recv_timeout(wake.saturating_duration_since(now)) {
                 Ok(cmd) => cmd,
                 Err(mpsc::RecvTimeoutError::Timeout) if due == Some(wake) => {
                     match encoder.poll(now_ms()) {
@@ -837,7 +857,7 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return false,
             },
-            None => match rx.recv() {
+            (None, None) => match rx.recv() {
                 Ok(cmd) => cmd,
                 Err(_) => return false,
             },
@@ -863,7 +883,7 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
             },
             WriterCmd::Shutdown(done) => {
                 let bytes = encoder.shutdown_bytes();
-                let sent = bytes.is_empty()
+                let sent = bytes.is_empty() && !unflushed
                     || match writer.write_all(&bytes).and_then(|()| writer.flush()) {
                         Ok(()) => true,
                         Err(e) => {
@@ -881,7 +901,7 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
             log::error!("device write failed: {e}");
             return false;
         }
-        let _ = writer.flush();
+        unflushed = true;
         progress.fetch_add(1, Ordering::Relaxed);
         // Push the keepalive deadline forward — every real write
         // counts as activity.
@@ -1239,6 +1259,58 @@ mod tests {
             handle.close();
             reader.join().unwrap();
             assert_eq!(lost.get().is_some(), fails);
+        }
+    }
+
+    /// A device that takes frames back to back is only waited for when
+    /// nothing follows, any other after each frame; both before a close is
+    /// confirmed.
+    #[test]
+    fn the_port_is_waited_for_after_each_frame_or_after_the_last() {
+        struct OneByte(bool);
+        impl DeviceEncoder for OneByte {
+            fn encode_frame(&self, frame: &RawFrame) -> Option<Vec<u8>> {
+                Some(vec![frame.src])
+            }
+            fn takes_back_to_back(&self) -> bool {
+                self.0
+            }
+        }
+        /// What was written, and a 0 for each wait.
+        #[derive(Default)]
+        struct Port(Vec<u8>);
+        impl Write for Port {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.0.push(0);
+                Ok(())
+            }
+        }
+        for (back_to_back, expected) in [(true, vec![1, 2, 3, 0]), (false, vec![1, 0, 2, 0, 3, 0])]
+        {
+            let (tx, rx) = mpsc::channel();
+            for src in 1..=3 {
+                let frame = RawFrame::new(None, 0, 1, src, 0, std::iter::empty());
+                tx.send(WriterCmd::Frame(frame)).unwrap();
+            }
+            let (done, closed) = mpsc::channel();
+            tx.send(WriterCmd::Shutdown(Some(done))).unwrap();
+            let mut port = Port::default();
+            let progress = AtomicU64::new(0);
+            let encoder = OneByte(back_to_back);
+            assert!(writer_thread(
+                &mut port,
+                encoder,
+                Vec::new(),
+                None,
+                rx,
+                &progress
+            ));
+            assert_eq!(port.0, expected);
+            assert_eq!(closed.recv(), Ok(true));
         }
     }
 
