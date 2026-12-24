@@ -12,6 +12,7 @@
 //! - `json` / `text` — fully decoded records via the analyzer decode
 //!   pipeline; this is what the `analyzer` binary does.
 
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::ops::ControlFlow;
@@ -29,7 +30,7 @@ use crate::engine::{BusProtocol, FramePacketType, RawFrame, Reassembled, Reassem
 use crate::io::{
     BstD0Reader, BstReader, EblReader, EblWriter, FrameReader, FrameWriter, LineFrameReader,
     MxpgnWriter, PlainWriter, TextLineWriter, UsbCanAReader, analyze, container, copy,
-    stream::RawAsciiWriter,
+    stream::{RawAsciiWriter, bus_frames},
 };
 
 /// Output format for `convert --to`.
@@ -500,8 +501,7 @@ fn convert_raw<W: Write>(
     let binary_or_json = binary.is_some() || args.forced_from() == Some(FromFormat::Json);
     let joined = matches!(
         args.to,
-        OutFormat::Ydwg02
-            | OutFormat::Actisense
+        OutFormat::Actisense
             | OutFormat::ActisenseEbl
             | OutFormat::Mxpgn
             | OutFormat::ActisenseMxpgn
@@ -534,21 +534,25 @@ fn convert_raw<W: Write>(
         .protocol(protocol)
         .ignore_checksum(args.ignore_checksum);
         // N2K ASCII, an .ebl's N2K messages and SeaSmart carry a fast-packet
-        // whole, and RAW ASCII and MXPGN split it into its frames themselves,
-        // so all need whole messages; the binary readers above join them
-        // already.
+        // whole, and MXPGN splits it into its frames itself, so all need
+        // whole messages; the binary readers above join them already. RAW
+        // ASCII takes the frames of the capture as they are.
+        let lines = Lines::new(lines);
         if joined {
             Box::new(Joined::new(lines, protocol))
+        } else if args.to == OutFormat::Ydwg02 {
+            Box::new(BusFrames::new(lines, manufacturers.take(), protocol))
         } else if let Some(filter) = manufacturers.take() {
             // The capture's format decides how to read a frame.
             Box::new(ManufacturerLines { lines, filter })
         } else {
-            Box::new(lines)
+            Box::new(lines.lines)
         }
     };
     let mut writer: Box<dyn FrameWriter + '_> = match args.to {
         OutFormat::Plain => Box::new(PlainWriter::new(out)),
-        OutFormat::Ydwg02 => Box::new(RawAsciiWriter::new(out, protocol)),
+        OutFormat::Ydwg02 if binary_or_json => Box::new(RawAsciiWriter::new(out, protocol)),
+        OutFormat::Ydwg02 => Box::new(TextLineWriter::ydwg02(out)),
         OutFormat::Actisense => Box::new(TextLineWriter::actisense(out)),
         OutFormat::ActisenseEbl => Box::new(EblWriter::new(out)),
         OutFormat::Mxpgn => Box::new(MxpgnWriter::new(out, protocol)),
@@ -588,25 +592,52 @@ fn convert_raw<W: Write>(
     Ok(())
 }
 
-/// The frames of a line capture with each fast-packet joined into its
-/// message, by the analyzer's rules: a line of more than 8 bytes, or a
-/// `# format=` header of a coalesced format, means the whole stream is
-/// coalesced already (but for PLAIN_MIX_FAST), as is every line of a
-/// format whose lines are whole messages.
-struct Joined<R: BufRead> {
+/// The frames of a line capture, each with whether it is a whole message,
+/// by the analyzer's rules: a line of more than 8 bytes, or a `# format=`
+/// header of a coalesced format, means the whole stream is coalesced
+/// already (but for PLAIN_MIX_FAST), as is every line of a format whose
+/// lines are whole messages.
+struct Lines<R: BufRead> {
     lines: LineFrameReader<R>,
-    protocol: BusProtocol,
-    reassembler: Reassembler,
     coalesced: bool,
 }
 
+impl<R: BufRead> Lines<R> {
+    fn new(lines: LineFrameReader<R>) -> Self {
+        Self {
+            lines,
+            coalesced: false,
+        }
+    }
+
+    fn next(&mut self) -> io::Result<Option<(RawFrame, bool)>> {
+        let Some(frame) = self.lines.read_frame()? else {
+            return Ok(None);
+        };
+        let format = self.lines.active_format();
+        let long = frame.data.len() > 8;
+        let mixed = format == Some(InputFormat::PlainMixFast);
+        self.coalesced |= self.lines.header_coalesced() || (long && !mixed);
+        let whole =
+            self.coalesced || long || format.is_some_and(|f| f.framing() == Framing::Coalesced);
+        Ok(Some((frame, whole)))
+    }
+}
+
+/// The frames of a line capture with each fast-packet joined into its
+/// message.
+struct Joined<R: BufRead> {
+    lines: Lines<R>,
+    protocol: BusProtocol,
+    reassembler: Reassembler,
+}
+
 impl<R: BufRead> Joined<R> {
-    fn new(lines: LineFrameReader<R>, protocol: BusProtocol) -> Self {
+    fn new(lines: Lines<R>, protocol: BusProtocol) -> Self {
         Self {
             lines,
             protocol,
             reassembler: Reassembler::new(),
-            coalesced: false,
         }
     }
 }
@@ -615,11 +646,7 @@ impl<R: BufRead> FrameReader for Joined<R> {
     /// The next whole message: a fast-packet once its last frame is read,
     /// any other frame as it is, and canboat's own records always whole.
     fn read_frame(&mut self) -> io::Result<Option<RawFrame>> {
-        while let Some(frame) = self.lines.read_frame()? {
-            let format = self.lines.active_format();
-            self.coalesced |= self.lines.header_coalesced()
-                || (frame.data.len() > 8 && format != Some(InputFormat::PlainMixFast));
-            let whole = self.coalesced || format.is_some_and(|f| f.framing() == Framing::Coalesced);
+        while let Some((frame, whole)) = self.lines.next()? {
             // canboat's own records are whole messages, however short: they
             // never went over the bus in frames.
             let packet_type = if whole || frame.pgn >= CANBOAT_PGN_START {
@@ -637,28 +664,74 @@ impl<R: BufRead> FrameReader for Joined<R> {
     }
 }
 
-/// The frames of a line capture that `filter` keeps. A capture's format and
-/// `# format=` header say whether a line is a whole message, as for [`Joined`].
+/// The CAN frames of a line capture: a line that is one as it is, ISO TP's
+/// too, and a whole message in its fast-packet frames.
+struct BusFrames<R: BufRead> {
+    lines: Lines<R>,
+    /// Sees what the capture holds, before it is split.
+    filter: Option<FrameManufacturerFilter>,
+    protocol: BusProtocol,
+    /// Per-(pgn, src) fast-packet sequence counters, mod 8.
+    seq: HashMap<(u32, u8), u8>,
+    /// The frames of the last message not yet read.
+    pending: VecDeque<RawFrame>,
+}
+
+impl<R: BufRead> BusFrames<R> {
+    fn new(
+        lines: Lines<R>,
+        filter: Option<FrameManufacturerFilter>,
+        protocol: BusProtocol,
+    ) -> Self {
+        Self {
+            lines,
+            filter,
+            protocol,
+            seq: HashMap::new(),
+            pending: VecDeque::new(),
+        }
+    }
+}
+
+impl<R: BufRead> FrameReader for BusFrames<R> {
+    fn read_frame(&mut self) -> io::Result<Option<RawFrame>> {
+        loop {
+            if let Some(frame) = self.pending.pop_front() {
+                return Ok(Some(frame));
+            }
+            let Some((frame, whole)) = self.lines.next()? else {
+                return Ok(None);
+            };
+            if let Some(filter) = self.filter.as_mut()
+                && !filter.keep_framed(&frame, whole)
+            {
+                continue;
+            }
+            // Quick's messages are one frame each, and canboat's own
+            // records none.
+            if !whole || self.protocol.standard_frames() || frame.pgn >= CANBOAT_PGN_START {
+                return Ok(Some(frame));
+            }
+            for data in bus_frames(self.protocol, &mut self.seq, &frame) {
+                let mut one =
+                    RawFrame::new(None, frame.prio, frame.pgn, frame.src, frame.dst, data);
+                one.timestamp.clone_from(&frame.timestamp);
+                self.pending.push_back(one);
+            }
+        }
+    }
+}
+
+/// The frames of a line capture that `filter` keeps.
 struct ManufacturerLines<R: BufRead> {
-    lines: LineFrameReader<R>,
+    lines: Lines<R>,
     filter: FrameManufacturerFilter,
 }
 
 impl<R: BufRead> FrameReader for ManufacturerLines<R> {
     fn read_frame(&mut self) -> io::Result<Option<RawFrame>> {
-        while let Some(frame) = self.lines.read_frame()? {
-            let format = self.lines.active_format();
-            let kept = if format == Some(InputFormat::PlainMixFast) {
-                // Its long lines say nothing about its short ones.
-                self.filter.keep_framed(&frame, false)
-            } else {
-                self.filter.set_coalesced(
-                    self.lines.header_coalesced()
-                        || format.is_some_and(|f| f.framing() == Framing::Coalesced),
-                );
-                self.filter.keep_frame(&frame)
-            };
-            if kept {
+        while let Some((frame, whole)) = self.lines.next()? {
+            if self.filter.keep_framed(&frame, whole) {
                 return Ok(Some(frame));
             }
         }

@@ -361,7 +361,7 @@ impl<W: Write> FrameWriter for MxpgnWriter<W> {
 /// bus carrying `protocol`: its fast-packet frames, numbered from `seq`, or
 /// the message itself when it fits one frame. No frames, with a warning,
 /// when it fits neither.
-fn bus_frames(
+pub(crate) fn bus_frames(
     protocol: BusProtocol,
     seq: &mut std::collections::HashMap<(u32, u8), u8>,
     frame: &RawFrame,
@@ -395,7 +395,8 @@ fn bus_frames(
 /// A [`FrameWriter`] of RAW ASCII lines (`<time> R <canid> <hex…>`), one
 /// CAN frame each, as a YDWG-02 sends what it receives: it takes whole
 /// messages, and a message longer than a frame goes out in its fast-packet
-/// frames, one line each.
+/// frames, one line each. For CAN frames there is
+/// [`TextLineWriter::ydwg02`].
 pub(crate) struct RawAsciiWriter<W: Write> {
     inner: W,
     protocol: BusProtocol,
@@ -443,9 +444,8 @@ impl<W: Write> FrameWriter for RawAsciiWriter<W> {
 }
 
 /// A [`FrameWriter`] emitting one line per frame via a core text
-/// encoder (`fn(&mut String, &RawFrame)`), used for the Actisense-ASCII
-/// and SeaSmart output formats, whose lines are whole messages. Mirrors
-/// [`PlainWriter`]. RAW ASCII lines are CAN frames: see [`RawAsciiWriter`].
+/// encoder (`fn(&mut String, &RawFrame)`), used for the YDWG02,
+/// Actisense-ASCII and SeaSmart output formats. Mirrors [`PlainWriter`].
 pub struct TextLineWriter<W: Write> {
     inner: W,
     buf: String,
@@ -453,6 +453,12 @@ pub struct TextLineWriter<W: Write> {
 }
 
 impl<W: Write> TextLineWriter<W> {
+    /// YDWG02 / YDEN received lines (`<time> R <canid> <hex…>`), for CAN
+    /// frames: a whole message has to be split into its frames first.
+    pub fn ydwg02(inner: W) -> Self {
+        Self::new(inner, write_ydwg02)
+    }
+
     /// Actisense N2K-ASCII lines (`A<time> <sdp> <pgn> <hex>`).
     pub fn actisense(inner: W) -> Self {
         Self::new(inner, write_actisense)

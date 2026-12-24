@@ -815,6 +815,49 @@ aa,49,eb,51,07,00,0c,44,95,fb,15,b8,00,40,e1,33,00,00,00,00,00,13,fc,09,5a,00,8c
     assert_eq!(lines[6], "00:00:00.000 R 0DF80524 06 7F 00 FF FF FF FF FF");
 }
 
+/// Input that is CAN frames already keeps every one of them, in order: the
+/// frames of an ISO TP transfer, which no longer message replaces, and those
+/// of interleaved fast-packets.
+#[test]
+fn raw_ascii_keeps_the_frames_of_a_capture() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../analyzer/tests");
+    let input = std::fs::read_to_string(dir.join("j1939-iso-tp.in")).expect("read fixture");
+    // `can0  1CECFF21   [8]  20 0C …`: the identifier and the data.
+    let want: Vec<String> = input
+        .lines()
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            (words.next()? == "can0").then_some(())?;
+            let id = words.next()?;
+            words.next()?;
+            Some(format!("{id} {}", words.collect::<Vec<_>>().join(" ")))
+        })
+        .collect();
+    assert!(want.len() >= 4, "{input}");
+    let raw = run(
+        &["convert", "--protocol", "j1939", "--to", "raw-ascii"],
+        input.as_bytes(),
+    );
+    let raw = String::from_utf8(raw).unwrap();
+    let got: Vec<&str> = raw
+        .lines()
+        .map(|l| l.splitn(3, ' ').nth(2).unwrap())
+        .collect();
+    assert_eq!(got, want);
+
+    // A message of source 7 between two frames of its fast-packet, which says
+    // the manufacturer: the filter knows it from the first frame.
+    let mixed = "00:00:00.000 R 1DFF0407 00 09 7D 99 01 02 03 04\n\
+                 00:00:00.001 R 09F11207 01 00 00 FF 7F FF 7F FD\n\
+                 00:00:00.002 R 1DFF0407 01 05 06 07 FF FF FF FF\n";
+    for filter in [&[][..], &["--manufacturer-allow", "b&g"][..]] {
+        let mut args = vec!["convert", "--to", "raw-ascii"];
+        args.extend_from_slice(filter);
+        let raw = String::from_utf8(run(&args, mixed.as_bytes())).unwrap();
+        assert_eq!(raw, mixed, "{filter:?}");
+    }
+}
+
 /// A conversion whose output goes away stops at once with an error, rather
 /// than reading on: a live gateway never ends its input. Each case feeds
 /// its input for as long as the process runs, and has it gone well before
