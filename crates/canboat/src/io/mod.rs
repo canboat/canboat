@@ -116,6 +116,12 @@ pub fn open_serial(path: &str, baud: u32) -> io::Result<serial2::SerialPort> {
         settings.set_parity(serial2::Parity::None);
         settings.set_stop_bits(serial2::StopBits::One);
         settings.set_flow_control(serial2::FlowControl::None);
+        // Raw mode leaves these as another program set them: receive, and
+        // ignore the modem lines, which most gateways do not drive.
+        #[cfg(unix)]
+        {
+            settings.as_termios_mut().c_cflag |= libc::CREAD | libc::CLOCAL;
+        }
         Ok(settings)
     })?;
     port.set_read_timeout(SERIAL_TIMEOUT)?;
@@ -246,17 +252,22 @@ mod tests {
         .unwrap();
 
         let (mut reader, mut writer) = open_serial_rw(path.to_str().unwrap(), 115_200).unwrap();
+        let (timed_out_tx, timed_out) = std::sync::mpsc::channel();
         let reading = std::thread::spawn(move || {
             let mut buf = [0u8; 16];
             loop {
                 match reader.read(&mut buf) {
                     Ok(n) => return buf[..n].to_vec(),
-                    Err(e) if e.kind() == io::ErrorKind::TimedOut => continue,
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                        let _ = timed_out_tx.send(());
+                    }
                     Err(e) => panic!("read: {e}"),
                 }
             }
         });
-        // Let the reader start waiting first.
+        // One read has waited in vain, so the reader runs and is on its way
+        // into the next, which lasts five times this pause.
+        timed_out.recv_timeout(Duration::from_secs(5)).unwrap();
         std::thread::sleep(Duration::from_millis(50));
         let start = Instant::now();
         // No flush: on Unix that is tcdrain, which waits for the other end
