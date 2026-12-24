@@ -356,6 +356,11 @@ impl<L: Link> Drop for Output<L> {
 /// The most inputs taken before the next write.
 const MAX_INPUTS: usize = 1000;
 
+/// The most commands that wait to be sent: some 10 s of a full bus at 250
+/// kbit/s. An application that keeps sending more than the bus takes loses
+/// the rest, rather than have it arrive ever later.
+const MAX_PENDING: usize = 16_384;
+
 /// The next input, or a timeout once a write may be `due`, but at most 2 ms:
 /// what comes in is not kept waiting. A sleep, as the timeout of a channel
 /// lasts up to 16 ms on Windows.
@@ -382,6 +387,8 @@ struct Worker<L: Link> {
     /// Commands that wait until `tx_buf`, which drops what does not fit, is
     /// empty.
     pending: VecDeque<WriterCmd>,
+    /// How many did not fit there either since it was last half empty.
+    refused: u64,
     /// Who else asked to close while the last frames were written.
     closers: Vec<mpsc::Sender<bool>>,
     reasm: Reassembler,
@@ -409,6 +416,7 @@ impl<L: Link> Worker<L> {
             node: NmeaDevice::new(config, Box::new(stats)),
             tx_buf: TxBuffer::with_protocol(config.protocol),
             pending: VecDeque::new(),
+            refused: 0,
             closers: Vec::new(),
             reasm: Reassembler::new(),
             frames_tx,
@@ -483,7 +491,7 @@ impl<L: Link> Worker<L> {
                         }
                         return Ok(());
                     }
-                    Ok(Input::Cmd(cmd)) => self.pending.push_back(cmd),
+                    Ok(Input::Cmd(cmd)) => self.hold(cmd),
                     Ok(Input::Gone(e)) => {
                         return Err(Stop::Lost(format!(
                             "{}: the adapter went away: {e}",
@@ -563,6 +571,30 @@ impl<L: Link> Worker<L> {
         }
     }
 
+    /// Let `cmd` wait for its turn, if there is room.
+    fn hold(&mut self, cmd: WriterCmd) {
+        if self.refused > 0 && self.pending.len() <= MAX_PENDING / 2 {
+            log::warn!(
+                "{}: sending all again; {} messages were dropped",
+                L::NAME,
+                self.refused
+            );
+            self.refused = 0;
+        }
+        // Once full, until half of it has gone: one gap rather than many.
+        if self.refused == 0 && self.pending.len() < MAX_PENDING {
+            self.pending.push_back(cmd);
+            return;
+        }
+        if self.refused == 0 {
+            log::error!(
+                "{}: {MAX_PENDING} messages wait for the bus, dropping what comes next",
+                L::NAME
+            );
+        }
+        self.refused += 1;
+    }
+
     fn write_failed(e: io::Error) -> Stop {
         Stop::Lost(format!("{}: writing to the adapter: {e}", L::NAME))
     }
@@ -638,9 +670,10 @@ impl<L: Link> Worker<L> {
     /// Wait for `due`, or less, while closing. What comes in only counts for
     /// the pace.
     fn pass_closing(&mut self, input: &mpsc::Receiver<Input>, due: Duration) -> io::Result<()> {
-        let mut got = next_or_sleep(input, due);
-        for _ in 0..MAX_INPUTS {
-            match got {
+        for taken in 0..MAX_INPUTS {
+            // What else waits is taken without waiting again.
+            let wait = if taken == 0 { due } else { Duration::ZERO };
+            match next_or_sleep(input, wait) {
                 Ok(Input::Rx(frames, _)) => self.pace.others(&frames, Instant::now()),
                 Ok(Input::Gone(e)) => return Err(e),
                 Ok(Input::Ended(why)) => return Err(io::Error::other(why)),
@@ -648,11 +681,10 @@ impl<L: Link> Worker<L> {
                 Ok(_) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    thread::sleep(due);
+                    thread::sleep(wait);
                     break;
                 }
             }
-            got = next_or_sleep(input, Duration::ZERO);
         }
         Ok(())
     }
@@ -756,6 +788,28 @@ mod tests {
         fn encode(frames: &[CanFrame], out: &mut Vec<u8>) {
             out.extend(frames.iter().map(|f| f.data[0]));
         }
+    }
+
+    /// More than the bus takes does not pile up for ever, and sending starts
+    /// again once there is room.
+    #[test]
+    fn a_backlog_has_an_end() {
+        let config = Config::default();
+        let (frames_tx, _frames_rx) = mpsc::channel();
+        let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
+        let mut worker = Worker::new(writer, &config, frames_tx, Arc::default());
+        let cmd = || WriterCmd::Frame(RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
+        for _ in 0..MAX_PENDING + 10 {
+            worker.hold(cmd());
+        }
+        assert_eq!((worker.pending.len(), worker.refused), (MAX_PENDING, 10));
+        worker.pending.pop_front();
+        worker.hold(cmd());
+        assert_eq!(worker.refused, 11, "not until half of it has gone");
+        worker.pending.truncate(MAX_PENDING / 2);
+        worker.hold(cmd());
+        assert_eq!(worker.pending.len(), MAX_PENDING / 2 + 1);
+        assert_eq!(worker.refused, 0);
     }
 
     /// The adapter still sends the last frame when the close begins: one

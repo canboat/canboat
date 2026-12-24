@@ -346,8 +346,9 @@ pub(super) struct TxBuffer {
     protocol: BusProtocol,
     /// J1939 messages over 8 bytes, going out over ISO TP.
     pub(super) tp: TpSender,
-    /// When the last address claim went out, until the node has seen it.
-    claim_sent: Option<u64>,
+    /// The address claims that went out since the node last looked: the
+    /// address, the NAME, and when. The application may claim for others.
+    claims_sent: Vec<(u8, u64, u64)>,
     /// Whole messages waiting to go out, for a gateway that frames them
     /// itself ([`Self::whole_messages`]); `queue` then stays empty.
     pub(super) messages: Option<VecDeque<RawFrame>>,
@@ -366,7 +367,7 @@ impl TxBuffer {
             fast_seq: HashMap::new(),
             protocol,
             tp: TpSender::new(),
-            claim_sent: None,
+            claims_sent: Vec::new(),
             messages: None,
         }
     }
@@ -405,12 +406,9 @@ impl TxBuffer {
             .next_deadline_except(|src, dst| tp_waits(&self.queue, src, dst))
     }
 
-    /// Whether an address claim from `src` is still queued.
-    fn claim_waits(&self, src: u8) -> bool {
-        self.queue.iter().any(|f| {
-            let (_, pgn, from, _) = iso11783_decompose(f.id);
-            !f.standard && pgn == PGN_ISO_ADDRESS_CLAIM && from == src
-        })
+    /// Whether the claim of an address for a NAME is still queued.
+    fn claim_waits(&self, claim: (u8, u64)) -> bool {
+        self.queue.iter().any(|f| claim_in(f) == Some(claim))
     }
 
     /// Returns the next fast-packet sequence number for
@@ -478,8 +476,11 @@ impl TxBuffer {
                 (_, PGN_TP_CM | PGN_TP_DT, src, dst) if !tp_waits(&self.queue, src, dst) => {
                     self.tp.sent(now, src, dst);
                 }
-                (_, PGN_ISO_ADDRESS_CLAIM, ..) => self.claim_sent = Some(now),
-                _ => {}
+                _ => {
+                    let claim = claim_in(&f);
+                    self.claims_sent
+                        .extend(claim.map(|(src, name)| (src, name, now)));
+                }
             }
         }
         if self.overflowed > 0 && self.queue.len() < TX_BUFFER_CAPACITY / 2 {
@@ -494,6 +495,15 @@ impl TxBuffer {
     pub(super) fn is_empty(&self) -> bool {
         self.queue.is_empty()
     }
+}
+
+/// The address and the NAME of the address claim in `f`, if it is one.
+fn claim_in(f: &TxFrame) -> Option<(u8, u64)> {
+    let (_, pgn, src, _) = iso11783_decompose(f.id);
+    if f.standard || pgn != PGN_ISO_ADDRESS_CLAIM {
+        return None;
+    }
+    Some((src, u64::from_le_bytes(f.data[..].try_into().ok()?)))
 }
 
 /// Whether ISO TP frames from `src` to `dst` are in `queue`.
@@ -947,12 +957,14 @@ impl NmeaDevice {
         // Advance the shared claim state machine and put any claim
         // frames it produced on the wire.
         let was_claimed = self.claim.is_claimed();
-        if let Some(sent) = bus.tx_buf.claim_sent.take() {
-            self.claim.claim_sent(sent);
+        let pending = self.claim.pending_address().map(|a| (a, self.name()));
+        for (src, name, when) in bus.tx_buf.claims_sent.drain(..) {
+            if pending == Some((src, name)) {
+                self.claim.claim_sent(when);
+            }
         }
         // Nobody can contest a claim that is still queued.
-        let pending = self.claim.pending_address();
-        if !pending.is_some_and(|a| bus.tx_buf.claim_waits(a)) {
+        if !pending.is_some_and(|claim| bus.tx_buf.claim_waits(claim)) {
             emit(bus, self.claim.tick(now));
         }
         // The moment we take ownership: announce ourselves once and
@@ -1925,8 +1937,8 @@ mod tests {
         while !bus.tx_buf.is_empty() {
             bus.tx_buf.pop_sent(now_ms());
         }
-        if let Some(sent) = bus.tx_buf.claim_sent.take() {
-            dev.claim.claim_sent(sent);
+        for (_, _, when) in bus.tx_buf.claims_sent.drain(..) {
+            dev.claim.claim_sent(when);
         }
         let deadline = dev.claim.deadline();
         dev.tick(bus, deadline);
@@ -1955,6 +1967,10 @@ mod tests {
         }
         dev.tick(&mut bus, late + window - 1);
         assert_eq!(dev.claim.state(), ClaimState::Pending);
+        // One the application makes for another node changes nothing.
+        let other = RawFrame::new(None, 6, PGN_ISO_ADDRESS_CLAIM, 52, 255, [1; 8]);
+        dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(other));
+        bus.tx_buf.pop_sent(late + window - 1);
         dev.tick(&mut bus, late + window);
         assert!(dev.claim.is_claimed());
     }
