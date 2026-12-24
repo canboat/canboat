@@ -126,11 +126,14 @@ impl Pace {
 
     /// How long to wait at `now` before the next write; zero to write.
     pub fn wait(&self, now: Instant) -> Duration {
-        self.holds.as_ref().map_or(Duration::ZERO, |h| {
-            h.clear
-                .saturating_duration_since(now)
-                .saturating_sub(self.ahead)
-        })
+        self.left(now).saturating_sub(self.ahead)
+    }
+
+    /// How long from `now` the adapter needs to send what it holds.
+    pub fn left(&self, now: Instant) -> Duration {
+        self.holds
+            .as_ref()
+            .map_or(Duration::ZERO, |h| h.clear.saturating_duration_since(now))
     }
 
     /// `frames` of other nodes are reported at `now`: time the adapter did
@@ -209,6 +212,7 @@ mod tests {
         let wait = pace.wait(start);
         assert_eq!(wait, held - ahead);
         assert!(pace.wait(start + wait).is_zero());
+        assert_eq!(pace.left(start + wait), ahead);
         // A sleep too long is made up for: the time still adds up.
         let late = start + wait + time / 2;
         pace.wrote(&frame, late);

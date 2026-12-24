@@ -639,6 +639,10 @@ impl<L: Link> Worker<L> {
             }
             queued = queued.and_then(|()| self.write_all_queued(input));
         }
+        if L::AHEAD.is_some() && queued.is_ok() {
+            // An slcan adapter told to close drops what it still holds.
+            thread::sleep(self.pace.left(Instant::now()));
+        }
         let last = L::shutdown_bytes();
         let closed = if last.is_empty() {
             self.writer.close()
