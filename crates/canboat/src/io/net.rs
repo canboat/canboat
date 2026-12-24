@@ -209,8 +209,12 @@ mod tests {
         let address = format!("tcp://{}", gateway.local_addr().unwrap());
         let (_reader, mut writer) = open_tcp_node(&address, 1).unwrap();
         let _accepted = gateway.accept().unwrap();
-        // Far more than the socket buffers hold.
-        let e = writer.write_all(&vec![0; 64 << 20]).unwrap_err();
+        // Far more than the socket buffers hold, in parts: Windows takes a
+        // single write of any size.
+        let part = vec![0; 1 << 20];
+        let e = (0..64)
+            .find_map(|_| writer.write_all(&part).err())
+            .expect("a write fails");
         assert!(matches!(
             e.kind(),
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
