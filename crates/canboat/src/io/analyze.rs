@@ -15,6 +15,7 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use crate::engine::format::InputFormat;
@@ -121,6 +122,20 @@ fn now_iso_timestamp() -> String {
 /// [`LineFrameReader`]; this function owns only the analyzer-specific
 /// back half: filtering, fast-packet/TP reassembly, and schema decode.
 pub fn decode_stream<R: BufRead, F: FnMut(&DecodedPgn)>(
+    source: R,
+    cfg: &Config<'_>,
+    mut sink: F,
+) -> io::Result<()> {
+    decode_stream_while(source, cfg, |decoded| {
+        sink(decoded);
+        ControlFlow::Continue(())
+    })
+}
+
+/// [`decode_stream`], stopping as soon as `sink` says
+/// [`ControlFlow::Break`]: once its output is gone, say, as a live input
+/// never ends by itself.
+pub(crate) fn decode_stream_while<R: BufRead, F: FnMut(&DecodedPgn) -> ControlFlow<()>>(
     source: R,
     cfg: &Config<'_>,
     mut sink: F,
@@ -248,7 +263,9 @@ pub fn decode_stream<R: BufRead, F: FnMut(&DecodedPgn)>(
                 continue;
             }
         };
-        sink(&decoded);
+        if sink(&decoded).is_break() {
+            break;
+        }
     }
     Ok(())
 }

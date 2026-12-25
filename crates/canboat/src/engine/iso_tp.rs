@@ -206,6 +206,31 @@ fn frame(pgn: u32, src: u8, dst: u8, data: [u8; 8]) -> RawFrame {
     RawFrame::new(None, TP_PRIORITY, pgn, src, dst, data)
 }
 
+/// All frames that carry the whole message `f`, for a writer that keeps no
+/// time and hears no answer: the announcement and the data packets, with
+/// the priority and the time of `f`. `None` when its size needs no
+/// transport or exceeds it.
+#[cfg(feature = "io")]
+pub(crate) fn whole(f: &RawFrame) -> Option<Vec<RawFrame>> {
+    if !(9..=TP_MAX_SIZE).contains(&f.data.len()) {
+        return None;
+    }
+    let t = Transfer {
+        pgn: f.pgn,
+        src: f.src,
+        dst: f.dst,
+        data: f.data.to_vec(),
+        state: State::AwaitCts { deadline: 0 },
+    };
+    let mut frames = vec![t.announce()];
+    frames.extend((1..=t.packets()).map(|seq| t.data_packet(seq)));
+    for one in &mut frames {
+        one.prio = f.prio;
+        one.timestamp.clone_from(&f.timestamp);
+    }
+    Some(frames)
+}
+
 /// The sending half of ISO TP; see the module documentation.
 #[derive(Debug, Default)]
 pub struct TpSender {

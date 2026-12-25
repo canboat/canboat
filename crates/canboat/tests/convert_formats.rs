@@ -782,3 +782,310 @@ fn manufacturers_are_filtered_by_device() {
         6
     );
 }
+
+/// RAW ASCII lines are CAN frames, so a binary reader's whole messages go
+/// out in their fast-packet frames: the 31 messages of the USB-CAN-A fixture
+/// become its 115 frames again, and read back they decode as pgn-test.in
+/// does, with no line refused.
+#[test]
+fn raw_ascii_from_a_binary_input_is_one_frame_per_line() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../analyzer/tests");
+    let plain = std::fs::read(dir.join("pgn-test.in")).expect("read pgn-test.in");
+    let capture = std::fs::read(dir.join("pgn-test-usb-can-a.bin")).expect("read fixture");
+    let raw = run(
+        &["convert", "--from", "usb-can-a", "--to", "raw-ascii"],
+        &capture,
+    );
+    let raw = String::from_utf8(raw).unwrap();
+    assert_eq!(raw.lines().count(), 115, "{raw}");
+    for line in raw.lines() {
+        // `<time> R <canid>` and at most 8 data bytes.
+        assert!(line.split(' ').count() <= 3 + 8, "{line}");
+    }
+    let out = Command::new(canboat())
+        .args(["convert", "--no-banner", "--from", "raw-ascii"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            child.stdin.take().unwrap().write_all(raw.as_bytes())?;
+            child.wait_with_output()
+        })
+        .expect("run canboat");
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("malformed"), "{stderr}");
+    let want = without_timestamps(&run(&["convert", "--no-banner"], &plain));
+    assert_eq!(without_timestamps(&out.stdout), want);
+}
+
+/// A coalesced PLAIN line of a fast-packet goes out in its frames too, as
+/// the binary inputs' messages do.
+#[test]
+fn raw_ascii_splits_a_coalesced_line() {
+    let input = b"2026-01-01T00:00:00.000Z,3,129029,36,255,43,e6,f1,3a,80,9c,c6,0d,00,12,38,\
+aa,49,eb,51,07,00,0c,44,95,fb,15,b8,00,40,e1,33,00,00,00,00,00,13,fc,09,5a,00,8c,00,ff,ff,ff,7f,00\n";
+    let raw = String::from_utf8(run(&["convert", "--to", "raw-ascii"], input)).unwrap();
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), 7, "{raw}");
+    assert_eq!(lines[0], "00:00:00.000 R 0DF80524 00 2B E6 F1 3A 80 9C C6");
+    assert_eq!(lines[6], "00:00:00.000 R 0DF80524 06 7F 00 FF FF FF FF FF");
+}
+
+/// Input that is CAN frames already keeps every one of them, in order: the
+/// frames of an ISO TP transfer, which no longer message replaces, and those
+/// of interleaved fast-packets.
+#[test]
+fn raw_ascii_keeps_the_frames_of_a_capture() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../analyzer/tests");
+    let input = std::fs::read_to_string(dir.join("j1939-iso-tp.in")).expect("read fixture");
+    // `can0  1CECFF21   [8]  20 0C …`: the identifier and the data.
+    let want: Vec<String> = input
+        .lines()
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            (words.next()? == "can0").then_some(())?;
+            let id = words.next()?;
+            words.next()?;
+            Some(format!("{id} {}", words.collect::<Vec<_>>().join(" ")))
+        })
+        .collect();
+    assert!(want.len() >= 4, "{input}");
+    let raw = run(
+        &["convert", "--protocol", "j1939", "--to", "raw-ascii"],
+        input.as_bytes(),
+    );
+    let raw = String::from_utf8(raw).unwrap();
+    let got: Vec<&str> = raw
+        .lines()
+        .map(|l| l.splitn(3, ' ').nth(2).unwrap())
+        .collect();
+    assert_eq!(got, want);
+
+    // A message of source 7 between two frames of its fast-packet, which says
+    // the manufacturer: the filter knows it from the first frame.
+    let mixed = "00:00:00.000 R 1DFF0407 00 09 7D 99 01 02 03 04\n\
+                 00:00:00.001 R 09F11207 01 00 00 FF 7F FF 7F FD\n\
+                 00:00:00.002 R 1DFF0407 01 05 06 07 FF FF FF FF\n";
+    for filter in [&[][..], &["--manufacturer-allow", "b&g"][..]] {
+        let mut args = vec!["convert", "--to", "raw-ascii"];
+        args.extend_from_slice(filter);
+        let raw = String::from_utf8(run(&args, mixed.as_bytes())).unwrap();
+        assert_eq!(raw, mixed, "{filter:?}");
+    }
+}
+
+/// A message that is neither a fast-packet nor fits a frame came by ISO TP,
+/// and goes out so: to all, and to one address, from a line and from a
+/// binary input. Read back it is the same message.
+#[test]
+fn a_long_message_goes_out_as_an_iso_tp_transfer() {
+    for dst in [255, 5] {
+        let line = format!(
+            "2024-01-01T00:00:00.000Z,6,65226,33,{dst},12,a1,a2,a3,a4,a5,a6,a7,a8,a9,aa,ab,ac\n"
+        );
+        let args = |from, to| ["convert", "--protocol", "j1939", "--from", from, "--to", to];
+        let ebl = run(&args("plain", "actisense-ebl"), line.as_bytes());
+        for (from, input) in [("plain", line.as_bytes()), ("actisense-ebl", &ebl)] {
+            for to in ["raw-ascii", "mxpgn"] {
+                let frames = run(&args(from, to), input);
+                let text = String::from_utf8(frames.clone()).unwrap();
+                assert_eq!(text.lines().count(), 3, "{from} to {to}: {text}");
+                let back = run(&args(to, "actisense"), &frames);
+                let back = String::from_utf8(back).unwrap();
+                assert!(
+                    back.contains("A1A2A3A4A5A6A7A8A9AAABAC"),
+                    "{from} to {to}: {back}"
+                );
+            }
+        }
+    }
+}
+
+/// `--pgn` is about the message, not the frames that carry it.
+#[test]
+fn a_pgn_filter_keeps_a_long_message() {
+    let input = b"2024-01-01T00:00:00.000Z,6,65226,33,255,12,a1,a2,a3,a4,a5,a6,a7,a8,a9,aa,ab,ac\n\
+2024-01-01T00:00:00.001Z,6,65227,33,255,12,b1,b2,b3,b4,b5,b6,b7,b8,b9,ba,bb,bc\n";
+    let args = [
+        "convert",
+        "--protocol",
+        "j1939",
+        "--to",
+        "raw-ascii",
+        "--pgn",
+        "65226",
+    ];
+    let raw = String::from_utf8(run(&args, input)).unwrap();
+    assert_eq!(raw.lines().count(), 3, "{raw}");
+    assert!(raw.contains("A1 A2") && !raw.contains("B1 B2"), "{raw}");
+}
+
+/// A fast-packet PGN with more data than a fast-packet holds goes by ISO TP.
+#[test]
+fn a_message_too_long_for_a_fast_packet_goes_by_iso_tp() {
+    let line = format!(
+        "2024-01-01T00:00:00.000Z,3,126208,33,255,224{}\n",
+        ",5a".repeat(224)
+    );
+    let raw = run(&["convert", "--to", "raw-ascii"], line.as_bytes());
+    assert_eq!(String::from_utf8_lossy(&raw).lines().count(), 1 + 32);
+    let back = run(
+        &["convert", "--from", "raw-ascii", "--to", "actisense"],
+        &raw,
+    );
+    assert!(String::from_utf8(back).unwrap().contains(&"5A".repeat(224)));
+}
+
+/// A whole message between the frames of fast-packets with the same PGN and
+/// source gets the number of none that is unfinished, whose reader would
+/// lose it: not of the last one seen, nor of one before that.
+#[test]
+fn a_split_message_does_not_break_an_unfinished_one() {
+    let frame = |data| format!("2024-01-01T00:00:00.000Z,7,130820,7,255,8,{data}\n");
+    let whole = "2024-01-01T00:00:00.001Z,7,130820,7,255,9,7d,99,0a,0b,0c,0d,0e,0f,10\n";
+    let heads = |input: String| -> Vec<String> {
+        let args = ["convert", "--from", "plain-mix-fast", "--to", "raw-ascii"];
+        String::from_utf8(run(&args, input.as_bytes()))
+            .unwrap()
+            .lines()
+            .map(|l| l.split(' ').nth(3).unwrap().to_string())
+            .collect()
+    };
+    let (first, last) = ("09,7d,99,01,02,03,04", "05,06,07,ff,ff,ff,ff");
+    let one = frame(format!("00,{first}")) + whole + &frame(format!("01,{last}"));
+    assert_eq!(heads(one), ["00", "20", "21", "01"]);
+    let two = frame(format!("20,{first}"))
+        + &frame(format!("00,{first}"))
+        + whole
+        + &frame(format!("01,{last}"))
+        + whole
+        + &frame(format!("21,{last}"));
+    assert_eq!(heads(two), ["20", "00", "40", "41", "01", "60", "61", "21"]);
+    // Three frames, the last before the second.
+    let swapped = frame("00,14,7d,99,01,02,03,04".into())
+        + &frame("02,0c,0d,0e,0f,10,11,12".into())
+        + whole
+        + &frame("01,05,06,07,08,09,0a,0b".into());
+    assert_eq!(heads(swapped), ["00", "02", "20", "21", "01"]);
+    // The end of an older message is not that of the one that starts after.
+    let orphan = frame(format!("01,{last}"))
+        + &frame(format!("00,{first}"))
+        + whole
+        + &frame(format!("01,{last}"));
+    assert_eq!(heads(orphan), ["01", "00", "20", "21", "01"]);
+}
+
+/// The last bytes of the output, still in a buffer at the end of the input,
+/// fail too.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_write_error_at_the_end_is_an_error() {
+    let line = b"2024-01-01T00:00:00.000Z,2,127250,1,255,8,01,00,00,ff,7f,ff,7f,fd\n";
+    for to in ["json", "text", "plain"] {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let mut child = Command::new(canboat())
+            .args(["convert", "--no-banner", "--to", to])
+            .stdin(Stdio::piped())
+            .stdout(full)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(line).unwrap();
+        assert!(!child.wait().unwrap().success(), "{to}");
+    }
+}
+
+/// A conversion whose output goes away stops at once with an error, rather
+/// than reading on: a live gateway never ends its input. Each case feeds
+/// its input for as long as the process runs, and has it gone well before
+/// the time is up.
+#[test]
+fn a_write_error_stops_the_conversion() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../analyzer/tests");
+    let plain = std::fs::read(dir.join("pgn-test.in")).expect("read pgn-test.in");
+    let capture = std::fs::read(dir.join("pgn-test-usb-can-a.bin")).expect("read fixture");
+    let cases: [(&[&str], &[u8]); 4] = [
+        // Text output has no banner, whose write would fail first.
+        (
+            &["convert", "--from", "usb-can-a", "--to", "text"],
+            &capture,
+        ),
+        (&["convert", "--to", "text"], &plain),
+        (
+            &["convert", "--from", "usb-can-a", "--to", "raw-ascii"],
+            &capture,
+        ),
+        (&["convert", "--to", "plain"], &plain),
+    ];
+    for (args, input) in cases {
+        let mut child = Command::new(canboat())
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn canboat");
+        drop(child.stdout.take());
+        let mut stdin = child.stdin.take().unwrap();
+        // Apart, as a process that hangs without reading blocks it. Ends once
+        // the process has gone.
+        let input = input.to_vec();
+        let feeder = std::thread::spawn(move || while stdin.write_all(&input).is_ok() {});
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("wait canboat") {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().expect("kill canboat");
+                panic!("{args:?} still runs with its output gone");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        feeder.join().unwrap();
+        assert!(!status.success(), "{args:?} exited {status:?}");
+    }
+}
+
+/// `--from` is ignored for a `.pcap` container, which is read as PLAIN
+/// whatever it says, so a binary `--from` does not drop its frames.
+#[test]
+fn a_binary_from_is_ignored_for_a_pcap() {
+    // One SocketCAN record: CAN id 0x09F50B23 with the EFF flag, PGN 128267.
+    let mut pcap = Vec::new();
+    pcap.extend_from_slice(&0xa1b2_c3d4u32.to_le_bytes());
+    pcap.extend_from_slice(&[0u8; 16]); // version, timezone, accuracy, snaplen
+    pcap.extend_from_slice(&227u32.to_le_bytes()); // LINKTYPE_CAN_SOCKETCAN
+    pcap.extend_from_slice(&1_502_984_881u32.to_le_bytes()); // ts_sec
+    pcap.extend_from_slice(&664_000u32.to_le_bytes()); // ts_usec
+    pcap.extend_from_slice(&16u32.to_le_bytes()); // incl_len
+    pcap.extend_from_slice(&16u32.to_le_bytes()); // orig_len
+    pcap.extend_from_slice(&0x89F5_0B23u32.to_be_bytes());
+    pcap.extend_from_slice(&[8, 0, 0, 0]); // dlc, flags/pad
+    pcap.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff]);
+    let path = std::env::temp_dir().join(format!("canboat-from-{}.pcap", std::process::id()));
+    std::fs::write(&path, &pcap).expect("write pcap");
+    let file = path.to_str().unwrap();
+    for from in [
+        "usb-can-a",
+        "actisense-ebl",
+        "raw-actisense",
+        "json",
+        "raw-ascii",
+    ] {
+        for to in ["plain", "json"] {
+            let out = String::from_utf8(run(
+                &["convert", "--no-banner", "--from", from, "--to", to, file],
+                b"",
+            ))
+            .unwrap();
+            assert!(out.contains("128267"), "--from {from} --to {to}: {out:?}");
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+}
