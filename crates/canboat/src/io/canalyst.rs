@@ -244,12 +244,15 @@ impl Read for PacketReader {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let deadline = Instant::now() + READ_TIMEOUT;
         while self.pos == self.pending.len() {
+            let idle = self.endpoint.pending() == 0;
+            if idle {
+                std::thread::sleep(EMPTY_PAUSE);
+            }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            if self.endpoint.pending() == 0 {
-                std::thread::sleep(EMPTY_PAUSE);
+            if idle {
                 self.endpoint
                     .submit(self.spare.pop().expect("all are spare"));
             }

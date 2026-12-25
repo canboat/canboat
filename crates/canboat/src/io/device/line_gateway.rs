@@ -702,6 +702,11 @@ impl DeviceEncoder for Encoder {
     }
 
     fn failed(&self) {
+        let mut tp = self.tp.lock().expect("tp mutex");
+        // Nothing waits for these any more: the transfers may time out.
+        tp.unwritten.clear();
+        tp.cancelled.clear();
+        drop(tp);
         self.sent
             .0
             .lock()
@@ -1198,8 +1203,10 @@ mod tests {
         assert_eq!(next.lines().count(), 1, "{next}");
         assert_eq!(enc.next_deadline(), None);
         assert!(enc.unfinished());
-        // What cannot be written has no echo to come.
+        // What cannot be written has no echo to come, and nothing waits for
+        // it.
         enc.failed();
+        assert!(enc.next_deadline().is_some());
         let sent = enc.sent.0.lock().unwrap();
         assert!(
             sent.iter()

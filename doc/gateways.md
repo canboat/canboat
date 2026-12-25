@@ -318,7 +318,7 @@ has not yet.
 
 ## How much traffic each takes
 
-A 250 kbit/s bus carries at most about 1,770 full frames a second. Measured in
+A 250 kbit/s bus carries some 1,750 to 1,900 full frames a second, depending on their data. Measured in
 December 2026 with canboat sending as fast as it could, and with the bus
 flooded by another device; other traffic was on the bus too. CPU is the
 processor time canboat used for each second of sending, as part of one core, on
@@ -349,7 +349,7 @@ a Mac (M) or a small Linux virtual machine (L).
 
 On an adapter where canboat is the node, it reports every 5 seconds how busy the
 bus is, and how many frames did not go out as far as it can tell, in PGN 262400:
-not every adapter says when it drops one. For a USB adapter or an ECAN the load
+not every adapter says when it drops one. The first report has no load yet. For a USB adapter or an ECAN the load
 is the bits of the frames received and given to the adapter to send, stuff bits
 included. SocketCAN's is an estimate from the interface's counters.
 
