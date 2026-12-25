@@ -333,9 +333,6 @@ struct IsoTp {
     early: Vec<RawFrame>,
 }
 
-/// How many acknowledgements wait for the packets to be written at most.
-const MAX_EARLY: usize = 16;
-
 impl IsoTp {
     /// Whether an early acknowledgement counts now: all is written of the
     /// transfer that it is for.
@@ -415,7 +412,8 @@ impl Encoder {
         // A write may put several packets on the way at once, and the answer
         // to the last can be here before we hear that they are.
         if frame.data[0] == CM_EOMA && tp.unwritten.contains(&transfer) {
-            if tp.early.len() < MAX_EARLY && !tp.early.contains(&frame) {
+            let known = tp.early.iter().any(|f| (f.dst, f.src) == transfer);
+            if !known && tp.sender.is_acknowledged_by(&frame) {
                 tp.early.push(frame);
             }
             return Vec::new();
@@ -666,7 +664,8 @@ impl DeviceEncoder for Encoder {
     }
 
     fn unfinished(&self) -> bool {
-        !self.tp.lock().expect("tp mutex").sender.is_idle()
+        let tp = self.tp.lock().expect("tp mutex");
+        !tp.sender.is_idle() || !tp.unwritten.is_empty()
     }
 
     fn failed(&self) {
@@ -1116,8 +1115,9 @@ mod tests {
         assert!(enc.encode_frame(&to_peer).unwrap().is_empty(), "queued");
         // It counts once all is written, and not before. A wrong one does not
         // take its place.
-        from_peer([CM_EOMA, 20, 0, 3, 255, 0xEC, 0xFE, 0]);
         from_peer([CM_EOMA, 21, 0, 3, 255, 0xEC, 0xFE, 0]);
+        from_peer([CM_EOMA, 20, 0, 3, 255, 0xEC, 0xFE, 0]);
+        assert_eq!(enc.tp.lock().unwrap().early.len(), 1);
         enc.written(lines[0].as_bytes(), now);
         assert_eq!(enc.skip(lines[1].as_bytes()), 0);
         assert_eq!(enc.next_deadline(), None);

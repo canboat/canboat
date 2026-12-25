@@ -140,6 +140,14 @@ struct Transfer {
 }
 
 impl Transfer {
+    /// Whether the EOMA `f` is for this message, with every packet out.
+    fn is_acknowledged_by(&self, f: &RawFrame) -> bool {
+        let size = u16::from_le_bytes([f.data[1], f.data[2]]) as usize;
+        matches!(self.state, State::AwaitEoma { .. })
+            && size == self.data.len()
+            && f.data[3] == self.packets()
+    }
+
     /// Whether it is for earlier frames to go out first, by `waits`.
     fn waits(&self, waits: impl Fn(u8, u8) -> bool) -> bool {
         !matches!(self.state, State::Held { .. }) && waits(self.src, self.dst)
@@ -278,6 +286,14 @@ impl TpSender {
         self.answered(f).is_some()
     }
 
+    /// Whether `f` is the acknowledgement that ends its transfer.
+    pub(crate) fn is_acknowledged_by(&self, f: &RawFrame) -> bool {
+        f.data[0] == CM_EOMA
+            && self
+                .answered(f)
+                .is_some_and(|i| self.active[i].is_acknowledged_by(f))
+    }
+
     /// How many transfers have ended so far.
     pub(crate) fn ended(&self) -> u64 {
         self.ended
@@ -353,12 +369,7 @@ impl TpSender {
                 // not end the transfer (and start the next) before the
                 // receiver has it all. T3 still aborts a receiver that
                 // never sends the right one.
-                let t = &self.active[i];
-                let size = u16::from_le_bytes([f.data[1], f.data[2]]) as usize;
-                if matches!(t.state, State::AwaitEoma { .. })
-                    && size == t.data.len()
-                    && f.data[3] == packets
-                {
+                if self.active[i].is_acknowledged_by(f) {
                     self.finish(now, i)
                 } else {
                     Vec::new()

@@ -947,6 +947,19 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                 None => continue,
             },
             WriterCmd::Shutdown(done) => {
+                // What the encoder has ready still goes, and counts.
+                let last = encoder.poll(now_ms());
+                if !last.is_empty() {
+                    if let Err(e) = write_batch(writer, &encoder, &last, progress) {
+                        encoder.failed();
+                        log::warn!("device write failed: {e}");
+                        if let Some(done) = done {
+                            let _ = done.send(false);
+                        }
+                        return true;
+                    }
+                    unflushed = true;
+                }
                 let bytes = encoder.shutdown_bytes();
                 let sent = bytes.is_empty() && !unflushed
                     || match writer.write_all(&bytes).and_then(|()| writer.flush()) {
@@ -1380,6 +1393,45 @@ mod tests {
             ));
             assert_eq!(port.0, expected);
             assert_eq!(closed.recv(), Ok(true));
+        }
+    }
+
+    /// What the encoder has ready goes out before the end, and the close is
+    /// confirmed when nothing is left.
+    #[test]
+    fn a_close_sends_what_is_ready() {
+        struct Ready(Mutex<Vec<u8>>, bool);
+        impl DeviceEncoder for Ready {
+            fn encode_frame(&self, _: &RawFrame) -> Option<Vec<u8>> {
+                None
+            }
+            fn poll(&self, _: u64) -> Vec<u8> {
+                std::mem::take(&mut self.0.lock().unwrap())
+            }
+            fn unfinished(&self) -> bool {
+                self.1 || !self.0.lock().unwrap().is_empty()
+            }
+            fn shutdown_bytes(&self) -> Vec<u8> {
+                b"bye".to_vec()
+            }
+        }
+        for unfinished in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            let (done, closed) = mpsc::channel();
+            tx.send(WriterCmd::Shutdown(Some(done))).unwrap();
+            let encoder = Ready(Mutex::new(b"last\n".to_vec()), unfinished);
+            let mut out = Vec::new();
+            let progress = AtomicU64::new(0);
+            assert!(writer_thread(
+                &mut out,
+                encoder,
+                Vec::new(),
+                None,
+                rx,
+                &progress
+            ));
+            assert_eq!(out, b"last\nbye");
+            assert_eq!(closed.recv(), Ok(!unfinished));
         }
     }
 
