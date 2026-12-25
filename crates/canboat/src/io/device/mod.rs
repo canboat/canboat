@@ -894,8 +894,8 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
             (d, k) => d.or(k),
         };
         let waiting = rx.try_recv().ok();
-        if (waiting.is_none() || !back_to_back) && std::mem::take(&mut unflushed) {
-            let _ = writer.flush();
+        if (waiting.is_none() || !back_to_back) && unflushed && writer.flush().is_ok() {
+            unflushed = false;
         }
         let cmd = match (waiting, wake) {
             (Some(cmd), _) => cmd,
