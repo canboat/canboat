@@ -947,6 +947,17 @@ fn recombine_frames_text_debug() {
     run_case("recombine-frames.in", "recombine-frames.out", &["--debug"]);
 }
 
+/// Frames of an incomplete message don't end up in a later one that reuses
+/// its sequence counter (canboat#1278).
+#[test]
+fn stale_frames_json() {
+    run_case(
+        "stale-frames.in",
+        "stale-frames.out",
+        &["--json", "--nv", "--units", "si", "--fixtime", "stale"],
+    );
+}
+
 #[test]
 fn signed_offset_range() {
     run_case(
