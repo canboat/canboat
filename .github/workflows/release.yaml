@@ -381,6 +381,8 @@ jobs:
     # Environments), not in the repository secrets, so only this job can
     # read it; restrict the environment to the v* tag pattern there.
     environment: crates-io
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -416,6 +418,7 @@ jobs:
   notify-canboat-wasm:
     needs: crates-io
     runs-on: ubuntu-latest
+    permissions: {}
     steps:
       - name: Check for the release app
         id: app

@@ -186,7 +186,7 @@ getMaxRange(const char *name, uint32_t size, double resolution, bool sign, doubl
 
   r = ((double) maxValue + (offset - wholeOffset)) * resolution;
   logDebug(
-      "%s bits=%llu sign=%u maxValue=%lld res=%g offset=%g -> rangeMax %g\n", name, highbit, sign, maxValue, resolution, offset, r);
+      "%s bits=%u sign=%u maxValue=%" PRIu64 " res=%g offset=%g -> rangeMax %g\n", name, highbit, sign, maxValue, resolution, offset, r);
   return r;
 }
 
@@ -632,7 +632,7 @@ extern void fillFieldType(bool doUnitFixup)
       exit(2);
     }
     pgnList[i].fieldCount = j;
-    logDebug("PGN %u '%s' has %u fields\n", pgnList[i].pgn, pname, j);
+    logDebug("PGN %u '%s' has %zu fields\n", pgnList[i].pgn, pname, j);
   }
 
   for (size_t i = 0; i < ARRAY_SIZE(fieldtypeEnums); i++)
@@ -653,7 +653,7 @@ extern void fillFieldTypeLookupField(Field *f, const char *lookup, const size_t 
   f->ft = getFieldType(ft);
   if (f->ft == NULL)
   {
-    logAbort("LookupFieldType %s(%d) contains an invalid fieldtype '%s'\n", lookup, key, ft);
+    logAbort("LookupFieldType %s(%zu) contains an invalid fieldtype '%s'\n", lookup, key, ft);
   }
   f->unit       = f->ft->unit;
   f->resolution = f->ft->resolution;

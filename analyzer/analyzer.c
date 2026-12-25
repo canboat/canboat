@@ -925,10 +925,10 @@ void setSystemClock(void)
   {
     if (settimeofday(&gps, 0))
     {
-      logError("Failed to adjust system clock to %" PRIu64 "/%06u\n", (uint64_t) gps.tv_sec, gps.tv_usec);
+      logError("Failed to adjust system clock to %" PRIu64 "/%06ld\n", (uint64_t) gps.tv_sec, (long) gps.tv_usec);
       return;
     }
-    logDebug("Set system clock to %" PRIu64 "/%06u\n", (uint64_t) gps.tv_sec, gps.tv_usec);
+    logDebug("Set system clock to %" PRIu64 "/%06ld\n", (uint64_t) gps.tv_sec, (long) gps.tv_usec);
     return;
   }
 
@@ -939,24 +939,24 @@ void setSystemClock(void)
 
   if (delta.tv_usec < 2000 && delta.tv_usec > -2000)
   {
-    logDebug("Forget about small system clock skew %d\n", delta.tv_usec);
+    logDebug("Forget about small system clock skew %ld\n", (long) delta.tv_usec);
     return;
   }
 
   if (adjtime(&delta, &olddelta))
   {
-    logError("Failed to adjust system clock by %d usec\n", delta.tv_usec);
+    logError("Failed to adjust system clock by %ld usec\n", (long) delta.tv_usec);
     return;
   }
 
   if (isLogLevelEnabled(LOG_DEBUG))
   {
-    logDebug("Now = %" PRIu64 "/%06u ", (uint64_t) now.tv_sec, now.tv_usec);
-    logDebug("GPS = %" PRIu64 "/%06u ", (uint64_t) gps.tv_sec, gps.tv_usec);
-    logDebug("Adjusting system clock by %d usec\n", delta.tv_usec);
+    logDebug("Now = %" PRIu64 "/%06ld ", (uint64_t) now.tv_sec, (long) now.tv_usec);
+    logDebug("GPS = %" PRIu64 "/%06ld ", (uint64_t) gps.tv_sec, (long) gps.tv_usec);
+    logDebug("Adjusting system clock by %ld usec\n", (long) delta.tv_usec);
     if (olddelta.tv_sec || olddelta.tv_usec)
     {
-      logDebug("(Old delta not yet completed %" PRIu64 "/%d\n", (uint64_t) olddelta.tv_sec, olddelta.tv_usec);
+      logDebug("(Old delta not yet completed %" PRIu64 "/%ld\n", (uint64_t) olddelta.tv_sec, (long) olddelta.tv_usec);
     }
   }
 
@@ -1159,7 +1159,7 @@ static void printCanFormat(RawMessage *msg)
     }
     p->frames |= UINT32_C(1) << frame;
 
-    logDebug("Using buffer %u for reassembly of PGN %u: size %zu frame %u sequence %u idx=%zu frames=%x mask=%x\n",
+    logDebug("Using buffer %zu for reassembly of PGN %u: size %zu frame %u sequence %u idx=%zu frames=%x mask=%x\n",
              buffer,
              msg->pgn,
              p->size,
@@ -2202,7 +2202,7 @@ extern bool printFields(const Pgn *pgn, const uint8_t *data, int length, bool sh
           sep = "";
         }
       }
-      logDebug("variableFields: repetition=%d field=%" PRIu8 " variableFieldStart=%" PRIu8 " variableFieldCount=%" PRIu8
+      logDebug("variableFields: repetition=%d field=%zu variableFieldStart=%" PRIu8 " variableFieldCount=%" PRIu8
                " remaining=%zu\n",
                repetition,
                i + 1,
@@ -2214,7 +2214,7 @@ extern bool printFields(const Pgn *pgn, const uint8_t *data, int length, bool sh
 
     if (!field->camelName && !field->name)
     {
-      logDebug("PGN %u has unknown bytes at end: %u\n", pgn->pgn, length - (startBit >> 3));
+      logDebug("PGN %u has unknown bytes at end: %zu\n", pgn->pgn, length - (startBit >> 3));
       break;
     }
 
