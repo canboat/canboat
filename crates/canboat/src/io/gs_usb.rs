@@ -27,7 +27,7 @@ use crate::engine::codec::raw::{Capabilities, Event, RawCodec};
 use crate::engine::codec::raw_can::CanFrame;
 
 /// The ids Linux's `gs_usb` driver knows.
-const IDS: [(u16, u16); 6] = [
+pub(crate) const IDS: [(u16, u16); 6] = [
     (0x1D50, 0x606F), // candleLight and most others
     (0x1209, 0x2323), // candleLight
     (0x1CD2, 0x606F), // CES CANext FD
@@ -38,7 +38,7 @@ const IDS: [(u16, u16); 6] = [
 
 /// The ids of the same boards with SLCAN firmware, which makes them serial
 /// ports.
-const SLCAN_IDS: [(u16, u16); 2] = [
+pub(crate) const SLCAN_IDS: [(u16, u16); 2] = [
     (0xAD50, 0x60C4), // CANable, CANtact
     (0x16D0, 0x117E), // CANable 2
 ];

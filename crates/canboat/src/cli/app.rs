@@ -11,6 +11,7 @@
 //!   (subsumes `analyzer`, `nif2analyzer`, the various `*2*` shunts).
 //! - `interface` — bridge a live gateway (NGT-1, iKonvert, SocketCAN,
 //!   Maretron IPG) to/from stdout.
+//! - `probe` — find the gateways and CAN adapters there are.
 //! - `server` — the device → analyzer → n2kd pipeline daemon.
 //! - `tui` — the terminal browser.
 //! - `replay` — pace a captured stream at its original wall-clock rhythm.
@@ -24,7 +25,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use super::{convert, format_message, interface, legacy, replay, tui};
+use super::{convert, format_message, interface, legacy, probe, replay, tui};
 use crate::{n2kd, server};
 
 #[derive(Debug, Parser)]
@@ -50,6 +51,10 @@ enum Command {
 
     /// Bridge a live gateway to and from stdin/stdout.
     Interface(interface::Args),
+
+    /// Find the gateways and CAN adapters on this computer and the network.
+    #[command(long_about = probe::LONG_ABOUT)]
+    Probe(probe::Args),
 
     /// Run the single-process device → analyzer → n2kd pipeline server.
     Server(Box<server::Args>),
@@ -131,6 +136,7 @@ pub fn main() -> ExitCode {
             crate::cli::log_startup(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             run_server(config)
         }
+        Command::Probe(args) => probe::run(args),
         Command::Tui(args) => run_tui(args),
         Command::Replay(args) => replay::run(args),
         Command::N2kd(args) => n2kd::app::run(*args),

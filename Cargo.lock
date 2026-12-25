@@ -286,6 +286,7 @@ dependencies = [
  "env_logger",
  "flate2",
  "futures",
+ "if-addrs",
  "indexmap",
  "itoa",
  "libc",

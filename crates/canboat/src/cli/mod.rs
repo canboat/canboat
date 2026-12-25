@@ -31,6 +31,7 @@ pub mod help;
 mod interface;
 mod legacy;
 pub mod manufacturer;
+mod probe;
 mod replay;
 mod stop_signal;
 mod tui;

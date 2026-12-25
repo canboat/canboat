@@ -77,6 +77,7 @@ cli = [
     "dep:clap", "dep:env_logger", "dep:anyhow",
     "dep:serde", "dep:serde_json", "dep:tokio", "dep:crossterm",
     "dep:ratatui", "dep:futures", "dep:chrono", "dep:indexmap", "usb",
+    "dep:if-addrs",
 ]
 
 [dependencies]
@@ -114,6 +115,8 @@ world_magnetic_model = { version = "1.2025.0", optional = true }
 mdns-sd    = { version = "0.23", optional = true, default-features = false, features = ["logging"] }
 
 # cli
+# `canboat probe` asks each network interface for EByte gateways.
+if-addrs   = { version = "0.15", optional = true }
 clap       = { workspace = true, optional = true }
 env_logger = { workspace = true, optional = true }
 # Async runtime + terminal UI, used only by the `tui` subcommand.
