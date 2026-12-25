@@ -823,7 +823,14 @@ fn write_batch<F, E: DeviceEncoder<F>>(
         if done == bytes.len() {
             return Ok(());
         }
-        match writer.write(&bytes[done..]) {
+        // The rest of a line that a write stopped in, on its own: there may be
+        // second thoughts after it.
+        let line = bytes[done..].iter().position(|&b| b == b'\n');
+        let end = match line {
+            Some(at) if told != done => done + at + 1,
+            _ => bytes.len(),
+        };
+        match writer.write(&bytes[done..end]) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(n) => done += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -1360,6 +1367,39 @@ mod tests {
             assert_eq!(port.0, expected);
             assert_eq!(closed.recv(), Ok(true));
         }
+    }
+
+    /// Nothing after a line that a write stopped in goes out before the
+    /// encoder is asked about it.
+    #[test]
+    fn a_batch_can_be_cut_short_at_every_line() {
+        /// Takes four bytes at first, then all.
+        struct Short(Vec<Vec<u8>>);
+        impl Write for Short {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let n = if self.0.is_empty() { 4 } else { buf.len() };
+                self.0.push(buf[..n].to_vec());
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        /// Has no use for the third line.
+        struct Picky;
+        impl DeviceEncoder for Picky {
+            fn encode_frame(&self, _: &RawFrame) -> Option<Vec<u8>> {
+                None
+            }
+            fn skip(&self, rest: &[u8]) -> usize {
+                if rest.starts_with(b"c") { 2 } else { 0 }
+            }
+        }
+        let mut writer = Short(Vec::new());
+        let progress = AtomicU64::new(0);
+        write_batch(&mut writer, &Picky, b"a\nbbbb\nc\nd\ne\n", &progress).unwrap();
+        let expected: [&[u8]; 3] = [b"a\nbb", b"bb\n", b"d\ne\n"];
+        assert_eq!(writer.0, expected);
     }
 
     /// A device that ends its stream is gone too.

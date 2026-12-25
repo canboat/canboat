@@ -205,6 +205,8 @@ pub struct TpSender {
     active: Vec<Transfer>,
     /// Transfers waiting for theirs to finish, oldest first.
     queued: VecDeque<Transfer>,
+    /// How many transfers have come to their end, good or bad.
+    ended: u64,
 }
 
 impl TpSender {
@@ -276,6 +278,11 @@ impl TpSender {
         self.answered(f).is_some()
     }
 
+    /// How many transfers have ended so far.
+    pub(crate) fn ended(&self) -> u64 {
+        self.ended
+    }
+
     /// The running transfer that `f` is about.
     fn answered(&self, f: &RawFrame) -> Option<usize> {
         if f.pgn != PGN_TP_CM || f.data.len() < 8 {
@@ -298,6 +305,7 @@ impl TpSender {
     /// End transfer `i` and start the next one queued for its pair.
     fn finish(&mut self, now: u64, i: usize) -> Vec<RawFrame> {
         let done = self.active.swap_remove(i);
+        self.ended += 1;
         match self
             .queued
             .iter()

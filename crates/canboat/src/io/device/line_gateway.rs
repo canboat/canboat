@@ -27,7 +27,7 @@ use crate::engine::format::{
     actisense_ascii, candump, iso11783_compose, iso11783_decompose, mxpgn, seasmart, ydwg02,
 };
 use crate::engine::frame::FASTPACKET_MAX_SIZE;
-use crate::engine::iso_tp::{CM_ABORT, CM_EOMA, PGN_TP_CM, PGN_TP_DT, TP_MAX_SIZE, TpSender};
+use crate::engine::iso_tp::{PGN_TP_CM, PGN_TP_DT, TP_MAX_SIZE, TpSender};
 use crate::engine::reassembly::{Reassembled, Reassembler};
 use crate::engine::startup::format_iso_ms;
 use crate::engine::{BusProtocol, FramePacketType, RawFrame};
@@ -77,8 +77,9 @@ impl LineFormat {
 #[derive(Clone, Default)]
 pub struct Sent(Arc<Mutex<VecDeque<SentFrame>>>);
 
-/// A CAN id without its source address, the data, and when it was sent.
-type SentFrame = (u32, Vec<u8>, Instant);
+/// A CAN id without its source address, the data, and when it was written:
+/// `None` before that.
+type SentFrame = (u32, Vec<u8>, Option<Instant>);
 
 /// How long an echo of a frame written is waited for.
 const ECHO_WAIT: Duration = Duration::from_secs(2);
@@ -89,13 +90,29 @@ impl Sent {
         canid & !0xff
     }
 
+    /// A frame is about to be written: its echo may be here before we hear
+    /// that it is.
     fn note(&self, canid: u32, data: &[u8]) {
         let mut sent = self.0.lock().expect("sent mutex");
         let now = Instant::now();
-        while sent.front().is_some_and(|(_, _, at)| now - *at > ECHO_WAIT) {
+        while matches!(sent.front(), Some((_, _, Some(at))) if now - *at > ECHO_WAIT) {
             sent.pop_front();
         }
-        sent.push_back((Self::key(canid), data.to_vec(), now));
+        sent.push_back((Self::key(canid), data.to_vec(), None));
+    }
+
+    /// The first such frame that was not written is, or never will be.
+    fn settle(&self, (canid, data): &(u32, Vec<u8>), written: bool) {
+        let mut sent = self.0.lock().expect("sent mutex");
+        let key = Self::key(*canid);
+        let this = |(k, d, at): &SentFrame| *k == key && d == data && at.is_none();
+        if let Some(i) = sent.iter().position(this) {
+            if written {
+                sent[i].2 = Some(Instant::now());
+            } else {
+                sent.remove(i);
+            }
+        }
     }
 
     /// Whether `canid` and `data` echo a frame written, which is then
@@ -104,10 +121,9 @@ impl Sent {
         let mut sent = self.0.lock().expect("sent mutex");
         let now = Instant::now();
         let key = Self::key(canid);
-        match sent
-            .iter()
-            .position(|(k, d, at)| *k == key && d == data && now - *at <= ECHO_WAIT)
-        {
+        match sent.iter().position(|(k, d, at)| {
+            *k == key && d == data && at.is_none_or(|at| now - at <= ECHO_WAIT)
+        }) {
             Some(i) => {
                 sent.remove(i);
                 true
@@ -382,17 +398,11 @@ impl Encoder {
             return Vec::new();
         }
         let transfer = (frame.dst, frame.src);
-        // The receiver cannot have what is still to be written. But for the
-        // last packet: its answer may be here before we hear that it is.
-        let unwritten = tp.unwritten.iter().filter(|&&t| t == transfer).count();
-        if frame.data[0] == CM_EOMA && unwritten > 1 {
-            return Vec::new();
-        }
+        let ended = tp.sender.ended();
         let answer = tp.sender.on_frame(now_ms, &frame);
-        // It ended early, by the receiver's Abort or by ours: the packets
-        // that did not go out are of no use.
-        let aborted = |f: &RawFrame| f.data[0] == CM_ABORT;
-        if aborted(&frame) || answer.first().is_some_and(aborted) {
+        // By an Abort, or because the receiver has it all, perhaps before we
+        // hear that all is written: what is not is of no use.
+        if tp.sender.ended() != ended {
             let IsoTp {
                 unwritten,
                 cancelled,
@@ -595,14 +605,17 @@ impl DeviceEncoder for Encoder {
     /// The gap to the next packet, and the wait for the receiver, run from
     /// here: a window of packets takes seconds at the pace of some gateways.
     fn written(&self, bytes: &[u8], now_ms: u64) {
+        let lines = || bytes.split_inclusive(|&b| b == b'\n');
+        if self.format == LineFormat::YdwgRaw {
+            for frame in lines().filter_map(raw_frame) {
+                self.sent.settle(&frame, true);
+            }
+        }
         let mut tp = self.tp.lock().expect("tp mutex");
         if tp.unwritten.is_empty() && tp.cancelled.is_empty() {
             return;
         }
-        for transfer in bytes
-            .split_inclusive(|&b| b == b'\n')
-            .filter_map(transfer_of)
-        {
+        for transfer in lines().filter_map(transfer_of) {
             // The one being written when its transfer was cancelled: those
             // come before any of the next.
             if let Some(i) = tp.cancelled.iter().position(|&t| t == transfer) {
@@ -630,10 +643,22 @@ impl DeviceEncoder for Encoder {
             && let Some(i) = tp.cancelled.iter().position(|&t| t == transfer)
         {
             tp.cancelled.swap_remove(i);
+            // No echo of it will come.
+            if let Some(frame) = raw_frame(line) {
+                self.sent.settle(&frame, false);
+            }
             skipped += line.len();
         }
         skipped
     }
+}
+
+/// The CAN id and data of a RAW line as written: `1CEBFF07 01 …`.
+fn raw_frame(line: &[u8]) -> Option<(u32, Vec<u8>)> {
+    let mut fields = std::str::from_utf8(line).ok()?.split_ascii_whitespace();
+    let id = u32::from_str_radix(fields.next()?, 16).ok()?;
+    let data: Result<_, _> = fields.map(|b| u8::from_str_radix(b, 16)).collect();
+    Some((id, data.ok()?))
 }
 
 /// The source and destination of the ISO TP frame in `line`, if it has one:
@@ -738,6 +763,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::iso_tp::{CM_ABORT, CM_EOMA};
 
     #[test]
     fn an_11_bit_identifier_too_large_is_not_sent() {
@@ -1003,6 +1029,10 @@ mod tests {
         super::super::write_batch(&mut lines, &enc, &window, &progress).unwrap();
         assert_eq!(lines.got.len(), 2, "{:?}", lines.got);
         assert_eq!(progress.into_inner(), 2);
+        // Only what went out has an echo to come.
+        let sent = enc.sent.0.lock().unwrap().clone();
+        let packets = sent.iter().filter(|(id, ..)| *id == 0x1CEB_3000);
+        assert_eq!(packets.count(), 2);
         // The next transfer's announcement goes out, and has its time.
         let next = lines.answer;
         assert_eq!(next, rts);
@@ -1030,15 +1060,11 @@ mod tests {
         let window = String::from_utf8(enc.poll(now)).unwrap();
         let lines: Vec<_> = window.split_inclusive('\n').collect();
         assert_eq!(lines.len(), 3);
-        let eoma = [CM_EOMA, 20, 0, 3, 255, 0xEC, 0xFE, 0];
-        enc.written(lines[0].as_bytes(), now);
-        from_peer(eoma);
-        assert!(!enc.tp.lock().unwrap().sender.is_idle(), "too early");
-        enc.written(lines[1].as_bytes(), now);
-        from_peer(eoma);
+        from_peer([CM_EOMA, 20, 0, 3, 255, 0xEC, 0xFE, 0]);
         assert!(enc.tp.lock().unwrap().sender.is_idle());
-        enc.written(lines[2].as_bytes(), now);
-        assert!(enc.tp.lock().unwrap().unwritten.is_empty());
+        enc.written(window.as_bytes(), now);
+        let tp = enc.tp.lock().unwrap();
+        assert!(tp.unwritten.is_empty() && tp.cancelled.is_empty());
     }
 
     #[test]
