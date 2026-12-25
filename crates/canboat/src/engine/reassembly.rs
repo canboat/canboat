@@ -90,13 +90,22 @@ const PGN_ISO_TP_CM: u32 = 60416;
 const PGN_ISO_TP_DT: u32 = 60160;
 const TP_CM_BAM: u8 = 32;
 const TP_CM_RTS: u8 = 16;
+const TP_CM_EOMA: u8 = 19;
 const TP_CM_ABORT: u8 = 255;
-/// Max slots for in-flight ISO TP sessions — one per source, so 16
-/// covers a very active bus.
-const ISO_TP_SLOTS: usize = 16;
+/// Max slots for in-flight ISO TP sessions — one per source and
+/// destination, so 64 covers a very active bus.
+const ISO_TP_SLOTS: usize = 64;
 /// Absolute upper bound on a TP payload — 255 packets × 7 bytes.
 /// Real-world PGN 129540 with many sats is well under 500 bytes.
 const ISO_TP_MAX_SIZE: usize = 255 * BUCKET_N_SIZE;
+
+/// Whether `frame` only ends an ISO TP transfer: an abort, or the end of
+/// message from its receiver. It goes the other way than the transfer it
+/// ends, so a source or destination filter must not keep it from
+/// [`Reassembler::push`], which never returns it.
+pub(crate) fn ends_iso_tp_transfer(frame: &RawFrame) -> bool {
+    frame.pgn == PGN_ISO_TP_CM && matches!(frame.data.first(), Some(&(TP_CM_EOMA | TP_CM_ABORT)))
+}
 
 /// What the reassembler emitted in response to a `push` call.
 #[derive(Debug, PartialEq, Eq)]
@@ -258,8 +267,9 @@ fn log_incomplete(
     );
 }
 
-/// One in-flight ISO TP session (BAM or RTS). Keyed on source
-/// address — the spec allows one transfer per source at a time.
+/// One in-flight ISO TP session (BAM or RTS). Keyed on source and
+/// destination address: a source can broadcast one while it sends
+/// another to a single device.
 #[derive(Debug, Clone, Default)]
 struct TpSlot {
     used: bool,
@@ -272,6 +282,10 @@ struct TpSlot {
     total_size: usize,
     /// Packet count declared by the CM frame.
     packets: u8,
+    /// A broadcast (BAM) rather than an addressed transfer (RTS).
+    broadcast: bool,
+    /// The highest sequence number received.
+    highest: u8,
     /// Bitmask of received sequence numbers, bit `n` = seq `n+1`.
     received: [u64; 4],
     /// ISO timestamp of the CM frame — reused on the synthesized
@@ -590,10 +604,10 @@ impl Reassembler {
     }
 
     /// Handle a PGN 60416 TP.CM frame. `BAM` and `RTS` open a fresh
-    /// TP session for this source; `Abort` closes one down; the
-    /// other control bytes (CTS / EOM) are peer responses to an
-    /// RTS session we, as a monitor, don't participate in and are
-    /// swallowed too.
+    /// TP session for this source and destination; `Abort` closes one
+    /// down, as does the receiver's end of message (EOMA). CTS is a
+    /// peer response to an RTS session we, as a monitor, don't
+    /// participate in and is swallowed too.
     ///
     /// Never emits `PassThrough` — a CM frame is plumbing, never
     /// user-facing.
@@ -604,13 +618,7 @@ impl Reassembler {
         let control = frame.data[0];
         match control {
             TP_CM_BAM | TP_CM_RTS => {}
-            TP_CM_ABORT => {
-                // Drop any in-flight session for this source.
-                if let Some(i) = self.find_tp_slot(frame.src) {
-                    self.tp_slots[i].used = false;
-                }
-                return Reassembled::Partial;
-            }
+            TP_CM_EOMA | TP_CM_ABORT => {}
             _ => return Reassembled::Partial,
         }
         // Need 8 CM bytes to decode. A short frame is malformed; log
@@ -628,6 +636,25 @@ impl Reassembler {
         let packets = frame.data[3];
         let target_pgn =
             (frame.data[5] as u32) | ((frame.data[6] as u32) << 8) | ((frame.data[7] as u32) << 16);
+        if control == TP_CM_ABORT {
+            // Either side can abort. The PGN tells the transfer from one the
+            // other way between the same two devices.
+            self.close_tp_slot(frame.src, frame.dst, target_pgn);
+            self.close_tp_slot(frame.dst, frame.src, target_pgn);
+            return Reassembled::Partial;
+        }
+        if control == TP_CM_EOMA {
+            // The receiver has it all, so nothing more will come: what we
+            // still miss must not be filled in by a later transfer. A sender
+            // ignores one with another size, so that ends nothing.
+            if let Some(i) = self.find_tp_slot(frame.dst, frame.src)
+                && self.tp_slots[i].total_size == total_size
+                && self.tp_slots[i].packets == packets
+            {
+                self.close_tp_slot(frame.dst, frame.src, target_pgn);
+            }
+            return Reassembled::Partial;
+        }
         if packets == 0 || total_size == 0 || total_size > ISO_TP_MAX_SIZE {
             log::warn!(
                 "ISO TP CM from src={} declares implausible size={} packets={}; dropping",
@@ -637,7 +664,7 @@ impl Reassembler {
             );
             return Reassembled::Partial;
         }
-        let slot_idx = match self.claim_tp_slot(frame.src) {
+        let slot_idx = match self.claim_tp_slot(frame.src, frame.dst) {
             Some(i) => i,
             None => {
                 return Reassembled::Error(ReassemblyError::OutOfSlots {
@@ -652,6 +679,8 @@ impl Reassembler {
         slot.target_pgn = target_pgn;
         slot.total_size = total_size;
         slot.packets = packets;
+        slot.broadcast = control == TP_CM_BAM;
+        slot.highest = 0;
         slot.received = [0; 4];
         slot.timestamp = frame.timestamp;
         slot.data.clear();
@@ -672,7 +701,7 @@ impl Reassembler {
         if frame.data.is_empty() {
             return Reassembled::Error(ReassemblyError::EmptyData);
         }
-        let Some(slot_idx) = self.find_tp_slot(frame.src) else {
+        let Some(slot_idx) = self.find_tp_slot(frame.src, frame.dst) else {
             log::debug!(
                 "ISO TP DT from src={} with no open session; dropping",
                 frame.src
@@ -690,6 +719,23 @@ impl Reassembler {
             );
             return Reassembled::Partial;
         }
+        // A broadcast sends each packet once and in order, so a sequence
+        // number that doesn't go up is from a later transfer whose
+        // announcement was lost: it must not fill this one's gaps. (An
+        // addressed transfer can send packets again when asked to.)
+        if slot.broadcast && sequence <= slot.highest {
+            log::debug!(
+                "ISO TP broadcast of pgn={} from src={} is incomplete: \
+                 packet {} came after {}; dropping it",
+                slot.target_pgn,
+                frame.src,
+                sequence,
+                slot.highest
+            );
+            slot.used = false;
+            return Reassembled::Partial;
+        }
+        slot.highest = slot.highest.max(sequence);
         // 1-based sequence → 0-based bit position → chunk offset.
         let seq_zero_based = (sequence - 1) as usize;
         let bit_word = seq_zero_based / 64;
@@ -734,15 +780,26 @@ impl Reassembler {
         Reassembled::Complete(reassembled)
     }
 
-    fn find_tp_slot(&self, src: u8) -> Option<usize> {
-        self.tp_slots.iter().position(|s| s.used && s.src == src)
+    fn find_tp_slot(&self, src: u8, dst: u8) -> Option<usize> {
+        self.tp_slots
+            .iter()
+            .position(|s| s.used && s.src == src && s.dst == dst)
     }
 
-    /// Reuse or reset a slot for `src`. Prefers an existing slot for
-    /// this source (matching the "one session per src" invariant);
+    /// Close the session from `src` to `dst`, if it is for `pgn`.
+    fn close_tp_slot(&mut self, src: u8, dst: u8, pgn: u32) {
+        if let Some(i) = self.find_tp_slot(src, dst)
+            && self.tp_slots[i].target_pgn == pgn
+        {
+            self.tp_slots[i].used = false;
+        }
+    }
+
+    /// Reuse or reset a slot for `src` and `dst`. Prefers an existing
+    /// slot for them (they have one session at a time);
     /// otherwise picks a free slot, else evicts the oldest.
-    fn claim_tp_slot(&mut self, src: u8) -> Option<usize> {
-        if let Some(existing) = self.find_tp_slot(src) {
+    fn claim_tp_slot(&mut self, src: u8, dst: u8) -> Option<usize> {
+        if let Some(existing) = self.find_tp_slot(src, dst) {
             self.tp_next_age = self.tp_next_age.wrapping_add(1);
             let age = self.tp_next_age;
             self.tp_slots[existing].src = src;
@@ -765,6 +822,7 @@ impl Reassembler {
         self.tp_slots[idx] = TpSlot {
             used: true,
             src,
+            dst,
             age,
             ..TpSlot::default()
         };
@@ -1305,13 +1363,135 @@ mod tests {
             pgn: 60416,
             src: 23,
             dst: 255,
-            data: smallvec![255, 0, 0, 0, 0, 0, 0, 0],
+            data: smallvec![255, 1, 0xff, 0xff, 0xff, 0x04, 0xfa, 0x01],
         };
         assert_eq!(r.push(abort, FramePacketType::Single), Reassembled::Partial);
         // A DT arriving after the abort must not resurrect the slot
         // (we no longer have an open session for src 23).
-        let dt = parse_plain(NAC3_TP_DT[0]);
-        assert_eq!(r.push(dt, FramePacketType::Single), Reassembled::Partial);
+        for dt in NAC3_TP_DT {
+            assert_eq!(
+                r.push(parse_plain(dt), FramePacketType::Single),
+                Reassembled::Partial
+            );
+        }
+    }
+
+    /// PGN 129540, 28 bytes in 4 packets, from source 5.
+    const TP_PGN: [u8; 3] = [0x04, 0xfa, 0x01];
+
+    fn tp_cm(src: u8, dst: u8, control: u8) -> RawFrame {
+        let mut d = vec![control, 28, 0, 4, 0xff];
+        d.extend(TP_PGN);
+        RawFrame {
+            dst,
+            ..frame(PGN_ISO_TP_CM, src, d)
+        }
+    }
+
+    fn tp_dt(dst: u8, sequence: u8, fill: u8) -> RawFrame {
+        let mut d = vec![sequence];
+        d.extend([fill; 7]);
+        RawFrame {
+            dst,
+            ..frame(PGN_ISO_TP_DT, 5, d)
+        }
+    }
+
+    /// Push the frames; the destination and payload of what completes.
+    fn tp_run(r: &mut Reassembler, frames: &[RawFrame]) -> Vec<(u8, Vec<u8>)> {
+        frames
+            .iter()
+            .filter_map(|f| match r.push(f.clone(), FramePacketType::Single) {
+                Reassembled::Complete(g) => Some((g.dst, g.data.to_vec())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn iso_tp_broadcast_and_addressed_transfers_of_one_source_do_not_mix() {
+        let mut frames = vec![tp_cm(5, 255, TP_CM_BAM), tp_cm(5, 16, TP_CM_RTS)];
+        for n in 1..=4 {
+            frames.extend([tp_dt(255, n, 0x11), tp_dt(16, n, 0x22)]);
+        }
+        assert_eq!(
+            tp_run(&mut Reassembler::new(), &frames),
+            [(255, vec![0x11; 28]), (16, vec![0x22; 28])]
+        );
+    }
+
+    /// The next broadcast's announcement was lost: its packets must not
+    /// fill the gap in this one, whichever packet is missing.
+    #[test]
+    fn iso_tp_broadcast_is_not_completed_by_the_next_one() {
+        for missing in 1..=4u8 {
+            let mut r = Reassembler::new();
+            let mut frames = vec![tp_cm(5, 255, TP_CM_BAM)];
+            frames.extend(
+                (1..=4)
+                    .filter(|n| *n != missing)
+                    .map(|n| tp_dt(255, n, 0x11)),
+            );
+            frames.extend((1..=4).map(|n| tp_dt(255, n, 0x22)));
+            assert_eq!(tp_run(&mut r, &frames), [], "packet {missing} missing");
+            // The one after that is whole.
+            let mut frames = vec![tp_cm(5, 255, TP_CM_BAM)];
+            frames.extend((1..=4).map(|n| tp_dt(255, n, 0x33)));
+            assert_eq!(tp_run(&mut r, &frames), [(255, vec![0x33; 28])]);
+        }
+    }
+
+    /// The receiver of an addressed transfer can have packets sent again,
+    /// and its end of message closes the transfer, complete here or not.
+    #[test]
+    fn iso_tp_addressed_transfer_can_repeat_packets_until_its_end_of_message() {
+        let mut r = Reassembler::new();
+        let frames = [
+            tp_cm(5, 16, TP_CM_RTS),
+            tp_dt(16, 1, 0x11),
+            tp_dt(16, 3, 0x11),
+            tp_dt(16, 2, 0x11),
+            tp_dt(16, 3, 0x11),
+            tp_dt(16, 4, 0x11),
+        ];
+        assert_eq!(tp_run(&mut r, &frames), [(16, vec![0x11; 28])]);
+        let frames = [
+            tp_cm(5, 16, TP_CM_RTS),
+            tp_dt(16, 1, 0x11),
+            tp_dt(16, 3, 0x11),
+            tp_dt(16, 4, 0x11),
+            tp_cm(16, 5, TP_CM_EOMA),
+            tp_dt(16, 1, 0x22),
+            tp_dt(16, 2, 0x22),
+        ];
+        assert_eq!(tp_run(&mut r, &frames), []);
+    }
+
+    /// An end of message with another size is not this transfer's.
+    #[test]
+    fn iso_tp_end_of_message_must_match_the_transfer() {
+        for (byte, value) in [(1, 27), (3, 5), (5, 0x05)] {
+            let mut eoma = tp_cm(16, 5, TP_CM_EOMA);
+            eoma.data[byte] = value;
+            let mut frames = vec![tp_cm(5, 16, TP_CM_RTS), tp_dt(16, 1, 0x11), eoma];
+            frames.extend((2..=4).map(|n| tp_dt(16, n, 0x11)));
+            assert_eq!(tp_run(&mut Reassembler::new(), &frames).len(), 1);
+        }
+    }
+
+    /// Either side can abort, and only the transfer of the PGN it names:
+    /// there can be one the other way between the same two devices.
+    #[test]
+    fn iso_tp_abort_closes_the_transfer_it_names() {
+        for (src, dst) in [(5, 16), (16, 5)] {
+            for (pgn, done) in [(TP_PGN[0], 0), (0x05, 1)] {
+                let mut abort = tp_cm(src, dst, TP_CM_ABORT);
+                abort.data[5] = pgn;
+                let mut frames = vec![tp_cm(5, 16, TP_CM_RTS), tp_dt(16, 1, 0x11), abort];
+                frames.extend((2..=4).map(|n| tp_dt(16, n, 0x11)));
+                assert_eq!(tp_run(&mut Reassembler::new(), &frames).len(), done);
+            }
+        }
     }
 
     #[test]

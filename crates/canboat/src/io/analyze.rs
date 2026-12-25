@@ -19,6 +19,7 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use crate::engine::format::InputFormat;
+use crate::engine::reassembly::ends_iso_tp_transfer;
 use crate::engine::{
     CANBOAT_BEM, DecodedPgn, FramePacketType, PacketType, Reassembled, Reassembler,
 };
@@ -219,14 +220,12 @@ pub(crate) fn decode_stream_while<R: BufRead, F: FnMut(&DecodedPgn) -> ControlFl
         {
             continue;
         }
-        if let Some(want) = cfg.src_filter
-            && frame.src != want
+        if cfg.src_filter.is_some_and(|want| frame.src != want)
+            || cfg.dst_filter.is_some_and(|want| frame.dst != want)
         {
-            continue;
-        }
-        if let Some(want) = cfg.dst_filter
-            && frame.dst != want
-        {
+            if ends_iso_tp_transfer(&frame) {
+                reasm.push(frame, FramePacketType::Single);
+            }
             continue;
         }
 
@@ -357,6 +356,32 @@ mod tests {
             ..Default::default()
         };
         assert!(run(MIXED, &cfg).is_empty());
+    }
+
+    /// The receiver's end of message ends a transfer whose sender or
+    /// destination is filtered on, so the packets of a later one, which
+    /// lost its announcement, don't complete it.
+    #[test]
+    fn filters_see_the_end_of_an_iso_tp_transfer() {
+        let (cm, dt) = ("0,6,60416,5,16,8", "0,6,60160,5,16,8");
+        let packet = |n: u8| format!("{dt},{n:02x},11,11,02,11,11,11,11\n");
+        let input = format!(
+            "{cm},10,1b,00,04,ff,04,fa,01\n{}{}{}\
+             0,6,60416,16,5,8,13,1b,00,04,ff,04,fa,01\n{}{}",
+            packet(1),
+            packet(3),
+            packet(4),
+            packet(1),
+            packet(2),
+        );
+        for (src_filter, dst_filter) in [(None, None), (Some(5), None), (None, Some(16))] {
+            let cfg = Config {
+                src_filter,
+                dst_filter,
+                ..Default::default()
+            };
+            assert_eq!(run(&input, &cfg), vec![]);
+        }
     }
 
     /// Render a frame as a PLAIN line, so a synthetic record built by
