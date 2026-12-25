@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 
 use super::Found;
-use super::stream::{Stream, classify};
+use super::stream::{Listener, Stream};
 use crate::io::device::kind::{ActisenseFormat, Kind, Transport};
 
 /// The data ports of a Yacht Devices gateway, as it comes.
@@ -44,8 +44,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How long a data port has to send something: a bus with any device on it
 /// has a heartbeat a second.
 const LISTEN: Duration = Duration::from_millis(1500);
-/// Enough of a stream to know it by.
-const ENOUGH: usize = 4096;
 
 /// EByte's discovery: see `doc/ebyte-ecan.md`.
 const EBYTE_ASK: &[u8] = b"www.cdebyte.comwww.cdebyte.com";
@@ -339,7 +337,7 @@ fn listen_udp(timeout: Duration) -> Vec<(u16, IpAddr, Stream)> {
         .iter()
         .map(|&port| {
             thread::spawn(move || {
-                let mut got: BTreeMap<IpAddr, Vec<u8>> = BTreeMap::new();
+                let mut got: BTreeMap<IpAddr, Listener> = BTreeMap::new();
                 let socket = match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)) {
                     Ok(socket) => socket,
                     Err(e) => {
@@ -360,13 +358,10 @@ fn listen_udp(timeout: Duration) -> Vec<(u16, IpAddr, Stream)> {
                     if got.len() >= MAX_HOSTS && !got.contains_key(&from.ip()) {
                         continue;
                     }
-                    let bytes = got.entry(from.ip()).or_default();
-                    if bytes.len() < ENOUGH {
-                        bytes.extend_from_slice(&buf[..n]);
-                    }
+                    got.entry(from.ip()).or_default().push(&buf[..n]);
                 }
                 got.into_iter()
-                    .map(|(from, bytes)| (port, from, classify(&bytes)))
+                    .filter_map(|(from, l)| Some((port, from, l.stream()?)))
                     .collect()
             })
         })
@@ -384,8 +379,10 @@ fn yacht_devices_model(address: Ipv4Addr) -> Option<String> {
     stream
         .write_all(format!("GET / HTTP/1.0\r\nHost: {address}\r\n\r\n").as_bytes())
         .ok()?;
-    let head = read_until(&mut stream, |got| {
-        got.len() >= 1024 || got.windows(4).any(|w| w == b"\r\n\r\n")
+    let mut head = Vec::new();
+    read_until(&mut stream, |got| {
+        head.extend_from_slice(got);
+        head.len() >= 1024 || head.windows(4).any(|w| w == b"\r\n\r\n")
     });
     model_in(&head)
 }
@@ -409,24 +406,24 @@ enum Port {
     Sends(Stream),
 }
 
-/// What comes from `stream` until it is `enough`, for [`LISTEN`] at most.
-fn read_until(stream: &mut TcpStream, enough: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+/// Give what comes from `stream` to `enough` until that says so, for
+/// [`LISTEN`] at most.
+fn read_until(stream: &mut TcpStream, mut enough: impl FnMut(&[u8]) -> bool) {
     let until = Instant::now() + LISTEN;
-    let mut got = Vec::new();
     let mut buf = [0; 2048];
-    while !enough(&got) {
+    loop {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
             break;
         }
         match stream.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => got.extend_from_slice(&buf[..n]),
+            Ok(n) if enough(&buf[..n]) => break,
+            Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => break,
         }
     }
-    got
 }
 
 /// Listen to a TCP port for a moment. Nothing is sent to it.
@@ -438,15 +435,10 @@ fn look(address: SocketAddr) -> Port {
             return Port::Closed;
         }
     };
-    let got = read_until(&mut stream, |got| {
-        got.len() >= ENOUGH || matches!(classify(got), Stream::Kind(_) | Stream::EbyteFull)
-    });
-    let port = if got.is_empty() {
-        Port::Silent
-    } else {
-        Port::Sends(classify(&got))
-    };
-    log::debug!("{address}: {} bytes, {port:?}", got.len());
+    let mut listener = Listener::default();
+    read_until(&mut stream, |got| listener.push(got));
+    let port = listener.stream().map_or(Port::Silent, Port::Sends);
+    log::debug!("{address}: {port:?}");
     port
 }
 
@@ -468,6 +460,14 @@ fn actisense_kind(kind: Kind) -> Kind {
         Kind::Miniplex => Kind::Actisense(ActisenseFormat::Mxpgn),
         kind => kind,
     }
+}
+
+/// `$MXPGN` does not say in what order its data is, when `host` is not known.
+fn mxpgn_note(host: &Host, kind: Kind) -> Option<&'static str> {
+    (kind == Kind::Miniplex && !host.name.to_ascii_lowercase().contains("miniplex")).then_some(
+        "If it is an Actisense gateway: --kind actisense --data-format mxpgn, as that has the \
+         data of these sentences in another order.",
+    )
 }
 
 /// Whether to take `kind` rather than another that the same gateway has.
@@ -514,7 +514,9 @@ fn describe(address: Ipv4Addr, host: &Host, ports: &[(u16, Port)], asked: bool) 
     usable.sort_by_key(|&(port, kind)| (rank(kind), port));
     let mut found: Vec<Found> = usable
         .iter()
-        .map(|&(port, kind)| Found::new(named(port, kind), kind, at(port)))
+        .map(|&(port, kind)| {
+            Found::new(named(port, kind), kind, at(port)).maybe_note(mxpgn_note(host, kind))
+        })
         .collect();
     for &(port, state) in ports {
         let what = || {
@@ -561,7 +563,7 @@ fn describe(address: Ipv4Addr, host: &Host, ports: &[(u16, Port)], asked: bool) 
             "No CAN data here. An ECAN-W01 answers on its Ethernet port, but passes CAN data \
              over Wi-Fi only: give its Wi-Fi address."
         } else if ports.len() == 1 {
-            "That port is closed."
+            "No connection to that port."
         } else {
             "None of its usual data ports sends NMEA 2000: see its own settings, \
              and give the port if it has another."
@@ -667,7 +669,11 @@ fn describe_udp(&(port, from, stream): &(u16, IpAddr, Stream), hosts: &Hosts) ->
         ));
     }
     let found = Found::new(what, kind, format!("udp://{port}")).read_only();
-    Some(found.note("This reads what all send to that port."))
+    let mut note = "This reads what all send to that port.".to_string();
+    if let Some(more) = mxpgn_note(host, kind) {
+        note = format!("{note} {more}");
+    }
+    Some(found.note(note))
 }
 
 /// The address and the port, if any, that `host` names.
@@ -828,7 +834,7 @@ mod tests {
         let closed = [(60002, Port::Closed)];
         assert_eq!(describe(AT, &host, &closed, false).len(), 1);
         let one = describe(AT, &Host::default(), &closed, true);
-        assert_eq!(one[0].note.as_deref(), Some("That port is closed."));
+        assert_eq!(one[0].note.as_deref(), Some("No connection to that port."));
         assert_eq!(describe(AT, &Host::default(), &closed, false).len(), 0);
     }
 
@@ -862,6 +868,19 @@ mod tests {
         let w2k = host_of(&service(ACTISENSE, "w2k-344234")).unwrap();
         add(&mut hosts, AT, w2k);
         assert_eq!(kind(10110, &hosts), ("actisense", Some("mxpgn")));
+        // On another port it may be either, unless its name tells.
+        let sends = [(20001, Port::Sends(Stream::Kind(Kind::Miniplex)))];
+        let note = |host: &Host| describe(AT, host, &sends, true)[0].note.clone();
+        assert!(
+            note(&Host::default())
+                .unwrap()
+                .contains("--data-format mxpgn")
+        );
+        let miniplex = Host {
+            name: "MiniPlex-3".into(),
+            ..Host::default()
+        };
+        assert_eq!(note(&miniplex), None);
         // Not all that comes over UDP can be read there.
         let plain = (1457, IpAddr::V4(AT), Stream::Kind(Kind::Plain));
         assert!(describe_udp(&plain, &hosts).unwrap().open.is_none());

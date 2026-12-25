@@ -92,7 +92,7 @@ fn note(kind: Kind) -> Option<&'static str> {
 
 /// The serial ports `d` may be at, and whether the system or its name tells
 /// that it is.
-fn ports_of<'a>(d: &Device, ports: &'a [Port]) -> (Vec<&'a str>, bool) {
+fn ports_of<'a>(d: &Device, all: &[Device], ports: &'a [Port]) -> (Vec<&'a str>, bool) {
     let name = |p: &'a Port| p.name.as_str();
     if let Some(at) = &d.sysfs {
         let its = ports.iter().filter(|p| p.sysfs.as_ref() == Some(at));
@@ -105,9 +105,15 @@ fn ports_of<'a>(d: &Device, ports: &'a [Port]) -> (Vec<&'a str>, bool) {
         .map(name)
         .filter(|p| serial.is_some_and(|s| p.contains(s)))
         .collect();
-    match by_serial.len() {
-        0 => (ports.iter().map(name).collect(), false),
-        n => (by_serial, n == 1),
+    // Another's serial number may be in the same name.
+    let named = |port: &str| {
+        let serials = all.iter().filter_map(|o| o.serial.as_deref());
+        serials.filter(|s| s.len() > 2 && port.contains(s)).count()
+    };
+    match &by_serial[..] {
+        [] => (ports.iter().map(name).collect(), false),
+        [port] if named(port) == 1 => (by_serial, true),
+        _ => (by_serial, false),
     }
 }
 
@@ -154,7 +160,7 @@ fn describe(devices: &[Device], all: &[Device], ports: &[Port], usb_first: bool)
             };
             let (ports, sure) = match way {
                 Way::Usb => (Vec::new(), true),
-                Way::Port | Way::PortOrUsb => ports_of(d, ports),
+                Way::Port | Way::PortOrUsb => ports_of(d, all, ports),
             };
             let (address, unsure) = match (&ports[..], way) {
                 ([port, ..], _) if sure => (port.to_string(), None),
@@ -385,6 +391,20 @@ mod tests {
         ];
         assert_eq!(
             addresses(&describe(&devices[..1], &devices, &two, true)),
+            [("actisense", "usb")]
+        );
+        // Nor when another device has more of it.
+        let devices_alike = [
+            device((0x0403, 0xD9AA), "NGT-1", Some("2061358")),
+            device((0x16D0, 0x117E), "CANable2", Some("2061358F")),
+        ];
+        assert_eq!(
+            addresses(&describe(
+                &devices_alike[..1],
+                &devices_alike,
+                &ports[..1],
+                true
+            )),
             [("actisense", "usb")]
         );
         let found = describe(&devices[..1], &devices, &[port("COM3")], false);

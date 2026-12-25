@@ -128,6 +128,13 @@ impl Found {
         }
     }
 
+    fn maybe_note(self, note: Option<&str>) -> Self {
+        match note {
+            Some(note) => self.note(note),
+            None => self,
+        }
+    }
+
     fn write_text(&self, out: &mut dyn Write) -> Result<()> {
         writeln!(out, "{}", printable(&self.what))?;
         if let Some((name, address)) = &self.open {
@@ -139,6 +146,8 @@ impl Found {
                 write!(out, " --read-only")?;
             }
             match argument(address) {
+                // Not an option, whatever it is called.
+                Some(address) if address.starts_with('-') => writeln!(out, " -- {address}")?,
                 Some(address) => writeln!(out, " {address}")?,
                 None => writeln!(out, " ADDRESS\n    ADDRESS is {}", printable(address))?,
             }
@@ -257,6 +266,10 @@ mod tests {
         assert_eq!(
             text(&Found::new("Server", Kind::Plain, "tcp://192.0.2.1").read_only()),
             "Server\n    canboat interface --kind plain --read-only tcp://192.0.2.1\n"
+        );
+        assert_eq!(
+            text(&Found::new("CAN", Kind::SocketCan, "--help")),
+            "CAN\n    canboat interface --kind socketcan -- --help\n"
         );
         // A name that is a command stays out of ours.
         assert_eq!(

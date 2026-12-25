@@ -111,6 +111,40 @@ pub(super) fn classify(bytes: &[u8]) -> Stream {
     }
 }
 
+/// Listens to a stream until it knows what it is.
+#[derive(Debug, Default)]
+pub(super) struct Listener {
+    /// The last of it, while undecided.
+    bytes: Vec<u8>,
+    known: Option<Stream>,
+}
+
+impl Listener {
+    /// The most that is looked at together: a gateway may mix many other
+    /// sentences with those that tell.
+    const MOST: usize = 4096;
+
+    /// More of the stream. Whether it is known now.
+    pub fn push(&mut self, bytes: &[u8]) -> bool {
+        if self.known.is_none() {
+            self.bytes.extend_from_slice(bytes);
+            let stream = classify(&self.bytes);
+            if matches!(stream, Stream::Kind(_) | Stream::EbyteFull) {
+                self.known = Some(stream);
+            } else if self.bytes.len() > Self::MOST {
+                self.bytes.drain(..self.bytes.len() - Self::MOST / 2);
+            }
+        }
+        self.known.is_some()
+    }
+
+    /// What it is; `None` when nothing came.
+    pub fn stream(&self) -> Option<Stream> {
+        self.known
+            .or_else(|| (!self.bytes.is_empty()).then(|| classify(&self.bytes)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +205,22 @@ mod tests {
         for (bytes, kind) in cases {
             assert_eq!(classify(bytes), Stream::Kind(kind));
         }
+    }
+
+    /// However much comes before the first sentence that tells.
+    #[test]
+    fn a_listener_waits_for_what_tells() {
+        let mut l = Listener::default();
+        assert_eq!(l.stream(), None);
+        for _ in 0..50 {
+            assert!(!l.push(&b"$GPGLL,,,,,,V*06\r\n".repeat(100)));
+        }
+        assert!(l.bytes.len() <= Listener::MOST);
+        assert_eq!(l.stream(), Some(Stream::Nmea0183));
+        assert!(!l.push(b"$PCDIN,01F119,00000000,0F,"));
+        assert!(l.push(b"2AAF00D1067414FF*59\r\n"));
+        assert!(l.push(b"SSH-2.0-OpenSSH_9.9\r\n"));
+        assert_eq!(l.stream(), Some(Stream::Kind(Kind::SeaSmart)));
     }
 
     #[test]
