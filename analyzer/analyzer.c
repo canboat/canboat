@@ -100,6 +100,7 @@ Packet reassemblyBuffer[REASSEMBLY_BUFFER_SIZE];
 #define PGN_ISO_TP_DT (60160)
 #define ISO_TP_CM_BAM (32)
 #define ISO_TP_CM_RTS (16)
+#define ISO_TP_CM_EOMA (19)
 #define ISO_TP_CM_ABORT (255)
 #define ISO_TP_SLOTS (16)
 
@@ -112,6 +113,9 @@ typedef struct
   uint32_t targetPgn;
   size_t   totalSize;
   uint8_t  packets;
+  bool     broadcast; // BAM, not RTS
+  uint8_t  highest;   // Highest sequence number received
+  uint32_t age;       // Order in which the slots were claimed
   uint32_t received[(ISOTP_MAX_PACKETS + 31) / 32]; // Bit n is one when sequence n+1 has been received
   char     timestamp[DATE_LENGTH];
   uint8_t  data[ISOTP_MAX_SIZE];
@@ -1168,13 +1172,39 @@ static void printCanFormat(RawMessage *msg)
   }
 }
 
+// The slot of the session from src to dst, or NULL. A source can broadcast one
+// transfer while it sends another to a single device, so both addresses count.
+static TpSlot *findTpSlot(uint8_t src, uint8_t dst)
+{
+  for (size_t i = 0; i < ISO_TP_SLOTS; i++)
+  {
+    if (tpSlotBuffer[i].used && tpSlotBuffer[i].src == src && tpSlotBuffer[i].dst == dst)
+    {
+      return &tpSlotBuffer[i];
+    }
+  }
+  return NULL;
+}
+
+// Close the session from src to dst, if it is for this PGN
+static void closeTpSlot(uint8_t src, uint8_t dst, uint32_t pgn)
+{
+  TpSlot *p = findTpSlot(src, dst);
+
+  if (p != NULL && p->targetPgn == pgn)
+  {
+    p->used = false;
+  }
+}
+
 // Handle a PGN 60416 TP.CM frame. BAM and RTS open a fresh session for this
-// source; Abort closes one down; the other control bytes (CTS / EOM) are
-// peer responses to an RTS session we, as a passive monitor, don't
-// participate in and are ignored.
+// source and destination; Abort, from either side, closes one down, as does
+// the receiver's end of message (EOMA); CTS is a peer response to an RTS
+// session we, as a passive monitor, don't participate in and is ignored.
 static void handleIsoTpCm(const RawMessage *msg)
 {
-  size_t   buffer;
+  static uint32_t nextAge = 0;
+
   TpSlot  *p;
   uint8_t  control;
   uint32_t totalSize;
@@ -1189,20 +1219,7 @@ static void handleIsoTpCm(const RawMessage *msg)
 
   control = msg->data[0];
 
-  if (control == ISO_TP_CM_ABORT)
-  {
-    // Drop any in-flight session for this source.
-    for (buffer = 0; buffer < ISO_TP_SLOTS; buffer++)
-    {
-      if (tpSlotBuffer[buffer].used && tpSlotBuffer[buffer].src == msg->src)
-      {
-        tpSlotBuffer[buffer].used = false;
-      }
-    }
-    return;
-  }
-
-  if (control != ISO_TP_CM_BAM && control != ISO_TP_CM_RTS)
+  if (control != ISO_TP_CM_BAM && control != ISO_TP_CM_RTS && control != ISO_TP_CM_EOMA && control != ISO_TP_CM_ABORT)
   {
     return;
   }
@@ -1217,39 +1234,48 @@ static void handleIsoTpCm(const RawMessage *msg)
   packets   = msg->data[3];
   targetPgn = (uint32_t) msg->data[5] + ((uint32_t) msg->data[6] << 8) + ((uint32_t) msg->data[7] << 16);
 
+  if (control == ISO_TP_CM_ABORT)
+  {
+    // Either side can abort. The receiver's must name the PGN, as it may be
+    // ending its own transfer to the other device.
+    p = findTpSlot(msg->src, msg->dst);
+    if (p != NULL)
+    {
+      p->used = false;
+    }
+    closeTpSlot(msg->dst, msg->src, targetPgn);
+    return;
+  }
+  if (control == ISO_TP_CM_EOMA)
+  {
+    // The receiver has it all, so nothing more will come: what we still miss
+    // must not be filled in by a later transfer.
+    closeTpSlot(msg->dst, msg->src, targetPgn);
+    return;
+  }
+
   if (packets == 0 || totalSize == 0 || totalSize > ISOTP_MAX_SIZE)
   {
     logError("ISO TP CM frame from source %u declares implausible size=%u packets=%u; ignoring\n", msg->src, totalSize, packets);
     return;
   }
 
-  // Find an existing slot for this source, otherwise claim a free one. The
-  // spec allows only one in-flight transfer per source at a time, so a new
-  // CM for a source that's already got a session simply restarts it.
-  for (buffer = 0; buffer < ISO_TP_SLOTS; buffer++)
+  // One transfer at a time runs from a source to a destination, so a new CM
+  // restarts their session. Otherwise claim a free slot, or the oldest one.
+  p = findTpSlot(msg->src, msg->dst);
+  if (p == NULL)
   {
-    if (tpSlotBuffer[buffer].used && tpSlotBuffer[buffer].src == msg->src)
+    p = &tpSlotBuffer[0];
+    for (size_t i = 0; i < ISO_TP_SLOTS && p->used; i++)
     {
-      break;
-    }
-  }
-  if (buffer == ISO_TP_SLOTS)
-  {
-    for (buffer = 0; buffer < ISO_TP_SLOTS; buffer++)
-    {
-      if (!tpSlotBuffer[buffer].used)
+      if (!tpSlotBuffer[i].used || tpSlotBuffer[i].age < p->age)
       {
-        break;
+        p = &tpSlotBuffer[i];
       }
-    }
-    if (buffer == ISO_TP_SLOTS)
-    {
-      logError("Out of ISO TP reassembly slots; ignoring transfer from source %u\n", msg->src);
-      return;
     }
   }
 
-  p            = &tpSlotBuffer[buffer];
+  p->age       = nextAge++;
   p->used      = true;
   p->src       = msg->src;
   p->dst       = msg->dst;
@@ -1257,6 +1283,8 @@ static void handleIsoTpCm(const RawMessage *msg)
   p->targetPgn = targetPgn;
   p->totalSize = totalSize;
   p->packets   = packets;
+  p->broadcast = (control == ISO_TP_CM_BAM);
+  p->highest   = 0;
   memset(p->received, 0, sizeof(p->received));
   strncpy(p->timestamp, msg->timestamp, sizeof(p->timestamp) - 1);
   p->timestamp[sizeof(p->timestamp) - 1] = '\0';
@@ -1276,7 +1304,6 @@ static void handleIsoTpCm(const RawMessage *msg)
 // CM) is silently ignored.
 static void handleIsoTpDt(const RawMessage *msg)
 {
-  size_t   buffer;
   TpSlot  *p;
   uint8_t  sequence;
   size_t   seqZeroBased;
@@ -1294,26 +1321,38 @@ static void handleIsoTpDt(const RawMessage *msg)
     return;
   }
 
-  for (buffer = 0; buffer < ISO_TP_SLOTS; buffer++)
-  {
-    if (tpSlotBuffer[buffer].used && tpSlotBuffer[buffer].src == msg->src)
-    {
-      break;
-    }
-  }
-  if (buffer == ISO_TP_SLOTS)
+  p = findTpSlot(msg->src, msg->dst);
+  if (p == NULL)
   {
     logDebug("ISO TP DT frame from source %u with no open session; ignoring\n", msg->src);
     return;
   }
 
-  p        = &tpSlotBuffer[buffer];
   sequence = msg->data[0];
 
   if (sequence == 0 || sequence > p->packets)
   {
     logError("ISO TP DT frame from source %u has sequence %u out of range 1..%u; ignoring\n", msg->src, sequence, p->packets);
     return;
+  }
+
+  // A broadcast sends each packet once and in order, so a sequence number that
+  // doesn't go up is from a later transfer whose announcement was lost: it must
+  // not fill this one's gaps. (An addressed transfer can send packets again
+  // when asked to.)
+  if (p->broadcast && sequence <= p->highest)
+  {
+    logDebug("ISO TP broadcast of PGN %u from source %u is incomplete: packet %u came after %u; dropping it\n",
+             p->targetPgn,
+             msg->src,
+             sequence,
+             p->highest);
+    p->used = false;
+    return;
+  }
+  if (sequence > p->highest)
+  {
+    p->highest = sequence;
   }
 
   seqZeroBased = (size_t) sequence - 1;

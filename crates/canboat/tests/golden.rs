@@ -947,6 +947,16 @@ fn recombine_frames_text_debug() {
     run_case("recombine-frames.in", "recombine-frames.out", &["--debug"]);
 }
 
+/// Two ISO TP transfers of one source don't end up in one message.
+#[test]
+fn iso_tp_mixed_json() {
+    run_case(
+        "iso-tp-mixed-test.in",
+        "iso-tp-mixed-test.out",
+        &["--json", "--nv", "--units", "si", "--fixtime", "tp-mixed"],
+    );
+}
+
 /// Frames of an incomplete message don't end up in a later one that reuses
 /// its sequence counter (canboat#1278).
 #[test]
