@@ -18,6 +18,10 @@
 //! Single-frame PGNs and already-coalesced frames (`data.len() > 8`)
 //! pass straight through.
 //!
+//! An incomplete message is dropped once two other sequence counters have
+//! been seen for its PGN and source, or its frames would still be there
+//! when the counter comes round again; see [`Reassembler::push`].
+//!
 //! Slot eviction follows canboat: 64 slots, FIFO oldest-out on overflow.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -35,6 +39,11 @@ const FASTPACKET_MAX_INDEX: u32 = 0x1f;
 const INCOMPLETE_SUMMARY_MS: u64 = 60_000;
 /// The PGN and source pairs a summary names; the rest it only counts.
 const INCOMPLETE_SUMMARY_TOP: usize = 5;
+/// How many other sequence counters, seen for the same PGN and source since
+/// an incomplete message's last frame, mean that its missing frames are lost
+/// rather than late. One is not enough: a gateway that delivers frames out
+/// of order can mix the end of a message with the start of the next.
+const STALE_AFTER_SEQUENCES: u32 = 2;
 
 /// ISO Transport Protocol carries messages that don't fit in a
 /// single CAN frame OR in fast-packet framing (223-byte ceiling).
@@ -143,6 +152,9 @@ struct Slot {
     /// Sequence number in which the slot was claimed (monotonic). Used
     /// to evict the oldest slot when all slots are in use.
     age: u64,
+    /// The other sequence counters (bit `n` = counter `n`) seen for this
+    /// PGN and source since this slot's last frame.
+    other_seqs: u8,
     data: [u8; FASTPACKET_MAX_SIZE],
 }
 
@@ -157,6 +169,7 @@ impl Default for Slot {
             all_frames: 0,
             size: 0,
             age: 0,
+            other_seqs: 0,
             data: [0u8; FASTPACKET_MAX_SIZE],
         }
     }
@@ -208,6 +221,41 @@ fn describe_expectation(all_frames: u32, size: usize, frames: u32) -> String {
             describe_frames(missing),
         )
     }
+}
+
+/// Report the incomplete fast-packet in `slot`: `why` it is given up and
+/// what happens `next`. With a clock it is counted for the summary and
+/// logged at `debug`, without one it is a warning.
+fn log_incomplete(
+    incomplete: &Mutex<Incomplete>,
+    slot: &Slot,
+    why: std::fmt::Arguments<'_>,
+    next: &str,
+) {
+    let mut inc = lock(incomplete);
+    let level = if inc.since_ms.is_some() {
+        *inc.counts.entry((slot.pgn, slot.src)).or_default() += 1;
+        log::Level::Debug
+    } else {
+        log::Level::Warn
+    };
+    log::log!(
+        level,
+        "Incomplete fast packet pgn={} src={} seq=0x{:02x}: {}. \
+         Already received frame{} {{{}}}{}.{}",
+        slot.pgn,
+        slot.src,
+        slot.seq,
+        why,
+        if slot.frames.count_ones() == 1 {
+            ""
+        } else {
+            "s"
+        },
+        describe_frames(slot.frames),
+        describe_expectation(slot.all_frames, slot.size, slot.frames),
+        next,
+    );
 }
 
 /// One in-flight ISO TP session (BAM or RTS). Keyed on source
@@ -367,6 +415,11 @@ impl Reassembler {
     /// `packet_type` should come from the PGN database. For unknown
     /// PGNs pass `FramePacketType::Other` — the frame will pass through
     /// untouched.
+    ///
+    /// A fast-packet message that is still incomplete when two other
+    /// sequence counters have been seen for its PGN and source is dropped:
+    /// the counter has only eight values, so its frames would otherwise be
+    /// joined to a later message.
     pub fn push(&mut self, frame: RawFrame, packet_type: FramePacketType) -> Reassembled {
         // ISO Transport Protocol frames are single-frame PGNs on the
         // wire but they're plumbing for a larger virtual payload.
@@ -392,6 +445,8 @@ impl Reassembler {
         let header = frame.data[0];
         let frame_index = (header & 0x1f) as u32;
         let seq = header & 0xe0;
+
+        self.drop_stale(frame.pgn, frame.src, seq);
 
         // Find an existing slot for (pgn, src, seq) — or claim a new one.
         let slot_idx = match self.find_slot(frame.pgn, frame.src, seq) {
@@ -460,35 +515,19 @@ impl Reassembler {
         });
 
         if duplicate || completes_instantly {
-            let slot = &self.slots[slot_idx];
-            let mut inc = lock(&self.incomplete);
-            let level = if inc.since_ms.is_some() {
-                *inc.counts.entry((frame.pgn, frame.src)).or_default() += 1;
-                log::Level::Debug
-            } else {
-                log::Level::Warn
-            };
-            log::log!(
-                level,
-                "Incomplete fast packet pgn={} src={} seq=0x{:02x}: \
-                 frame index {} {} before the sequence completed. \
-                 Already received frame{} {{{}}}{}. Restarting assembly with this frame.",
-                frame.pgn,
-                frame.src,
-                seq,
-                frame_index,
-                if duplicate {
-                    "arrived again"
-                } else {
-                    "started a new message"
-                },
-                if slot.frames.count_ones() == 1 {
-                    ""
-                } else {
-                    "s"
-                },
-                describe_frames(slot.frames),
-                describe_expectation(slot.all_frames, slot.size, slot.frames),
+            log_incomplete(
+                &self.incomplete,
+                &self.slots[slot_idx],
+                format_args!(
+                    "frame index {} {} before the sequence completed",
+                    frame_index,
+                    if duplicate {
+                        "arrived again"
+                    } else {
+                        "started a new message"
+                    },
+                ),
+                " Restarting assembly with this frame.",
             );
             self.slots[slot_idx].frames = 0;
         }
@@ -732,6 +771,32 @@ impl Reassembler {
         Some(idx)
     }
 
+    /// A frame with sequence counter `seq` arrived: drop the incomplete
+    /// messages of this PGN and source that it leaves too far behind, so
+    /// their frames can't end up in a later message that reuses their
+    /// counter (canboat#1278).
+    fn drop_stale(&mut self, pgn: u32, src: u8, seq: u8) {
+        for slot in &mut self.slots {
+            if !slot.used || slot.pgn != pgn || slot.src != src {
+                continue;
+            }
+            if slot.seq == seq {
+                slot.other_seqs = 0;
+                continue;
+            }
+            slot.other_seqs |= 1 << (seq >> 5);
+            if slot.other_seqs.count_ones() >= STALE_AFTER_SEQUENCES {
+                log_incomplete(
+                    &self.incomplete,
+                    slot,
+                    format_args!("later messages arrived before the sequence completed"),
+                    " Dropping it.",
+                );
+                slot.used = false;
+            }
+        }
+    }
+
     fn find_slot(&self, pgn: u32, src: u8, seq: u8) -> Option<usize> {
         self.slots
             .iter()
@@ -765,6 +830,7 @@ impl Reassembler {
             all_frames: 0,
             size: 0,
             age,
+            other_seqs: 0,
             data: [0u8; FASTPACKET_MAX_SIZE],
         };
         Some(idx)
@@ -993,6 +1059,94 @@ mod tests {
             }
             other => panic!("expected complete, got {other:?}"),
         }
+    }
+
+    /// A message that lost some frames, seven complete ones, then one
+    /// that reuses the first one's counter. Returns what the last one
+    /// gives, pushing only its frames from `skip` on.
+    fn reuse_counter_after(kept: &[usize], skip: usize) -> Vec<RawFrame> {
+        let mut r = Reassembler::new();
+        let old = burst(129029, 45, 4 << 5, 43, 0x11);
+        for &i in kept {
+            push_partial(&mut r, &old[i..=i]);
+        }
+        for seq in [5u8, 6, 7, 0, 1, 2, 3] {
+            let b = burst(129029, 45, seq << 5, 43, 0x33);
+            push_partial(&mut r, &b[..6]);
+            assert!(matches!(
+                r.push(b[6].clone(), FramePacketType::Fast),
+                Reassembled::Complete(_)
+            ));
+        }
+        burst(129029, 45, 4 << 5, 43, 0x22)[skip..]
+            .iter()
+            .filter_map(|f| match r.push(f.clone(), FramePacketType::Fast) {
+                Reassembled::Complete(g) => Some(g),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// canboat#1278: the first two frames were lost, so the new frame 0
+    /// is no duplicate and doesn't complete the old ones at once.
+    #[test]
+    fn frames_of_a_lost_message_do_not_survive_a_counter_wrap() {
+        let done = reuse_counter_after(&[2, 3, 4, 5, 6], 0);
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].data.as_slice(), [0x22; 43]);
+    }
+
+    /// The old message has its frame 0 and lacks frame 1; the new one lost
+    /// its frame 0, so its frame 1 would complete the old one.
+    #[test]
+    fn a_later_message_does_not_fill_the_gap_of_an_earlier_one() {
+        assert_eq!(reuse_counter_after(&[0, 2, 3, 4, 5, 6], 1), []);
+    }
+
+    /// Late frames of a message still count after the next one started,
+    /// but not after the one after that.
+    #[test]
+    fn a_message_may_end_after_the_next_one_started() {
+        let a = burst(129029, 45, 0, 43, 0xaa);
+        let b = burst(129029, 45, 1 << 5, 43, 0xbb);
+        let c = burst(129029, 45, 2 << 5, 43, 0xcc);
+
+        let mut r = Reassembler::new();
+        push_partial(&mut r, &a[..6]);
+        push_partial(&mut r, &b[..3]);
+        assert!(matches!(
+            r.push(a[6].clone(), FramePacketType::Fast),
+            Reassembled::Complete(g) if g.data.as_slice() == [0xaa; 43]
+        ));
+
+        let mut r = Reassembler::new();
+        push_partial(&mut r, &a[..6]);
+        push_partial(&mut r, &b[..3]);
+        push_partial(&mut r, &c[..1]);
+        push_partial(&mut r, &a[6..]);
+        // Another source, or another PGN, doesn't count.
+        let mut r = Reassembler::new();
+        push_partial(&mut r, &a[..6]);
+        push_partial(&mut r, &burst(129029, 46, 1 << 5, 43, 0xbb)[..3]);
+        push_partial(&mut r, &burst(129540, 45, 2 << 5, 43, 0xcc)[..3]);
+        assert!(matches!(
+            r.push(a[6].clone(), FramePacketType::Fast),
+            Reassembled::Complete(g) if g.data.as_slice() == [0xaa; 43]
+        ));
+    }
+
+    #[test]
+    fn a_dropped_message_is_counted_once() {
+        let _clocked = lock(&CLOCKED);
+        let mut r = Reassembler::new();
+        r.tick(1_000);
+        push_partial(&mut r, &burst(129029, 45, 0, 43, 0xaa)[..6]);
+        for seq in 1..=4u8 {
+            for f in burst(129029, 45, seq << 5, 43, 0xbb) {
+                r.push(f, FramePacketType::Fast);
+            }
+        }
+        assert_eq!(lock(&r.incomplete).counts.get(&(129029, 45)), Some(&1));
     }
 
     /// Mirror of canboat's `recombine-frames.in` fourth group: an

@@ -78,6 +78,7 @@ typedef struct
   int      pgn;
   int      src;
   uint8_t  seq;
+  uint8_t  otherSeqs; // Other sequence counters seen for this pgn and src since the last frame, one bit each
   bool     used;
 } Packet;
 
@@ -973,6 +974,37 @@ static void showBuffers(void)
   }
 }
 
+// A frame with sequence counter seq arrived for this pgn and src. Drop their
+// incomplete messages that have now seen two other counters since their last
+// frame: the counter has only eight values, so the frames they hold would
+// otherwise be joined to a later message that reuses it (canboat#1278). One
+// other counter is not enough: a gateway that delivers frames out of order can
+// mix the end of a message with the start of the next.
+static void dropStalePackets(uint32_t pgn, uint8_t src, uint8_t seq)
+{
+  for (size_t buffer = 0; buffer < REASSEMBLY_BUFFER_SIZE; buffer++)
+  {
+    Packet *p = &reassemblyBuffer[buffer];
+
+    if (!p->used || p->pgn != (int) pgn || p->src != src)
+    {
+      continue;
+    }
+    if (p->seq == seq)
+    {
+      p->otherSeqs = 0;
+      continue;
+    }
+    p->otherSeqs |= (uint8_t) (1 << (seq >> 5));
+    if ((p->otherSeqs & (p->otherSeqs - 1)) != 0) // more than one bit set
+    {
+      logError("Received incomplete fast packet PGN %u from source %u\n", pgn, src);
+      p->used   = false;
+      p->frames = 0;
+    }
+  }
+}
+
 static void printCanFormat(RawMessage *msg)
 {
   const Pgn *pgn;
@@ -1002,12 +1034,21 @@ static void printCanFormat(RawMessage *msg)
     return;
   }
 
+  if (msg->len == 0)
+  {
+    // No header byte, so no sequence counter to act on
+    logError("Fast packet PGN %u from source %u is empty; ignoring\n", msg->pgn, msg->src);
+    return;
+  }
+
   // Fast packet requires re-asssembly
   // We only get here if we know for sure that the PGN is fast-packet
   // Possibly it is of unknown length when the PGN is unknown.
 
   uint32_t frame = msg->data[0] & 0x1f;
   uint32_t seq   = msg->data[0] & 0xe0;
+
+  dropStalePackets(msg->pgn, msg->src, (uint8_t) seq);
 
   for (buffer = 0; buffer < REASSEMBLY_BUFFER_SIZE; buffer++)
   {
@@ -1040,6 +1081,8 @@ static void printCanFormat(RawMessage *msg)
     p->pgn    = msg->pgn;
     p->frames = 0;
     p->seq    = seq;
+
+    p->otherSeqs = 0;
   }
 
   {
