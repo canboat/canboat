@@ -102,7 +102,7 @@ Packet reassemblyBuffer[REASSEMBLY_BUFFER_SIZE];
 #define ISO_TP_CM_RTS (16)
 #define ISO_TP_CM_EOMA (19)
 #define ISO_TP_CM_ABORT (255)
-#define ISO_TP_SLOTS (16)
+#define ISO_TP_SLOTS (64)
 
 typedef struct
 {
@@ -670,6 +670,12 @@ int main(int argc, char **argv)
         printCanFormat(&m);
         printCanRaw(&m);
       }
+      else if (m.pgn == PGN_ISO_TP_CM && m.len > 0 && (m.data[0] == ISO_TP_CM_EOMA || m.data[0] == ISO_TP_CM_ABORT))
+      {
+        // Ends a transfer the other way, which -src or -dst may have let
+        // through; prints nothing.
+        handleIsoTpCm(&m);
+      }
     }
     else
     {
@@ -1236,21 +1242,22 @@ static void handleIsoTpCm(const RawMessage *msg)
 
   if (control == ISO_TP_CM_ABORT)
   {
-    // Either side can abort. The receiver's must name the PGN, as it may be
-    // ending its own transfer to the other device.
-    p = findTpSlot(msg->src, msg->dst);
-    if (p != NULL)
-    {
-      p->used = false;
-    }
+    // Either side can abort. The PGN tells the transfer from one the other way
+    // between the same two devices.
+    closeTpSlot(msg->src, msg->dst, targetPgn);
     closeTpSlot(msg->dst, msg->src, targetPgn);
     return;
   }
   if (control == ISO_TP_CM_EOMA)
   {
     // The receiver has it all, so nothing more will come: what we still miss
-    // must not be filled in by a later transfer.
-    closeTpSlot(msg->dst, msg->src, targetPgn);
+    // must not be filled in by a later transfer. A sender ignores one with
+    // another size, so that ends nothing.
+    p = findTpSlot(msg->dst, msg->src);
+    if (p != NULL && p->totalSize == totalSize && p->packets == packets)
+    {
+      closeTpSlot(msg->dst, msg->src, targetPgn);
+    }
     return;
   }
 

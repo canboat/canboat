@@ -93,11 +93,19 @@ const TP_CM_RTS: u8 = 16;
 const TP_CM_EOMA: u8 = 19;
 const TP_CM_ABORT: u8 = 255;
 /// Max slots for in-flight ISO TP sessions — one per source and
-/// destination, so 16 covers a very active bus.
-const ISO_TP_SLOTS: usize = 16;
+/// destination, so 64 covers a very active bus.
+const ISO_TP_SLOTS: usize = 64;
 /// Absolute upper bound on a TP payload — 255 packets × 7 bytes.
 /// Real-world PGN 129540 with many sats is well under 500 bytes.
 const ISO_TP_MAX_SIZE: usize = 255 * BUCKET_N_SIZE;
+
+/// Whether `frame` only ends an ISO TP transfer: an abort, or the end of
+/// message from its receiver. It goes the other way than the transfer it
+/// ends, so a source or destination filter must not keep it from
+/// [`Reassembler::push`], which never returns it.
+pub(crate) fn ends_iso_tp_transfer(frame: &RawFrame) -> bool {
+    frame.pgn == PGN_ISO_TP_CM && matches!(frame.data.first(), Some(&(TP_CM_EOMA | TP_CM_ABORT)))
+}
 
 /// What the reassembler emitted in response to a `push` call.
 #[derive(Debug, PartialEq, Eq)]
@@ -629,18 +637,22 @@ impl Reassembler {
         let target_pgn =
             (frame.data[5] as u32) | ((frame.data[6] as u32) << 8) | ((frame.data[7] as u32) << 16);
         if control == TP_CM_ABORT {
-            // Either side can abort. The receiver's must name the PGN, as
-            // it may be ending its own transfer to the other device.
-            if let Some(i) = self.find_tp_slot(frame.src, frame.dst) {
-                self.tp_slots[i].used = false;
-            }
+            // Either side can abort. The PGN tells the transfer from one the
+            // other way between the same two devices.
+            self.close_tp_slot(frame.src, frame.dst, target_pgn);
             self.close_tp_slot(frame.dst, frame.src, target_pgn);
             return Reassembled::Partial;
         }
         if control == TP_CM_EOMA {
             // The receiver has it all, so nothing more will come: what we
-            // still miss must not be filled in by a later transfer.
-            self.close_tp_slot(frame.dst, frame.src, target_pgn);
+            // still miss must not be filled in by a later transfer. A sender
+            // ignores one with another size, so that ends nothing.
+            if let Some(i) = self.find_tp_slot(frame.dst, frame.src)
+                && self.tp_slots[i].total_size == total_size
+                && self.tp_slots[i].packets == packets
+            {
+                self.close_tp_slot(frame.dst, frame.src, target_pgn);
+            }
             return Reassembled::Partial;
         }
         if packets == 0 || total_size == 0 || total_size > ISO_TP_MAX_SIZE {
@@ -1351,7 +1363,7 @@ mod tests {
             pgn: 60416,
             src: 23,
             dst: 255,
-            data: smallvec![255, 0, 0, 0, 0, 0, 0, 0],
+            data: smallvec![255, 1, 0xff, 0xff, 0xff, 0x04, 0xfa, 0x01],
         };
         assert_eq!(r.push(abort, FramePacketType::Single), Reassembled::Partial);
         // A DT arriving after the abort must not resurrect the slot
@@ -1455,11 +1467,24 @@ mod tests {
         assert_eq!(tp_run(&mut r, &frames), []);
     }
 
-    /// Either side can abort; the receiver only the transfer it names.
+    /// An end of message with another size is not this transfer's.
     #[test]
-    fn iso_tp_abort_from_either_side_closes_the_transfer() {
-        for (src, dst, other_pgn_done) in [(5, 16, 0), (16, 5, 1)] {
-            for (pgn, done) in [(TP_PGN[0], 0), (0x05, other_pgn_done)] {
+    fn iso_tp_end_of_message_must_match_the_transfer() {
+        for (byte, value) in [(1, 27), (3, 5), (5, 0x05)] {
+            let mut eoma = tp_cm(16, 5, TP_CM_EOMA);
+            eoma.data[byte] = value;
+            let mut frames = vec![tp_cm(5, 16, TP_CM_RTS), tp_dt(16, 1, 0x11), eoma];
+            frames.extend((2..=4).map(|n| tp_dt(16, n, 0x11)));
+            assert_eq!(tp_run(&mut Reassembler::new(), &frames).len(), 1);
+        }
+    }
+
+    /// Either side can abort, and only the transfer of the PGN it names:
+    /// there can be one the other way between the same two devices.
+    #[test]
+    fn iso_tp_abort_closes_the_transfer_it_names() {
+        for (src, dst) in [(5, 16), (16, 5)] {
+            for (pgn, done) in [(TP_PGN[0], 0), (0x05, 1)] {
                 let mut abort = tp_cm(src, dst, TP_CM_ABORT);
                 abort.data[5] = pgn;
                 let mut frames = vec![tp_cm(5, 16, TP_CM_RTS), tp_dt(16, 1, 0x11), abort];
