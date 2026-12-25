@@ -392,7 +392,9 @@ fn model_in(head: &[u8]) -> Option<String> {
     let model = head
         .lines()
         .take_while(|l| !l.is_empty())
-        .find_map(|l| l.strip_prefix("Server:"))?
+        .filter_map(|l| l.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("server"))?
+        .1
         .trim();
     model.starts_with("YD").then(|| model.to_string())
 }
@@ -927,6 +929,8 @@ mod tests {
     fn a_yacht_devices_web_server_gives_its_model() {
         let head = b"HTTP/1.1 200 OK\r\nServer: YDEN03\r\nConnection: close\r\n\r\n";
         assert_eq!(model_in(head).as_deref(), Some("YDEN03"));
+        let head = b"HTTP/1.1 200 OK\r\nserver: YDWG02\r\n\r\n";
+        assert_eq!(model_in(head).as_deref(), Some("YDWG02"));
         assert_eq!(model_in(b"HTTP/1.1 200 OK\r\nServer: nginx\r\n\r\n"), None);
         assert_eq!(model_in(b"HTTP/1.1 200 OK\r\n\r\nServer: YDEN03\r\n"), None);
     }
