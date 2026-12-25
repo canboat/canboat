@@ -36,13 +36,13 @@ uint8_t          g_msgSrc;           // Source address of the message being prin
 
 static bool unhandledStartOffset(const char *fieldName, size_t startBit)
 {
-  logError("Field '%s' cannot start on bit %u\n", fieldName, startBit);
+  logError("Field '%s' cannot start on bit %zu\n", fieldName, startBit);
   return false;
 }
 
 static bool unhandledBitLength(const char *fieldName, size_t length)
 {
-  logError("Field '%s' cannot have size %u\n", fieldName, length);
+  logError("Field '%s' cannot have size %zu\n", fieldName, length);
   return false;
 }
 
@@ -136,8 +136,8 @@ extern char *getSep(void)
  */
 static size_t getFieldOffsetByOrder(const Pgn *pgn, size_t order)
 {
-  uint8_t i;
-  size_t  bitOffset = 0;
+  size_t i;
+  size_t bitOffset = 0;
 
   for (i = 0; i < order; i++)
   {
@@ -1392,7 +1392,7 @@ extern bool fieldPrintBitLookup(const Field   *field,
     return true;
   }
 
-  logDebug("RES_BITFIELD length %u value %" PRIx64 "\n", *bits, value);
+  logDebug("RES_BITFIELD length %zu value %" PRIx64 "\n", *bits, value);
 
   if (showJsonValue)
   {
@@ -1410,7 +1410,7 @@ extern bool fieldPrintBitLookup(const Field   *field,
   for (bitValue = 1, bit = 0; bit < *bits; (bitValue <<= 1), bit++)
   {
     bool isSet = (value & bitValue) != 0;
-    logDebug("RES_BITFIELD is bit %u value %" PRIx64 " set? = %d\n", bit, bitValue, isSet);
+    logDebug("RES_BITFIELD is bit %zu value %" PRIx64 " set? = %d\n", bit, bitValue, isSet);
     if (isSet)
     {
       const char *s = (*field->lookup.function.pair)(bit);
@@ -2269,7 +2269,7 @@ extern bool fieldPrintStringLAU(const Field   *field,
   control = *data++;
   if (len < 2 || dataLen < 2)
   {
-    logError("field '%s': Invalid string length %u in STRING_LAU field\n", fieldName, len);
+    logError("field '%s': Invalid string length %zu in STRING_LAU field\n", fieldName, len);
     return false;
   }
   len = CB_MIN(len, dataLen) - 2;

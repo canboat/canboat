@@ -327,7 +327,7 @@ int main(int argc, char **argv)
 
     int rd = isReady(handle, inHandle, writeHandle, timeout);
 
-    logDebug("isReady(%d, %d, %d, %d) = %d\n", handle, inHandle, writeHandle, timeout, rd);
+    logDebug("isReady(%d, %d, %d, %ld) = %d\n", handle, inHandle, writeHandle, timeout, rd);
 
     if ((rd & FD1_ReadReady) > 0)
     {
@@ -371,7 +371,7 @@ int main(int argc, char **argv)
       {
         if (verbose)
         {
-          logInfo("Sent [%-1.*s]\n", r, sbGet(&writeBuffer));
+          logInfo("Sent [%-1.*s]\n", (int) r, sbGet(&writeBuffer));
         }
         sbDelete(&writeBuffer, 0, (size_t) r); // Eliminate written bytes from buffer
       }

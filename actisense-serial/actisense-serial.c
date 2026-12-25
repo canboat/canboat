@@ -972,13 +972,13 @@ static void headerReceived(const unsigned char *msg, size_t msgLen)
   command    = msg[0];
   payloadLen = msgLen - 1;
 
-  logDebug("header command = %02x len = %zu\n", command, payloadLen);
+  logDebug("header command = %02x len = %u\n", command, payloadLen);
 
   if (command == EBL_TIMESTAMP)
   {
     if (payloadLen != 8)
     {
-      logError("Invalid EBL timestamp length %zu\n", payloadLen);
+      logError("Invalid EBL timestamp length %u\n", payloadLen);
       exit(3);
     }
     else

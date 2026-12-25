@@ -910,7 +910,7 @@ int isReady(SOCKET fd1, SOCKET fd2, SOCKET fd3, int timeout)
   }
   if (!ret && timeout)
   {
-    logAbort("Timeout %ld seconds; restart by quit\n", timeout);
+    logAbort("Timeout %d seconds; restart by quit\n", timeout);
   }
   return ret;
 }
@@ -994,7 +994,8 @@ void emitCanboatStartupRecord(const char *source, const char *device)
 {
   char     dateStr[DATE_LENGTH];
   char     line[600];
-  char    *p = line;
+  size_t   used;
+  int      n;
   uint8_t  data[66];
   int      major = 0, minor = 0, patch = 0;
   uint16_t ver;
@@ -1015,10 +1016,22 @@ void emitCanboatStartupRecord(const char *source, const char *device)
     strncpy((char *) &data[34], device, 31);
   }
 
-  p += snprintf(p, sizeof(line), "%s,%u,%u,%u,%u,%u", fmtTimestamp(dateStr, UINT64_C(0)), 7, CANBOAT_BEM, 0, 255, 66);
+  n = snprintf(line, sizeof(line), "%s,%u,%u,%u,%u,%u", fmtTimestamp(dateStr, UINT64_C(0)), 7, CANBOAT_BEM, 0, 255, 66);
+  if (n < 0 || (size_t) n >= sizeof(line))
+  {
+    logError("Startup record does not fit\n");
+    return;
+  }
+  used = (size_t) n;
   for (size_t i = 0; i < 66; i++)
   {
-    p += snprintf(p, line + sizeof(line) - p, ",%02x", data[i]);
+    n = snprintf(line + used, sizeof(line) - used, ",%02x", data[i]);
+    if (n < 0 || (size_t) n >= sizeof(line) - used)
+    {
+      logError("Startup record does not fit\n");
+      return;
+    }
+    used += (size_t) n;
   }
 
   puts(line);
