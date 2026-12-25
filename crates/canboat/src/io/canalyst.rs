@@ -13,13 +13,13 @@
 //! documents.
 
 use std::io::{self, Read, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nusb::transfer::{Buffer, Bulk, In, Out};
 use nusb::{Endpoint, Interface, MaybeFuture};
 
 use super::usb::{Selector, check_winusb, transfer_error};
-use crate::engine::codec::canalyst::PACKET_LEN;
+use crate::engine::codec::canalyst::{MESSAGES_PER_PACKET, PACKET_LEN};
 
 /// The ids every CANalyst-II seen so far has: Microchip's vendor id (the
 /// adapter is a PIC32) and product `0x0053`.
@@ -29,10 +29,15 @@ const READ_TIMEOUT: Duration = Duration::from_millis(250);
 const COMMAND_TIMEOUT: Duration = Duration::from_millis(500);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Bulk IN transfers kept queued on the message endpoint, one packet
+/// Bulk IN transfers queued on the message endpoint at most, one packet
 /// each: every packet is a full 64 bytes, so a larger transfer would wait
 /// for more packets before completing.
 const READ_TRANSFERS: usize = 16;
+
+/// How long to leave the adapter alone when it has nothing. It answers each
+/// read at once, with an empty packet then, so asking on and on takes a whole
+/// processor core. A full bus of 250 kbit/s has four frames in this time.
+const EMPTY_PAUSE: Duration = Duration::from_millis(2);
 
 /// Command opcodes, in the first word of a 64-byte command packet.
 const COMMAND_INIT: u32 = 1;
@@ -197,8 +202,19 @@ pub fn open_rw(
     Ok((Box::new(reader), Box::new(writer)))
 }
 
+/// How many messages `packet` says it has: 0 when it is none.
+fn messages_in(packet: &[u8]) -> usize {
+    match packet {
+        [count, ..] if packet.len() == PACKET_LEN => usize::from(*count),
+        _ => 0,
+    }
+}
+
 struct PacketReader {
     endpoint: Endpoint<Bulk, In>,
+    /// The transfers that do not ask: each full packet sets two to work, any
+    /// other none. One goes back after a pause when all are here.
+    spare: Vec<Buffer>,
     /// Bytes received but not yet handed out, from `pos`.
     pending: Vec<u8>,
     pos: usize,
@@ -216,6 +232,7 @@ impl PacketReader {
         }
         Ok(Self {
             endpoint,
+            spare: Vec::with_capacity(READ_TRANSFERS),
             pending: Vec::with_capacity(PACKET_LEN),
             pos: 0,
             _interface: interface.clone(),
@@ -225,20 +242,41 @@ impl PacketReader {
 
 impl Read for PacketReader {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let deadline = Instant::now() + READ_TIMEOUT;
         while self.pos == self.pending.len() {
-            let Some(done) = self.endpoint.wait_next_complete(READ_TIMEOUT) else {
+            let idle = self.endpoint.pending() == 0;
+            if idle {
+                std::thread::sleep(EMPTY_PAUSE);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            if idle {
+                self.endpoint
+                    .submit(self.spare.pop().expect("all are spare"));
+            }
+            let Some(done) = self.endpoint.wait_next_complete(left) else {
                 return Err(io::ErrorKind::TimedOut.into());
             };
             let mut buf: Buffer = done.buffer;
             let status = done.status;
             self.pending.clear();
             self.pos = 0;
-            if status.is_ok() {
+            let count = messages_in(&buf);
+            if status.is_ok() && count > 0 {
                 self.pending.extend_from_slice(&buf);
             }
             buf.clear();
             buf.set_requested_len(PACKET_LEN);
-            self.endpoint.submit(buf);
+            self.spare.push(buf);
+            // A full packet: there may be more. Any other was the last.
+            if count >= MESSAGES_PER_PACKET {
+                let more = self.spare.len().saturating_sub(2);
+                for buf in self.spare.drain(more..) {
+                    self.endpoint.submit(buf);
+                }
+            }
             status.map_err(transfer_error)?;
         }
         let n = out.len().min(self.pending.len() - self.pos);
@@ -306,6 +344,15 @@ mod tests {
             &[1, 1, 0xFFFF_FFFF, 0, 1, 0, 0x01, 0x1C, 0, 1]
         );
         assert!(words[10..].iter().all(|&w| w == 0));
+    }
+
+    #[test]
+    fn a_packet_starts_with_its_message_count() {
+        let mut packet = [0; PACKET_LEN];
+        assert_eq!(messages_in(&packet), 0);
+        packet[0] = 3;
+        assert_eq!(messages_in(&packet), MESSAGES_PER_PACKET);
+        assert_eq!(messages_in(&packet[..10]), 0);
     }
 
     #[test]

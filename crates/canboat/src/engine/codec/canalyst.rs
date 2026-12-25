@@ -35,7 +35,7 @@ pub(crate) const BITRATES: [u32; 13] = [
     800_000, 1_000_000,
 ];
 /// Messages in one packet.
-const MESSAGES_PER_PACKET: usize = 3;
+pub(crate) const MESSAGES_PER_PACKET: usize = 3;
 /// Bytes in one message.
 const MESSAGE_LEN: usize = 21;
 

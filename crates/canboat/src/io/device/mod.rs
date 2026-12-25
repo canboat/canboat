@@ -69,6 +69,7 @@ pub mod replay;
 pub mod slcan;
 #[cfg(feature = "io")]
 pub mod socketcan;
+mod spaced;
 pub mod supervisor;
 #[cfg(feature = "io")]
 pub mod usb_can_a;
@@ -162,6 +163,13 @@ pub trait DeviceEncoder<F = RawFrame>: Send + Sync + 'static {
         Duration::ZERO
     }
 
+    /// Whether the device takes frames as fast as its serial port carries
+    /// them. By default the writer lets the port finish each write first,
+    /// which takes longer.
+    fn takes_back_to_back(&self) -> bool {
+        false
+    }
+
     /// When [`Self::poll`] next has bytes to write, in Unix milliseconds
     /// (the host clock): the next packet of an ISO TP transfer. The
     /// writer wakes for it. `None` by default.
@@ -172,6 +180,25 @@ pub trait DeviceEncoder<F = RawFrame>: Send + Sync + 'static {
     /// The bytes due at `now_ms`.
     fn poll(&self, _now_ms: u64) -> Vec<u8> {
         Vec::new()
+    }
+
+    /// `bytes` are written, at `now_ms`: long after this returned them, for
+    /// a gateway that gets them line by line.
+    fn written(&self, _bytes: &[u8], _now_ms: u64) {}
+
+    /// Whether something is still to be done for a message that it took: the
+    /// receiver of an ISO TP transfer does not have all of that yet.
+    fn unfinished(&self) -> bool {
+        false
+    }
+
+    /// Writing failed: what is not written by now never will be.
+    fn failed(&self) {}
+
+    /// How many bytes at the start of `rest`, returned before and now next
+    /// to be written, are of no use any more.
+    fn skip(&self, _rest: &[u8]) -> usize {
+        0
     }
 }
 
@@ -364,7 +391,8 @@ pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Closed {
     /// Everything queued and the goodbye (if any) were written and
-    /// flushed.
+    /// flushed. An ISO TP transfer that its receiver has not acknowledged
+    /// by then is not waited for: a warning in the log tells.
     Confirmed,
     /// The device had already gone: its writer had stopped (the device
     /// was unplugged, or timed out), so there was nothing left to close.
@@ -668,6 +696,10 @@ impl<C: Codec + Send + 'static> DeviceEncoder for CodecEncoder<C> {
         lock(&self.codec).close()
     }
 
+    fn takes_back_to_back(&self) -> bool {
+        lock(&self.codec).takes_back_to_back()
+    }
+
     fn next_deadline(&self) -> Option<u64> {
         lock(&self.codec).next_deadline()
     }
@@ -782,6 +814,50 @@ fn is_read_timeout(e: &io::Error) -> bool {
     }
 }
 
+/// Write `bytes` that `encoder` returned. A writer may take them line by
+/// line, over seconds: each write is progress, and `encoder` hears of the
+/// whole lines that went out and may have second thoughts about the next.
+fn write_batch<F, E: DeviceEncoder<F>>(
+    writer: &mut dyn Write,
+    encoder: &E,
+    bytes: &[u8],
+    progress: &AtomicU64,
+) -> io::Result<()> {
+    // Up to where they are written, and up to where `encoder` knows.
+    let (mut done, mut told) = (0, 0);
+    loop {
+        if told == done {
+            done += encoder.skip(&bytes[done..]);
+            told = done;
+        }
+        if done == bytes.len() {
+            return Ok(());
+        }
+        // The rest of a line that a write stopped in, on its own: there may be
+        // second thoughts after it.
+        let line = bytes[done..].iter().position(|&b| b == b'\n');
+        let end = match line {
+            Some(at) if told != done => done + at + 1,
+            _ => bytes.len(),
+        };
+        match writer.write(&bytes[done..end]) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => done += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+        progress.fetch_add(1, Ordering::Relaxed);
+        let whole = if done == bytes.len() {
+            done
+        } else {
+            let line = bytes[told..done].iter().rposition(|&b| b == b'\n');
+            line.map_or(told, |at| told + at + 1)
+        };
+        encoder.written(&bytes[told..whole], now_ms());
+        told = whole;
+    }
+}
+
 /// Write what comes in on `rx`. True when that ended because the device was
 /// closed, false when a write failed or nobody can send any more.
 fn writer_thread<F, E: DeviceEncoder<F>>(
@@ -802,6 +878,9 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
         let _ = writer.flush();
     }
 
+    let back_to_back = encoder.takes_back_to_back();
+    // Written, but perhaps still on its way out of a serial port.
+    let mut unflushed = false;
     let mut next_keepalive = keepalive.as_ref().map(|(d, _)| Instant::now() + *d);
 
     loop {
@@ -814,30 +893,37 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
             (Some(d), Some(k)) => Some(d.min(k)),
             (d, k) => d.or(k),
         };
-        let cmd = match wake {
-            Some(wake) => match rx.recv_timeout(wake.saturating_duration_since(now)) {
-                Ok(cmd) => cmd,
-                Err(mpsc::RecvTimeoutError::Timeout) if due == Some(wake) => {
-                    match encoder.poll(now_ms()) {
-                        b if b.is_empty() => continue,
-                        b => WriterCmd::Bytes(b),
+        let waiting = rx.try_recv().ok();
+        if (waiting.is_none() || !back_to_back) && unflushed && writer.flush().is_ok() {
+            unflushed = false;
+        }
+        let cmd = match (waiting, wake) {
+            (Some(cmd), _) => cmd,
+            (None, Some(wake)) => {
+                match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
+                    Ok(cmd) => cmd,
+                    Err(mpsc::RecvTimeoutError::Timeout) if due == Some(wake) => {
+                        match encoder.poll(now_ms()) {
+                            b if b.is_empty() => continue,
+                            b => WriterCmd::Bytes(b),
+                        }
                     }
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let Some((interval, payload)) = &keepalive else {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let Some((interval, payload)) = &keepalive else {
+                            continue;
+                        };
+                        if let Err(e) = writer.write_all(payload) {
+                            log::warn!("device keepalive failed: {e}");
+                            return false;
+                        }
+                        let _ = writer.flush();
+                        next_keepalive = Some(Instant::now() + *interval);
                         continue;
-                    };
-                    if let Err(e) = writer.write_all(payload) {
-                        log::warn!("device keepalive failed: {e}");
-                        return false;
                     }
-                    let _ = writer.flush();
-                    next_keepalive = Some(Instant::now() + *interval);
-                    continue;
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return false,
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
-            },
-            None => match rx.recv() {
+            }
+            (None, None) => match rx.recv() {
                 Ok(cmd) => cmd,
                 Err(_) => return false,
             },
@@ -862,8 +948,21 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                 None => continue,
             },
             WriterCmd::Shutdown(done) => {
+                // What the encoder has ready still goes, and counts.
+                let last = encoder.poll(now_ms());
+                if !last.is_empty() {
+                    if let Err(e) = write_batch(writer, &encoder, &last, progress) {
+                        encoder.failed();
+                        log::warn!("device write failed: {e}");
+                        if let Some(done) = done {
+                            let _ = done.send(false);
+                        }
+                        return true;
+                    }
+                    unflushed = true;
+                }
                 let bytes = encoder.shutdown_bytes();
-                let sent = bytes.is_empty()
+                let sent = bytes.is_empty() && !unflushed
                     || match writer.write_all(&bytes).and_then(|()| writer.flush()) {
                         Ok(()) => true,
                         Err(e) => {
@@ -871,18 +970,21 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                             false
                         }
                     };
+                if encoder.unfinished() {
+                    log::warn!("closing with an ISO TP transfer unfinished");
+                }
                 if let Some(done) = done {
                     let _ = done.send(sent);
                 }
                 return true;
             }
         };
-        if let Err(e) = writer.write_all(&bytes) {
+        if let Err(e) = write_batch(writer, &encoder, &bytes, progress) {
+            encoder.failed();
             log::error!("device write failed: {e}");
             return false;
         }
-        let _ = writer.flush();
-        progress.fetch_add(1, Ordering::Relaxed);
+        unflushed = true;
         // Push the keepalive deadline forward — every real write
         // counts as activity.
         if let Some((interval, _)) = keepalive.as_ref() {
@@ -1240,6 +1342,130 @@ mod tests {
             reader.join().unwrap();
             assert_eq!(lost.get().is_some(), fails);
         }
+    }
+
+    /// A device that takes frames back to back is only waited for when
+    /// nothing follows, any other after each frame; both before a close is
+    /// confirmed.
+    #[test]
+    fn the_port_is_waited_for_after_each_frame_or_after_the_last() {
+        struct OneByte(bool);
+        impl DeviceEncoder for OneByte {
+            fn encode_frame(&self, frame: &RawFrame) -> Option<Vec<u8>> {
+                Some(vec![frame.src])
+            }
+            fn takes_back_to_back(&self) -> bool {
+                self.0
+            }
+        }
+        /// What was written, and a 0 for each wait.
+        #[derive(Default)]
+        struct Port(Vec<u8>);
+        impl Write for Port {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.0.push(0);
+                Ok(())
+            }
+        }
+        for (back_to_back, expected) in [(true, vec![1, 2, 3, 0]), (false, vec![1, 0, 2, 0, 3, 0])]
+        {
+            let (tx, rx) = mpsc::channel();
+            for src in 1..=3 {
+                let frame = RawFrame::new(None, 0, 1, src, 0, std::iter::empty());
+                tx.send(WriterCmd::Frame(frame)).unwrap();
+            }
+            let (done, closed) = mpsc::channel();
+            tx.send(WriterCmd::Shutdown(Some(done))).unwrap();
+            let mut port = Port::default();
+            let progress = AtomicU64::new(0);
+            let encoder = OneByte(back_to_back);
+            assert!(writer_thread(
+                &mut port,
+                encoder,
+                Vec::new(),
+                None,
+                rx,
+                &progress
+            ));
+            assert_eq!(port.0, expected);
+            assert_eq!(closed.recv(), Ok(true));
+        }
+    }
+
+    /// What the encoder has ready goes out before the end. A transfer that
+    /// still waits for its receiver does not make the close fail.
+    #[test]
+    fn a_close_sends_what_is_ready() {
+        struct Ready(Mutex<Vec<u8>>, bool);
+        impl DeviceEncoder for Ready {
+            fn encode_frame(&self, _: &RawFrame) -> Option<Vec<u8>> {
+                None
+            }
+            fn poll(&self, _: u64) -> Vec<u8> {
+                std::mem::take(&mut self.0.lock().unwrap())
+            }
+            fn unfinished(&self) -> bool {
+                self.1 || !self.0.lock().unwrap().is_empty()
+            }
+            fn shutdown_bytes(&self) -> Vec<u8> {
+                b"bye".to_vec()
+            }
+        }
+        for unfinished in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            let (done, closed) = mpsc::channel();
+            tx.send(WriterCmd::Shutdown(Some(done))).unwrap();
+            let encoder = Ready(Mutex::new(b"last\n".to_vec()), unfinished);
+            let mut out = Vec::new();
+            let progress = AtomicU64::new(0);
+            assert!(writer_thread(
+                &mut out,
+                encoder,
+                Vec::new(),
+                None,
+                rx,
+                &progress
+            ));
+            assert_eq!(out, b"last\nbye");
+            assert_eq!(closed.recv(), Ok(true));
+        }
+    }
+
+    /// Nothing after a line that a write stopped in goes out before the
+    /// encoder is asked about it.
+    #[test]
+    fn a_batch_can_be_cut_short_at_every_line() {
+        /// Takes four bytes at first, then all.
+        struct Short(Vec<Vec<u8>>);
+        impl Write for Short {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let n = if self.0.is_empty() { 4 } else { buf.len() };
+                self.0.push(buf[..n].to_vec());
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        /// Has no use for the third line.
+        struct Picky;
+        impl DeviceEncoder for Picky {
+            fn encode_frame(&self, _: &RawFrame) -> Option<Vec<u8>> {
+                None
+            }
+            fn skip(&self, rest: &[u8]) -> usize {
+                if rest.starts_with(b"c") { 2 } else { 0 }
+            }
+        }
+        let mut writer = Short(Vec::new());
+        let progress = AtomicU64::new(0);
+        write_batch(&mut writer, &Picky, b"a\nbbbb\nc\nd\ne\n", &progress).unwrap();
+        let expected: [&[u8]; 3] = [b"a\nbb", b"bb\n", b"d\ne\n"];
+        assert_eq!(writer.0, expected);
     }
 
     /// A device that ends its stream is gone too.

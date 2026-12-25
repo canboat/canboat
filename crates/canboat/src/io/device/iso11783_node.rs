@@ -220,6 +220,9 @@ pub(super) struct LoadSample {
     pub(super) tx_bytes: u64,
     pub(super) rx_packets: u64,
     pub(super) tx_packets: u64,
+    /// The time they took on the bus, in bits, for a link that knows each
+    /// frame; otherwise it is estimated from the rest.
+    pub(super) bits: Option<u64>,
     pub(super) at_ms: u64,
 }
 
@@ -337,6 +340,8 @@ fn name_with(config: &Config, unique: u32) -> u64 {
 pub(super) struct TxBuffer {
     pub(super) queue: VecDeque<TxFrame>,
     pub(super) overflowed: usize,
+    /// Everything that was to go out and was dropped here, since the start.
+    pub(super) rejected: u32,
     /// Per-(pgn, src) fast-packet sequence counter, mod 8. The
     /// upper 3 bits of every fast-packet `frame[0]` carry this
     /// value; a strict receiver uses it to distinguish back-to-
@@ -367,6 +372,7 @@ impl TxBuffer {
         Self {
             queue: VecDeque::with_capacity(64),
             overflowed: 0,
+            rejected: 0,
             fast_seq: HashMap::new(),
             protocol,
             tp: TpSender::new(),
@@ -401,7 +407,7 @@ impl TxBuffer {
             // A receiver held us too long: what is still queued for it is
             // of no use.
             if f.pgn == PGN_TP_CM && f.data[0] == CM_ABORT {
-                self.queue.retain(|q| !is_tp(q, f.src, f.dst));
+                self.discard(|q| is_tp(q, f.src, f.dst));
             }
             self.push_frame(&f);
         }
@@ -430,11 +436,23 @@ impl TxBuffer {
         // that did not go out are of no use.
         let aborted = |f: &RawFrame| f.data[0] == CM_ABORT;
         if aborted(f) || next.first().is_some_and(aborted) {
-            self.queue.retain(|f| !is_tp(f, src, dst));
+            self.discard(|f| is_tp(f, src, dst));
         }
         for f in next {
             self.push_frame(&f);
         }
+    }
+
+    /// Take the `unwanted` frames off the queue. They count as rejected, but
+    /// for a claim: that is made again.
+    fn discard(&mut self, unwanted: impl Fn(&TxFrame) -> bool) {
+        let mut discarded = 0;
+        self.queue.retain(|f| {
+            let gone = unwanted(f);
+            discarded += u32::from(gone && claim_in(f).is_none());
+            !gone
+        });
+        self.rejected = self.rejected.saturating_add(discarded);
     }
 
     /// Take back what is queued of a claim that we gave up, and, if we
@@ -442,9 +460,9 @@ impl TxBuffer {
     /// node's now.
     fn withdraw(&mut self, claim: (u8, u64), owned: bool) {
         let (address, _) = claim;
-        self.queue.retain(|f| match claim_in(f) {
-            Some(queued) => queued != claim,
-            None => f.standard || !owned || iso11783_decompose(f.id).2 != address,
+        self.discard(|f| match claim_in(f) {
+            Some(queued) => queued == claim,
+            None => !f.standard && owned && iso11783_decompose(f.id).2 == address,
         });
         if owned {
             self.tp.forget(address);
@@ -510,9 +528,26 @@ impl TxBuffer {
                 );
             }
             self.overflowed += 1;
+            self.rejected = self.rejected.saturating_add(1);
             return;
         }
         self.queue.push_back(frame);
+    }
+
+    /// Count the CAN frames of a message that never got to the queue as
+    /// rejected.
+    pub(super) fn reject(&mut self, f: &RawFrame) {
+        let fast = self.protocol == BusProtocol::Nmea2000
+            && self.protocol.packet_type(f.pgn) == FramePacketType::Fast;
+        let frames = match f.data.len() {
+            _ if f.pgn >= CANBOAT_PGN_START => 0,
+            // The first frame of a fast packet has 6 bytes.
+            n if fast => (n + 1).div_ceil(7).max(1),
+            n if n <= 8 => 1,
+            // ISO TP: an announcement or a request to send comes first.
+            n => 1 + n.div_ceil(7),
+        };
+        self.rejected = self.rejected.saturating_add(frames as u32);
     }
 
     /// Take the oldest frame off the queue: it went out at `now`. What waits
@@ -539,6 +574,7 @@ impl TxBuffer {
     #[cfg(target_os = "linux")]
     pub(super) fn pop_dropped(&mut self) {
         self.queue.pop_front();
+        self.rejected = self.rejected.saturating_add(1);
         self.recovered();
     }
 
@@ -1103,7 +1139,16 @@ impl NmeaDevice {
             .count()
             .min(u8::MAX as usize) as u8;
         let errors = self.stats.errors();
-        let rejected_tx = self.stats.rejected_tx();
+        let own = Some(bus.tx_buf.rejected).filter(|&n| n > 0);
+        let rejected_tx = match (self.stats.rejected_tx(), own) {
+            (None, None) => None,
+            // The values above that have a meaning of their own.
+            (n, own) => Some(
+                n.unwrap_or(0)
+                    .saturating_add(own.unwrap_or(0))
+                    .min(u32::MAX - 3),
+            ),
+        };
         // Load: delta against the previous sample. First emit has
         // no baseline, so load_pct stays None and the canboat
         // sentinel rides through; baseline shifts forward each
@@ -1155,8 +1200,8 @@ impl NmeaDevice {
 }
 
 /// CAN bus load percentage from two samples and the bus bitrate.
-/// Accounts for the per-frame CAN protocol overhead and a flat
-/// 20% bit-stuffing inflation.
+/// Without [`LoadSample::bits`] it accounts for the per-frame CAN protocol
+/// overhead and a flat 20% bit-stuffing inflation.
 pub(super) fn compute_load_pct(prev: LoadSample, curr: LoadSample, bitrate_bps: u32) -> Option<u8> {
     let dt_ms = curr.at_ms.saturating_sub(prev.at_ms);
     if dt_ms == 0 || bitrate_bps == 0 {
@@ -1188,9 +1233,13 @@ pub(super) fn compute_load_pct(prev: LoadSample, curr: LoadSample, bitrate_bps: 
     let bits_raw = d_bytes
         .saturating_mul(8)
         .saturating_add(d_packets.saturating_mul(CAN_EFF_OVERHEAD_BITS));
-    let bits_on_wire = bits_raw
+    let estimate = bits_raw
         .saturating_mul(STUFFING_NUMER)
         .saturating_div(STUFFING_DENOM);
+    let bits_on_wire = match (prev.bits, curr.bits) {
+        (Some(prev), Some(curr)) => curr.saturating_sub(prev),
+        _ => estimate,
+    };
     // pct = bits * 100 / (bitrate * dt_seconds)
     //     = bits * 100_000 / (bitrate * dt_ms)
     let denom = (bitrate_bps as u64).saturating_mul(dt_ms);
@@ -1310,6 +1359,7 @@ pub(super) fn dispatch_cmd(bus: &mut Bus<'_>, claimer: &mut NmeaDevice, cmd: Wri
             // may go out, whoever's frame it is.
             if f.src == ADDR_NULL && !may_send_from_null(f.pgn, &f.data) {
                 log::debug!("CAN: dropping PGN {} from the null address", f.pgn);
+                bus.tx_buf.reject(&f);
                 return;
             }
             let own = claimer.claim.send_address();
@@ -1326,6 +1376,7 @@ pub(super) fn dispatch_cmd(bus: &mut Bus<'_>, claimer: &mut NmeaDevice, cmd: Wri
                         );
                     }
                     claimer.dropped_unclaimed += 1;
+                    bus.tx_buf.reject(&f);
                     return;
                 };
                 own
@@ -1424,6 +1475,7 @@ mod tests {
             tx_bytes: 0,
             rx_packets,
             tx_packets: 0,
+            bits: None,
             at_ms,
         }
     }
@@ -1987,6 +2039,7 @@ mod tests {
         dispatch_cmd(&mut bus, &mut dev, frame(0));
         dispatch_cmd(&mut bus, &mut dev, frame(ADDR_GLOBAL));
         assert_eq!(sources(&mut bus), Vec::<u8>::new(), "scanning");
+        assert_eq!(bus.tx_buf.rejected, 2);
 
         run_to_deadline(&mut dev, &mut bus);
         sources(&mut bus);
@@ -1996,7 +2049,9 @@ mod tests {
         assert_eq!(sources(&mut bus), vec![52], "impersonation goes out");
         // An explicit null source: only a claim, or a request for one.
         dispatch_cmd(&mut bus, &mut dev, frame(ADDR_NULL));
+        let rejected = bus.tx_buf.rejected;
         assert_eq!(sources(&mut bus), Vec::<u8>::new(), "not from 254");
+        assert_eq!(rejected, 4);
         let claim = RawFrame::new(None, 6, PGN_ISO_ADDRESS_CLAIM, ADDR_NULL, 255, [0xff; 8]);
         dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(claim));
         let p = PGN_ISO_ADDRESS_CLAIM.to_le_bytes();
@@ -2126,6 +2181,26 @@ mod tests {
         }
         assert_eq!(tx_buf.queue.len(), TX_BUFFER_CAPACITY + CLAIM_ROOM);
         assert!(tx_buf.claim_waits((7, u64::from_le_bytes([1; 8]))));
+    }
+
+    /// What is refused counts as the frames that it would have taken.
+    #[test]
+    fn a_rejected_message_counts_its_frames() {
+        for (protocol, pgn, len) in [
+            (BusProtocol::Nmea2000, 127250, 8),
+            (BusProtocol::Nmea2000, 126996, 6),
+            (BusProtocol::Nmea2000, 126996, 7),
+            (BusProtocol::Nmea2000, 126996, 134),
+            (BusProtocol::Nmea2000, 126996, 223),
+        ] {
+            let mut tx_buf = TxBuffer::with_protocol(protocol);
+            let sent = send(&mut tx_buf, pgn, &vec![1; len]).len();
+            tx_buf.reject(&RawFrame::new(None, 6, pgn, 42, ADDR_GLOBAL, vec![1; len]));
+            assert_eq!(tx_buf.rejected as usize, sent, "{pgn} {len}");
+        }
+        let mut tx_buf = TxBuffer::with_protocol(BusProtocol::J1939);
+        tx_buf.reject(&RawFrame::new(None, 6, 65280, 42, ADDR_GLOBAL, [1; 20]));
+        assert_eq!(tx_buf.rejected, 4);
     }
 
     /// A claim that did not go out does not count: it is made again.
