@@ -411,9 +411,12 @@ impl Encoder {
         let transfer = (frame.dst, frame.src);
         // A write may put several packets on the way at once, and the answer
         // to the last can be here before we hear that they are.
+        // Nothing changes it after that.
+        if tp.early.iter().any(|f| (f.dst, f.src) == transfer) {
+            return Vec::new();
+        }
         if frame.data[0] == CM_EOMA && tp.unwritten.contains(&transfer) {
-            let known = tp.early.iter().any(|f| (f.dst, f.src) == transfer);
-            if !known && tp.sender.is_acknowledged_by(&frame) {
+            if tp.sender.is_acknowledged_by(&frame) {
                 tp.early.push(frame);
             }
             return Vec::new();
@@ -1118,6 +1121,7 @@ mod tests {
         from_peer([CM_EOMA, 21, 0, 3, 255, 0xEC, 0xFE, 0]);
         from_peer([CM_EOMA, 20, 0, 3, 255, 0xEC, 0xFE, 0]);
         assert_eq!(enc.tp.lock().unwrap().early.len(), 1);
+        from_peer([17, 0, 255, 255, 255, 0xEC, 0xFE, 0]);
         enc.written(lines[0].as_bytes(), now);
         assert_eq!(enc.skip(lines[1].as_bytes()), 0);
         assert_eq!(enc.next_deadline(), None);

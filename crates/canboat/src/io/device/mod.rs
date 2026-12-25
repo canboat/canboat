@@ -391,7 +391,8 @@ pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Closed {
     /// Everything queued and the goodbye (if any) were written and
-    /// flushed.
+    /// flushed. An ISO TP transfer that its receiver has not acknowledged
+    /// by then is not waited for: a warning in the log tells.
     Confirmed,
     /// The device had already gone: its writer had stopped (the device
     /// was unplugged, or timed out), so there was nothing left to close.
@@ -969,12 +970,11 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                             false
                         }
                     };
-                let unfinished = encoder.unfinished();
-                if unfinished {
-                    log::warn!("leaving with an ISO TP transfer unfinished");
+                if encoder.unfinished() {
+                    log::warn!("closing with an ISO TP transfer unfinished");
                 }
                 if let Some(done) = done {
-                    let _ = done.send(sent && !unfinished);
+                    let _ = done.send(sent);
                 }
                 return true;
             }
@@ -1396,8 +1396,8 @@ mod tests {
         }
     }
 
-    /// What the encoder has ready goes out before the end, and the close is
-    /// confirmed when nothing is left.
+    /// What the encoder has ready goes out before the end. A transfer that
+    /// still waits for its receiver does not make the close fail.
     #[test]
     fn a_close_sends_what_is_ready() {
         struct Ready(Mutex<Vec<u8>>, bool);
@@ -1431,7 +1431,7 @@ mod tests {
                 &progress
             ));
             assert_eq!(out, b"last\nbye");
-            assert_eq!(closed.recv(), Ok(!unfinished));
+            assert_eq!(closed.recv(), Ok(true));
         }
     }
 
