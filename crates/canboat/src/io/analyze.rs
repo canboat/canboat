@@ -382,6 +382,22 @@ mod tests {
         }
     }
 
+    /// A line with more than 8 bytes means that fast-packets are whole, but
+    /// not when the PGN filter drops it, whatever its PGN.
+    #[test]
+    fn an_iso_tp_line_the_filter_drops_does_not_stop_reassembly() {
+        let mut input = String::from("0,6,60160,5,255,9,01,11,11,11,11,11,11,11,11\n");
+        input += "0,3,129029,7,255,8,00,2b,11,11,11,11,11,11\n";
+        for n in 1..=6 {
+            input += &format!("0,3,129029,7,255,8,{n:02x},11,11,11,11,11,11,11\n");
+        }
+        let cfg = Config {
+            pgn_filter: Some(129029),
+            ..Default::default()
+        };
+        assert_eq!(run(&input, &cfg), vec![(129029, 7, 255)]);
+    }
+
     /// The receiver's end of message ends a transfer whose sender or
     /// destination is filtered on, so the packets of a later one, which
     /// lost its announcement, don't complete it.

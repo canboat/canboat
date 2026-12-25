@@ -100,9 +100,9 @@ const ISO_TP_SLOTS: usize = 64;
 const ISO_TP_MAX_SIZE: usize = 255 * BUCKET_N_SIZE;
 
 /// Whether `frame` is part of an ISO TP transfer, whose message has a PGN
-/// of its own.
+/// of its own. One with more than a CAN frame's 8 bytes is not.
 pub(crate) fn is_iso_tp(frame: &RawFrame) -> bool {
-    matches!(frame.pgn, PGN_ISO_TP_CM | PGN_ISO_TP_DT)
+    matches!(frame.pgn, PGN_ISO_TP_CM | PGN_ISO_TP_DT) && frame.data.len() <= 8
 }
 
 /// Whether `frame` only ends an ISO TP transfer: an abort, or the end of
