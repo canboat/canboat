@@ -147,8 +147,8 @@ impl Found {
             }
             match argument(address) {
                 // Not an option, whatever it is called.
-                Some(address) if address.starts_with('-') => writeln!(out, " -- {address}")?,
-                Some(address) => writeln!(out, " {address}")?,
+                Some(arg) if address.starts_with('-') => writeln!(out, " -- {arg}")?,
+                Some(arg) => writeln!(out, " {arg}")?,
                 None => writeln!(out, " ADDRESS\n    ADDRESS is {}", printable(address))?,
             }
         }
@@ -270,6 +270,10 @@ mod tests {
         assert_eq!(
             text(&Found::new("CAN", Kind::SocketCan, "--help")),
             "CAN\n    canboat interface --kind socketcan -- --help\n"
+        );
+        assert_eq!(
+            text(&Found::new("CAN", Kind::SocketCan, "-can@0")),
+            "CAN\n    canboat interface --kind socketcan -- \"-can@0\"\n"
         );
         // A name that is a command stays out of ours.
         assert_eq!(

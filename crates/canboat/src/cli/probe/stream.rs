@@ -3,6 +3,9 @@
 //! What a gateway is, from the first bytes it sends.
 
 use crate::engine::codec::ebyte;
+use crate::engine::format::bst::{BST_95, BdtpDecoder, to_raw_frame};
+use crate::engine::format::bst_d0::BST_D0;
+use crate::engine::format::ngt1::N2K_MSG_RECEIVED;
 use crate::engine::format::{InputFormat, detect, is_undecided, parse_with};
 use crate::io::device::kind::{ActisenseFormat, Kind};
 
@@ -19,40 +22,20 @@ pub(super) enum Stream {
     Unknown,
 }
 
-/// A byte that starts and one that ends a BST message, each after a DLE.
-const DLE: u8 = 0x10;
-const STX: u8 = 0x02;
-const ETX: u8 = 0x03;
-
-/// The kind for a stream of BST messages, by the first whole one that has
+/// The kind for a stream of BST messages, by the first good one that has
 /// NMEA 2000 in it.
 fn bst(bytes: &[u8]) -> Option<Kind> {
-    let mut at = 0;
-    let mut open = None;
-    while let Some(&[a, b]) = bytes.get(at..at + 2).and_then(|p| p.first_chunk()) {
-        match (a, b) {
-            (DLE, STX) => {
-                open = bytes.get(at + 2).copied();
-                at += 2;
-            }
-            (DLE, ETX) => {
-                let format = match open.take() {
-                    Some(0x93) => Some(ActisenseFormat::NgtActisense),
-                    Some(0xD0) => Some(ActisenseFormat::N2kActisense),
-                    Some(0x95) => Some(ActisenseFormat::RawActisense),
-                    _ => None,
-                };
-                if let Some(format) = format {
-                    return Some(Kind::Actisense(format));
-                }
-                at += 2;
-            }
-            // A DLE in the data comes twice.
-            (DLE, _) => at += 2,
-            _ => at += 1,
-        }
-    }
-    None
+    let mut framer = BdtpDecoder::default();
+    bytes.iter().find_map(|&b| {
+        let message = framer.push_byte(b)?;
+        to_raw_frame(&message, false)?;
+        Some(Kind::Actisense(match message[0] {
+            N2K_MSG_RECEIVED => ActisenseFormat::NgtActisense,
+            BST_D0 => ActisenseFormat::N2kActisense,
+            BST_95 => ActisenseFormat::RawActisense,
+            _ => return None,
+        }))
+    })
 }
 
 /// The kind for a stream of lines of `format`.
@@ -121,8 +104,9 @@ pub(super) struct Listener {
 
 impl Listener {
     /// The most that is looked at together: a gateway may mix many other
-    /// sentences with those that tell.
-    const MOST: usize = 4096;
+    /// sentences with those that tell. Half of it holds the longest line, of
+    /// 1,785 bytes in hex.
+    const MOST: usize = 16384;
 
     /// More of the stream. Whether it is known now.
     pub fn push(&mut self, bytes: &[u8]) -> bool {
@@ -148,16 +132,17 @@ impl Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::format::bst::encode_bst95;
 
     /// As captured from the gateways themselves, where there is one.
     #[test]
     fn each_gateway_is_known_by_what_it_sends() {
         let ngt = [
             0x10, 0x02, 0x93, 0x13, 0x02, 0x01, 0xF8, 0x01, 0xFF, 0x01, 0x4C, 0x3B, 0x8E, 0x0A,
-            0x08, 0x10, 0x10, 0, 0, 0, 0, 0, 0, 0xB0, 0x10, 0x03,
+            0x08, 0x10, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x27, 0x10, 0x03,
         ];
-        let mut raw = ngt;
-        raw[2] = 0x95;
+        let mut raw = Vec::new();
+        encode_bst95(2, 129025, 16, 255, &[1, 2, 3, 4, 5, 6, 7, 8], &mut raw);
         let ecan = [
             0x88, 0x11, 0xF8, 0x0E, 0x28, 0xC0, 0x1C, 0x01, 0xD1, 0x73, 0x8E, 0x0E, 0x35, 0x88,
             0x11, 0xF8, 0x0E, 0x28, 0xC1, 0x63, 0x3A, 0x03, 0xF7, 0x48, 0xB2, 0x1F,
@@ -223,6 +208,18 @@ mod tests {
         assert_eq!(l.stream(), Some(Stream::Kind(Kind::SeaSmart)));
     }
 
+    /// Also when it comes in many pieces.
+    #[test]
+    fn a_listener_takes_the_longest_line() {
+        let line = format!(
+            "2024-01-01T00:00:00.000Z,6,130820,1,255,1785{}\n",
+            ",ff".repeat(1785)
+        );
+        let mut l = Listener::default();
+        assert!(line.as_bytes().chunks(1024).any(|c| l.push(c)));
+        assert_eq!(l.stream(), Some(Stream::Kind(Kind::Plain)));
+    }
+
     #[test]
     fn what_is_no_gateway_is_not_taken_for_one() {
         assert_eq!(classify(b"$GPGLL,,,,,,V*06\r\n"), Stream::Nmea0183);
@@ -245,6 +242,8 @@ mod tests {
             // An unfinished line, and a BST message that is not.
             b"21:12:52.599 R 09F1120A 01",
             &[0x10, 0x02, 0x93, 0x13],
+            // One with nothing in it.
+            &[0x10, 0x02, 0x93, 0x10, 0x03],
             &[0; 26],
         ] {
             assert_eq!(classify(other), Stream::Unknown, "{other:?}");
