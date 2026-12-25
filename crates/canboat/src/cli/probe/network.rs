@@ -41,9 +41,9 @@ const UDP_PORTS: &[u16] = &[1456, 1457, 1458, 2000, 2002, 10110, 60002];
 const YACHT_DEVICES_AP: Ipv4Addr = Ipv4Addr::new(192, 168, 4, 1);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
-/// How long a data port has to send something: a bus with any device on it
-/// has a heartbeat a second.
-const LISTEN: Duration = Duration::from_millis(1500);
+/// How long a data port has to tell what it is: a bus with any device on it
+/// has a heartbeat a second, and some streams are known by two records.
+const LISTEN: Duration = Duration::from_millis(2500);
 
 /// EByte's discovery: see `doc/ebyte-ecan.md`.
 const EBYTE_ASK: &[u8] = b"www.cdebyte.comwww.cdebyte.com";
@@ -464,12 +464,20 @@ fn actisense_kind(kind: Kind) -> Kind {
     }
 }
 
-/// `$MXPGN` does not say in what order its data is, when `host` is not known.
+/// `$MXPGN` does not say in what order its data is, nor does the port, when
+/// `host` is not known.
 fn mxpgn_note(host: &Host, kind: Kind) -> Option<&'static str> {
-    (kind == Kind::Miniplex && !host.name.to_ascii_lowercase().contains("miniplex")).then_some(
-        "If it is an Actisense gateway: --kind actisense --data-format mxpgn, as that has the \
-         data of these sentences in another order.",
-    )
+    match kind {
+        Kind::Miniplex if !host.name.to_ascii_lowercase().contains("miniplex") => Some(
+            "If it is an Actisense gateway: --kind actisense --data-format mxpgn, as that has \
+             the data of these sentences in another order.",
+        ),
+        Kind::Actisense(ActisenseFormat::Mxpgn) if host.name.is_empty() => Some(
+            "If it is a MiniPlex: --kind miniplex, as that has the data of these sentences in \
+             another order.",
+        ),
+        _ => None,
+    }
 }
 
 /// Whether to take `kind` rather than another that the same gateway has.
@@ -878,6 +886,9 @@ mod tests {
                 .unwrap()
                 .contains("--data-format mxpgn")
         );
+        let sends = [(60002, Port::Sends(Stream::Kind(Kind::Miniplex)))];
+        let found = describe(AT, &Host::default(), &sends, true);
+        assert!(found[0].note.clone().unwrap().contains("--kind miniplex"));
         let miniplex = Host {
             name: "MiniPlex-3".into(),
             ..Host::default()

@@ -11,7 +11,7 @@ use crate::io::canalyst::CANALYST_IDS;
 use crate::io::ch34x::CH340_IDS;
 use crate::io::device::kind::Kind;
 use crate::io::gs_usb;
-use crate::io::usb::{ACTISENSE_PIDS, FTDI_VID};
+use crate::io::usb::{ACTISENSE_PIDS, FTDI_VID, Selector};
 
 /// An attached USB device.
 #[derive(Debug, Clone, Default)]
@@ -140,7 +140,10 @@ fn usb_address(d: &Device, kind: Kind, devices: &[Device]) -> Option<String> {
     }
     let serial = d.serial.as_ref()?;
     let alike = same_ids.iter().filter(|o| o.serial == d.serial).count();
-    (alike == 1).then(|| format!("{}:{serial}", named(d)))
+    let address = format!("{}:{serial}", named(d));
+    // A serial number may have what an address cannot.
+    let usable = matches!(Selector::parse(&address), Some(Ok(_)));
+    (alike == 1 && usable).then_some(address)
 }
 
 /// What there is to say about `devices`, of `all` that are attached: those
@@ -393,6 +396,9 @@ mod tests {
             addresses(&describe(&devices[..1], &devices, &two, true)),
             [("actisense", "usb")]
         );
+        // One that an address cannot have does not name it.
+        let odd = ["A:1", "A:2"].map(|s| device((0x1D50, 0x606F), "candleLight", Some(s)));
+        assert_eq!(usb_address(&odd[0], Kind::GsUsb, &odd), None);
         // Nor when another device has more of it.
         let devices_alike = [
             device((0x0403, 0xD9AA), "NGT-1", Some("2061358")),
