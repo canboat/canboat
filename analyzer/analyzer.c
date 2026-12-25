@@ -1034,6 +1034,13 @@ static void printCanFormat(RawMessage *msg)
     return;
   }
 
+  if (msg->len == 0)
+  {
+    // No header byte, so no sequence counter to act on
+    logError("Fast packet PGN %u from source %u is empty; ignoring\n", msg->pgn, msg->src);
+    return;
+  }
+
   // Fast packet requires re-asssembly
   // We only get here if we know for sure that the PGN is fast-packet
   // Possibly it is of unknown length when the PGN is unknown.
