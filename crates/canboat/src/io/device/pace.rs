@@ -15,7 +15,7 @@ use crate::engine::codec::raw_can::CanFrame;
 
 /// The bits `frame` takes on the bus, stuff bits and the space to the next
 /// frame included.
-fn bits(frame: &CanFrame) -> u32 {
+pub(super) fn bits(frame: &CanFrame) -> u32 {
     let mut stuffed = Stuffed::default();
     stuffed.push(0, 1);
     if frame.extended {

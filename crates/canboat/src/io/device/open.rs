@@ -20,6 +20,7 @@ use crate::engine::pgn_list::PgnLists;
 use crate::engine::pgn_list::{PgnListStatus, PgnListSupport};
 
 use super::kind::{ActisenseFormat, Bitrates, Capabilities, Kind, ListUse, Setting, Transport};
+use super::spaced::Spacing;
 use super::supervisor::{Named, supervise};
 use super::{CLAIM_UNCLAIMED, DeviceHandle};
 
@@ -702,7 +703,14 @@ impl Device {
     fn line_endpoint(&self) -> io::Result<(crate::io::net::Pair, bool)> {
         // A bare host, for a gateway with no serial port, is TCP.
         if self.is_network() || self.kind.default_baud().is_none() {
-            crate::io::net::open_line_endpoint_sends(&self.address, self.tcp_port())
+            let ((reader, writer), sends) =
+                crate::io::net::open_line_endpoint_sends(&self.address, self.tcp_port())?;
+            let writer = match self.kind {
+                Kind::YachtDevices => Spacing::YACHT_DEVICES.over(writer),
+                Kind::Actisense(ActisenseFormat::N2kAscii) => Spacing::N2K_ASCII.over(writer),
+                _ => writer,
+            };
+            Ok(((reader, writer), sends))
         } else {
             let pair = crate::io::open_serial_rw(&self.address, self.serial_baud())?;
             Ok((pair, true))
@@ -887,8 +895,9 @@ impl Device {
             Kind::Actisense(ActisenseFormat::N2kAscii) => line(LineFormat::N2kAscii, &[])?,
             Kind::Actisense(ActisenseFormat::Mxpgn) => line(LineFormat::ActisenseMxpgn, &[])?,
             Kind::Actisense(ActisenseFormat::N2kActisense) => {
-                let (reader, writer) = crate::io::net::open_tcp(&self.address, self.tcp_port())?;
-                super::bst_d0::run(reader, writer)
+                let (reader, writer) =
+                    crate::io::net::open_tcp_undelayed(&self.address, self.tcp_port())?;
+                super::bst_d0::run(reader, Spacing::N2K_ACTISENSE.over(writer))
             }
             Kind::Actisense(ActisenseFormat::RawActisense) => {
                 // A network endpoint is a PRO-NDC-1E2K / W2K-1; anything

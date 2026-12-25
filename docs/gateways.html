@@ -173,6 +173,35 @@ SUBSYSTEM==&quot;tty&quot;, ACTION==&quot;add&quot;, ENV{ID_SERIAL}==&quot;Actis
 </ol>
 <p><a href="https://zadig.akeo.ie/">Zadig</a> does the same in fewer clicks: select the adapter, choose <strong>WinUSB</strong> and click <em>Install Driver</em> or <em>Replace Driver</em>. Zadig hides devices that already have a driver, and Windows often installs a CH340 driver for the USB-CAN-A by itself: if the adapter is not listed, choose <em>Options → List All Devices</em> first.</p>
 <p>With WinUSB the vendor's own tools and the adapter's COM port no longer work until its original driver is restored (Device Manager → <em>Roll back driver</em> or <em>Update driver</em>). canboat checks the driver, and says so when it is not WinUSB. The USB-CAN-A has been tested this way on Windows 11; the CANalyst-II has not yet.</p>
+<h2 id="how-much-traffic-each-takes">How much traffic each takes</h2>
+<p>A 250 kbit/s bus carries some 1,750 to 1,900 full frames a second, depending on their data. Measured in December 2026 with canboat sending as fast as it could, and with the bus flooded by another device; other traffic was on the bus too. CPU is the processor time canboat used for each second of sending, as part of one core, on a Mac (M) or a small Linux virtual machine (L).</p>
+<table>
+<thead><tr>
+<th>Adapter or gateway</th>
+<th>Sends, frames/s</th>
+<th>Receives, frames/s</th>
+<th>CPU sending</th>
+</tr></thead>
+<tbody>
+<tr><td>candleLight on a CANable 2, <code>gs-usb</code></td><td>1,779</td><td>all of 1,646</td><td>10% (M)</td></tr>
+<tr><td>SocketCAN (Linux)</td><td>1,785</td><td>not measured</td><td>6% (L)</td></tr>
+<tr><td>CANalyst-II</td><td>1,774</td><td>all of 1,790</td><td>33% (L)</td></tr>
+<tr><td>SLCAN: CANable 2</td><td>1,636</td><td>all of 1,779</td><td>5% (M)</td></tr>
+<tr><td>SLCAN: LAWICEL CANUSB</td><td>1,646</td><td>all of 1,779</td><td>14% (M)</td></tr>
+<tr><td>EByte ECAN-W01, Wi-Fi</td><td>1,608</td><td>all of 1,400</td><td>6% (L)</td></tr>
+<tr><td>Waveshare USB-CAN-A, serial port</td><td>1,056</td><td>all of 1,778</td><td>4% (M)</td></tr>
+<tr><td>Waveshare USB-CAN-A, <code>usb</code></td><td>967</td><td>not measured</td><td>6% (M)</td></tr>
+<tr><td>Actisense NGT-1</td><td>548</td><td>about 450</td><td>1% (L)</td></tr>
+<tr><td>Yacht Devices YDEN-03, RAW over TCP</td><td>180</td><td>all of 1,400</td><td>1% (L)</td></tr>
+<tr><td>Actisense W2K-2, N2K ASCII over TCP</td><td>140</td><td>130 to 200</td><td>not measured</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Nothing was lost in sending, except by two gateways. The YDEN-03 misses about 1 frame in 150 even at this pace, and more when sent to faster. The NGT-1 lost 1 to 4 frames once a minute, also at 350 frames a second.</li>
+<li>The NGT-1 and the W2K-2 dropped the rest of what was on the bus when it was busier than they can pass on.</li>
+<li>canboat holds back what an adapter cannot take yet. Of a longer flood than that, some 16,000 messages for a USB adapter or an ECAN and 1,000 frames for SocketCAN, it drops the rest and logs an error.</li>
+</ul>
+<p>On an adapter where canboat is the node, it reports every 5 seconds how busy the bus is, and how many frames did not go out as far as it can tell, in PGN 262400: not every adapter says when it drops one. The first report has no load yet. For a USB adapter or an ECAN the load is the bits of the frames received and given to the adapter to send, stuff bits included. SocketCAN's is an estimate from the interface's counters.</p>
 <h2 id="the-aos-simulator">The AOS simulator</h2>
 <p>The Across Ocean Systems NMEA 2000 / NMEA 0183 Simulator also works as a gateway: <code>--kind aos</code>. It speaks the NGT-1's framing but claims no address of its own, so canboat is the node, as on a CANalyst-II: <code>--address</code> and the other node options apply, and <code>--no-claim</code> leaves it sending from its fixed, unclaimed address 75. Each kind refuses the other: <code>--kind aos</code> gives up on a gateway that turns out to be a real NGT-1 (it answers Actisense BEM commands), and <code>--kind actisense</code> on one that says it is the simulator.</p>
 <h2 id="transmit-and-receive-pgn-lists---tx-pgn---rx-pgn">Transmit and receive PGN lists (<code>--tx-pgn</code>, <code>--rx-pgn</code>)</h2>
