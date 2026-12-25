@@ -99,6 +99,12 @@ const ISO_TP_SLOTS: usize = 64;
 /// Real-world PGN 129540 with many sats is well under 500 bytes.
 const ISO_TP_MAX_SIZE: usize = 255 * BUCKET_N_SIZE;
 
+/// Whether `frame` is part of an ISO TP transfer, whose message has a PGN
+/// of its own.
+pub(crate) fn is_iso_tp(frame: &RawFrame) -> bool {
+    matches!(frame.pgn, PGN_ISO_TP_CM | PGN_ISO_TP_DT)
+}
+
 /// Whether `frame` only ends an ISO TP transfer: an abort, or the end of
 /// message from its receiver. It goes the other way than the transfer it
 /// ends, so a source or destination filter must not keep it from
