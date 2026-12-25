@@ -19,7 +19,7 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use crate::engine::format::InputFormat;
-use crate::engine::reassembly::ends_iso_tp_transfer;
+use crate::engine::reassembly::{ends_iso_tp_transfer, is_iso_tp};
 use crate::engine::{
     CANBOAT_BEM, DecodedPgn, FramePacketType, PacketType, Reassembled, Reassembler,
 };
@@ -215,9 +215,9 @@ pub(crate) fn decode_stream_while<R: BufRead, F: FnMut(&DecodedPgn) -> ControlFl
         if cfg.suppress_startup_record && frame.pgn == CANBOAT_BEM {
             continue;
         }
-        if let Some(want) = cfg.pgn_filter
-            && frame.pgn != want
-        {
+        // The frames of an ISO TP transfer have another PGN than its
+        // message, which is checked once that is complete.
+        if cfg.pgn_filter.is_some_and(|want| frame.pgn != want) && !is_iso_tp(&frame) {
             continue;
         }
         if cfg.src_filter.is_some_and(|want| frame.src != want)
@@ -255,6 +255,9 @@ pub(crate) fn decode_stream_while<R: BufRead, F: FnMut(&DecodedPgn) -> ControlFl
                 continue;
             }
         };
+        if cfg.pgn_filter.is_some_and(|want| assembled.pgn != want) {
+            continue;
+        }
         let decoded = match db.decode(&assembled) {
             Ok(d) => d,
             Err(e) => {
@@ -356,6 +359,43 @@ mod tests {
             ..Default::default()
         };
         assert!(run(MIXED, &cfg).is_empty());
+    }
+
+    /// PGN 129540 in an ISO TP transfer is kept by its own PGN, and
+    /// dropped by a filter on another one.
+    #[test]
+    fn pgn_filter_applies_to_the_message_in_an_iso_tp_transfer() {
+        let mut input = String::from("0,6,60416,5,255,8,20,1b,00,04,ff,04,fa,01\n");
+        for n in 1..=4 {
+            input += &format!("0,6,60160,5,255,8,{n:02x},11,11,02,11,11,11,11\n");
+        }
+        input += MIXED;
+        for (want, got) in [
+            (129540, vec![(129540, 5, 255)]),
+            (127250, vec![(127250, 35, 255)]),
+        ] {
+            let cfg = Config {
+                pgn_filter: Some(want),
+                ..Default::default()
+            };
+            assert_eq!(run(&input, &cfg), got);
+        }
+    }
+
+    /// A line with more than 8 bytes means that fast-packets are whole, but
+    /// not when the PGN filter drops it, whatever its PGN.
+    #[test]
+    fn an_iso_tp_line_the_filter_drops_does_not_stop_reassembly() {
+        let mut input = String::from("0,6,60160,5,255,9,01,11,11,11,11,11,11,11,11\n");
+        input += "0,3,129029,7,255,8,00,2b,11,11,11,11,11,11\n";
+        for n in 1..=6 {
+            input += &format!("0,3,129029,7,255,8,{n:02x},11,11,11,11,11,11,11\n");
+        }
+        let cfg = Config {
+            pgn_filter: Some(129029),
+            ..Default::default()
+        };
+        assert_eq!(run(&input, &cfg), vec![(129029, 7, 255)]);
     }
 
     /// The receiver's end of message ends a transfer whose sender or
