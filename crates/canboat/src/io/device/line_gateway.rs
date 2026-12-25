@@ -331,8 +331,17 @@ struct IsoTp {
     /// Acknowledgements that came before all packets are known to be
     /// written: they count once those are.
     early: Vec<RawFrame>,
-    /// What those brought about, for the next poll.
-    due: Vec<RawFrame>,
+}
+
+/// How many acknowledgements wait for the packets to be written at most.
+const MAX_EARLY: usize = 16;
+
+impl IsoTp {
+    /// Whether an early acknowledgement counts now: all is written of the
+    /// transfer that it is for.
+    fn counts(&self, eoma: &RawFrame) -> bool {
+        !self.unwritten.contains(&(eoma.dst, eoma.src))
+    }
 }
 
 /// The source the transfers through a gateway that rewrites it are kept
@@ -406,8 +415,9 @@ impl Encoder {
         // A write may put several packets on the way at once, and the answer
         // to the last can be here before we hear that they are.
         if frame.data[0] == CM_EOMA && tp.unwritten.contains(&transfer) {
-            tp.early.retain(|f| (f.dst, f.src) != transfer);
-            tp.early.push(frame);
+            if tp.early.len() < MAX_EARLY && !tp.early.contains(&frame) {
+                tp.early.push(frame);
+            }
             return Vec::new();
         }
         let ended = tp.sender.ended();
@@ -601,7 +611,7 @@ impl DeviceEncoder for Encoder {
 
     fn next_deadline(&self) -> Option<u64> {
         let tp = self.tp.lock().expect("tp mutex");
-        if !tp.due.is_empty() {
+        if tp.early.iter().any(|f| tp.counts(f)) {
             return Some(0);
         }
         tp.sender
@@ -610,13 +620,17 @@ impl DeviceEncoder for Encoder {
 
     fn poll(&self, now_ms: u64) -> Vec<u8> {
         let mut tp = self.tp.lock().expect("tp mutex");
+        let early = std::mem::take(&mut tp.early);
+        let (ready, early) = early.into_iter().partition(|f| tp.counts(f));
+        tp.early = early;
+        let ready: Vec<RawFrame> = ready;
+        let mut due = Vec::new();
+        for eoma in ready {
+            due.extend(tp.sender.on_frame(now_ms, &eoma));
+        }
         let IsoTp {
-            sender,
-            unwritten,
-            due,
-            ..
+            sender, unwritten, ..
         } = &mut *tp;
-        let mut due = std::mem::take(due);
         due.extend(sender.poll_except(now_ms, |src, dst| unwritten.contains(&(src, dst))));
         self.write_tp(&mut tp, &due)
     }
@@ -647,14 +661,12 @@ impl DeviceEncoder for Encoder {
             tp.unwritten.swap_remove(i);
             if !tp.unwritten.contains(&transfer) {
                 tp.sender.sent(now_ms, transfer.0, transfer.1);
-                let early = tp.early.iter().position(|f| (f.dst, f.src) == transfer);
-                if let Some(i) = early {
-                    let eoma = tp.early.swap_remove(i);
-                    let next = tp.sender.on_frame(now_ms, &eoma);
-                    tp.due.extend(next);
-                }
             }
         }
+    }
+
+    fn unfinished(&self) -> bool {
+        !self.tp.lock().expect("tp mutex").sender.is_idle()
     }
 
     fn failed(&self) {
@@ -735,6 +747,10 @@ impl DeviceEncoder for Arc<Encoder> {
 
     fn failed(&self) {
         (**self).failed();
+    }
+
+    fn unfinished(&self) -> bool {
+        (**self).unfinished()
     }
 }
 
@@ -1098,15 +1114,22 @@ mod tests {
         let lines: Vec<_> = window.split_inclusive('\n').collect();
         assert_eq!(lines.len(), 3);
         assert!(enc.encode_frame(&to_peer).unwrap().is_empty(), "queued");
-        // It counts once all is written, and not before.
+        // It counts once all is written, and not before. A wrong one does not
+        // take its place.
         from_peer([CM_EOMA, 20, 0, 3, 255, 0xEC, 0xFE, 0]);
+        from_peer([CM_EOMA, 21, 0, 3, 255, 0xEC, 0xFE, 0]);
         enc.written(lines[0].as_bytes(), now);
         assert_eq!(enc.skip(lines[1].as_bytes()), 0);
         assert_eq!(enc.next_deadline(), None);
         enc.written(lines[1..].concat().as_bytes(), now);
         assert_eq!(enc.next_deadline(), Some(0));
-        let next = String::from_utf8(enc.poll(now)).unwrap();
+        // However late that is seen, the next one has all its time.
+        let late = now + 1000;
+        let next = String::from_utf8(enc.poll(late)).unwrap();
         assert!(next.starts_with("1CEC3007 10 14 00 03"), "{next}");
+        assert_eq!(next.lines().count(), 1, "{next}");
+        assert_eq!(enc.next_deadline(), None);
+        assert!(enc.unfinished());
         // What cannot be written has no echo to come.
         enc.failed();
         let sent = enc.sent.0.lock().unwrap();

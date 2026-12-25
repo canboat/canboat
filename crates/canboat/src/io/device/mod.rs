@@ -186,6 +186,12 @@ pub trait DeviceEncoder<F = RawFrame>: Send + Sync + 'static {
     /// a gateway that gets them line by line.
     fn written(&self, _bytes: &[u8], _now_ms: u64) {}
 
+    /// Whether something is still to be done for a message that it took: the
+    /// receiver of an ISO TP transfer does not have all of that yet.
+    fn unfinished(&self) -> bool {
+        false
+    }
+
     /// Writing failed: what is not written by now never will be.
     fn failed(&self) {}
 
@@ -950,8 +956,12 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                             false
                         }
                     };
+                let unfinished = encoder.unfinished();
+                if unfinished {
+                    log::warn!("leaving with an ISO TP transfer unfinished");
+                }
                 if let Some(done) = done {
-                    let _ = done.send(sent);
+                    let _ = done.send(sent && !unfinished);
                 }
                 return true;
             }
