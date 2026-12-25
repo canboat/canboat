@@ -27,7 +27,7 @@ use crate::engine::format::{
     actisense_ascii, candump, iso11783_compose, iso11783_decompose, mxpgn, seasmart, ydwg02,
 };
 use crate::engine::frame::FASTPACKET_MAX_SIZE;
-use crate::engine::iso_tp::{PGN_TP_CM, PGN_TP_DT, TP_MAX_SIZE, TpSender};
+use crate::engine::iso_tp::{CM_EOMA, PGN_TP_CM, PGN_TP_DT, TP_MAX_SIZE, TpSender};
 use crate::engine::reassembly::{Reassembled, Reassembler};
 use crate::engine::startup::format_iso_ms;
 use crate::engine::{BusProtocol, FramePacketType, RawFrame};
@@ -328,6 +328,11 @@ struct IsoTp {
     unwritten: Vec<(u8, u8)>,
     /// Likewise, of those that are not to be written any more.
     cancelled: Vec<(u8, u8)>,
+    /// Acknowledgements that came before all packets are known to be
+    /// written: they count once those are.
+    early: Vec<RawFrame>,
+    /// What those brought about, for the next poll.
+    due: Vec<RawFrame>,
 }
 
 /// The source the transfers through a gateway that rewrites it are kept
@@ -398,11 +403,18 @@ impl Encoder {
             return Vec::new();
         }
         let transfer = (frame.dst, frame.src);
+        // A write may put several packets on the way at once, and the answer
+        // to the last can be here before we hear that they are.
+        if frame.data[0] == CM_EOMA && tp.unwritten.contains(&transfer) {
+            tp.early.retain(|f| (f.dst, f.src) != transfer);
+            tp.early.push(frame);
+            return Vec::new();
+        }
         let ended = tp.sender.ended();
         let answer = tp.sender.on_frame(now_ms, &frame);
-        // By an Abort, or because the receiver has it all, perhaps before we
-        // hear that all is written: what is not is of no use.
+        // By an Abort, perhaps: the packets that did not go out are of no use.
         if tp.sender.ended() != ended {
+            tp.early.retain(|f| (f.dst, f.src) != transfer);
             let IsoTp {
                 unwritten,
                 cancelled,
@@ -589,6 +601,9 @@ impl DeviceEncoder for Encoder {
 
     fn next_deadline(&self) -> Option<u64> {
         let tp = self.tp.lock().expect("tp mutex");
+        if !tp.due.is_empty() {
+            return Some(0);
+        }
         tp.sender
             .next_deadline_except(|src, dst| tp.unwritten.contains(&(src, dst)))
     }
@@ -596,9 +611,13 @@ impl DeviceEncoder for Encoder {
     fn poll(&self, now_ms: u64) -> Vec<u8> {
         let mut tp = self.tp.lock().expect("tp mutex");
         let IsoTp {
-            sender, unwritten, ..
+            sender,
+            unwritten,
+            due,
+            ..
         } = &mut *tp;
-        let due = sender.poll_except(now_ms, |src, dst| unwritten.contains(&(src, dst)));
+        let mut due = std::mem::take(due);
+        due.extend(sender.poll_except(now_ms, |src, dst| unwritten.contains(&(src, dst))));
         self.write_tp(&mut tp, &due)
     }
 
@@ -628,8 +647,22 @@ impl DeviceEncoder for Encoder {
             tp.unwritten.swap_remove(i);
             if !tp.unwritten.contains(&transfer) {
                 tp.sender.sent(now_ms, transfer.0, transfer.1);
+                let early = tp.early.iter().position(|f| (f.dst, f.src) == transfer);
+                if let Some(i) = early {
+                    let eoma = tp.early.swap_remove(i);
+                    let next = tp.sender.on_frame(now_ms, &eoma);
+                    tp.due.extend(next);
+                }
             }
         }
+    }
+
+    fn failed(&self) {
+        self.sent
+            .0
+            .lock()
+            .expect("sent mutex")
+            .retain(|(_, _, at)| at.is_some());
     }
 
     /// The packets of a transfer that ended early. Those of its successor
@@ -699,6 +732,10 @@ impl DeviceEncoder for Arc<Encoder> {
     fn skip(&self, rest: &[u8]) -> usize {
         (**self).skip(rest)
     }
+
+    fn failed(&self) {
+        (**self).failed();
+    }
 }
 
 pub use crate::engine::format::mxpgn::MINIPLEX_MXPGN_ALL;
@@ -763,7 +800,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::iso_tp::{CM_ABORT, CM_EOMA};
+    use crate::engine::iso_tp::CM_ABORT;
 
     #[test]
     fn an_11_bit_identifier_too_large_is_not_sent() {
@@ -1060,11 +1097,24 @@ mod tests {
         let window = String::from_utf8(enc.poll(now)).unwrap();
         let lines: Vec<_> = window.split_inclusive('\n').collect();
         assert_eq!(lines.len(), 3);
+        assert!(enc.encode_frame(&to_peer).unwrap().is_empty(), "queued");
+        // It counts once all is written, and not before.
         from_peer([CM_EOMA, 20, 0, 3, 255, 0xEC, 0xFE, 0]);
-        assert!(enc.tp.lock().unwrap().sender.is_idle());
-        enc.written(window.as_bytes(), now);
-        let tp = enc.tp.lock().unwrap();
-        assert!(tp.unwritten.is_empty() && tp.cancelled.is_empty());
+        enc.written(lines[0].as_bytes(), now);
+        assert_eq!(enc.skip(lines[1].as_bytes()), 0);
+        assert_eq!(enc.next_deadline(), None);
+        enc.written(lines[1..].concat().as_bytes(), now);
+        assert_eq!(enc.next_deadline(), Some(0));
+        let next = String::from_utf8(enc.poll(now)).unwrap();
+        assert!(next.starts_with("1CEC3007 10 14 00 03"), "{next}");
+        // What cannot be written has no echo to come.
+        enc.failed();
+        let sent = enc.sent.0.lock().unwrap();
+        assert!(
+            sent.iter()
+                .all(|(id, ..)| *id == 0x1CEB_3000 || *id == 0x1CEC_3000)
+        );
+        assert_eq!(sent.len(), 4);
     }
 
     #[test]

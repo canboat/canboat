@@ -186,6 +186,9 @@ pub trait DeviceEncoder<F = RawFrame>: Send + Sync + 'static {
     /// a gateway that gets them line by line.
     fn written(&self, _bytes: &[u8], _now_ms: u64) {}
 
+    /// Writing failed: what is not written by now never will be.
+    fn failed(&self) {}
+
     /// How many bytes at the start of `rest`, returned before and now next
     /// to be written, are of no use any more.
     fn skip(&self, _rest: &[u8]) -> usize {
@@ -954,6 +957,7 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
             }
         };
         if let Err(e) = write_batch(writer, &encoder, &bytes, progress) {
+            encoder.failed();
             log::error!("device write failed: {e}");
             return false;
         }
