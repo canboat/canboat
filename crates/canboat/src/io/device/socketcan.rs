@@ -504,12 +504,15 @@ mod imp {
         let join = thread::Builder::new()
             .name("socketcan-worker".into())
             .spawn(move || {
+                let claimed = claim_addr.clone();
                 let shared = Shared {
                     claim_addr,
                     progress: worker_progress,
                     lost: worker_lost,
                 };
-                worker(sock, fd, iface_owned, config, frames_tx, cmd_rx, shared)
+                worker(sock, fd, iface_owned, config, frames_tx, cmd_rx, shared);
+                // The next session has to claim an address of its own.
+                claimed.store(super::CLAIM_UNCLAIMED, Ordering::Relaxed);
             })?;
 
         Ok(from_parts(

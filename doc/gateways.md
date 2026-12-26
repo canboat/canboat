@@ -226,14 +226,16 @@ forwards a channel to `vcan0`. canboat opens either with `--kind socketcan`.
 
 An adapter gets nothing onto the bus when CAN_H and CAN_L are swapped, the bit
 rate is wrong, or no other device is on the bus. With swapped wires it can also
-throw other devices off the bus each time it tries. canboat notices this on a
-CANalyst-II and a candleLight adapter, logs that the adapter cannot send, and
+throw other devices off the bus each time it tries. canboat notices this with
+`--kind canalyst` and `--kind gs-usb`, logs that the adapter cannot send, and
 then tries less and less often, up to 30 seconds apart. After you have mended
 the bus it can therefore take that long before canboat sends again; restarting
 canboat makes it try at once. That is what `canboat server` does; `canboat
 interface` exits with an error instead, and has to be started again. An SLCAN
 adapter may only report the frames it refused, which canboat logs. The
-USB-CAN-A and the ECAN say nothing at all.
+USB-CAN-A and the ECAN say nothing at all. With `--kind socketcan` the Linux
+kernel handles this instead: it restarts the adapter by itself if the link is
+set up to.
 
 `canboat server` does not send late what came in while it had no connection to
 its adapter or gateway: once that is back, it drops the messages that had
