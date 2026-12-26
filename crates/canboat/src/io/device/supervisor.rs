@@ -14,9 +14,9 @@
 //! backs off exponentially, and reopens the device. A session that could
 //! not send, or brought nothing, counts as a failure too: a CAN adapter with
 //! its wires swapped opens fine, and disturbs the bus every time it tries to
-//! send. Frames sent while the
-//! device is down wait in the handle's command channel, and go to the
-//! next session's writer once it is up.
+//! send. Frames sent while the device is down wait in the handle's command
+//! channel, and go to the next session's writer once it is up, except those
+//! older than a second by then: they are dropped.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -76,6 +76,17 @@ pub const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
 /// stretch reconnect attempts past 30 s. A session that lasted this long
 /// starts it afresh.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// The oldest a frame sent while the device was down may be when it is back.
+/// Older ones are dropped: a command to an autopilot, say, is better lost
+/// than carried out late.
+const MAX_LATE: Duration = Duration::from_secs(1);
+
+/// Whether a frame sent `at` is too old at `now`, for a device that opened at
+/// `opened`. One sent since then only waits its turn, however long that is.
+fn too_late(at: Instant, opened: Instant, now: Instant) -> bool {
+    at < opened && now.saturating_duration_since(at) > MAX_LATE
+}
 
 /// How long to wait before the device is opened again.
 struct Backoff(Duration);
@@ -240,6 +251,7 @@ fn run_session<F: Send + 'static>(
     progress: &AtomicU64,
 ) -> (mpsc::Receiver<WriterCmd<F>>, bool) {
     let mut delivered = false;
+    let opened = Instant::now();
     let device_sender = handle.frame_sender();
     let stop_for_fwd = stop.clone();
     let done_for_fwd = done.clone();
@@ -251,6 +263,7 @@ fn run_session<F: Send + 'static>(
     let session_done_for_fwd = session_done.clone();
     let (return_tx, return_rx) = mpsc::channel::<mpsc::Receiver<WriterCmd<F>>>();
     let fwd_name = format!("{name}-cmd-fwd");
+    let log_name = name.to_owned();
 
     // Forwarder: stable cmd_rx -> current session's device sender.
     // Owns cmd_rx for the duration of the session; returns it via
@@ -258,6 +271,7 @@ fn run_session<F: Send + 'static>(
     let cmd_join = thread::Builder::new()
         .name(fwd_name)
         .spawn(move || {
+            let mut late = 0u32;
             loop {
                 if stop_for_fwd.load(Ordering::Relaxed)
                     || session_done_for_fwd.load(Ordering::Relaxed)
@@ -266,8 +280,23 @@ fn run_session<F: Send + 'static>(
                 }
                 // recv_timeout so we can periodically observe `stop`
                 // / `session_done` even when no commands are flowing.
-                match cmd_rx.recv_timeout(Duration::from_millis(250)) {
-                    Ok(WriterCmd::Frame(f)) => {
+                let cmd = cmd_rx.recv_timeout(Duration::from_millis(250));
+                if let Ok(WriterCmd::Frame(_, at)) = &cmd
+                    && too_late(*at, opened, Instant::now())
+                {
+                    late += 1;
+                    continue;
+                }
+                // They were sent before all others.
+                if late > 0 {
+                    log::warn!(
+                        "{log_name}: dropped {late} messages that waited more than \
+                         {MAX_LATE:?} for the device"
+                    );
+                    late = 0;
+                }
+                match cmd {
+                    Ok(WriterCmd::Frame(f, _)) => {
                         if device_sender.send_frame(f).is_err() {
                             // Device writer is gone — session over.
                             break;
@@ -357,7 +386,8 @@ fn run_session<F: Send + 'static>(
         // queued before it go out first; the closer waits to hear.
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
-                WriterCmd::Frame(f) => {
+                WriterCmd::Frame(_, at) if too_late(at, opened, Instant::now()) => {}
+                WriterCmd::Frame(f, _) => {
                     let _ = handle.send_frame(f);
                 }
                 WriterCmd::Shutdown(Some(tx)) => *super::lock(done) = Some(tx),
@@ -561,6 +591,60 @@ mod tests {
             assert!(at[1] - at[0] >= INITIAL_BACKOFF);
             assert!(at[2] - at[1] >= INITIAL_BACKOFF * 2);
         }
+    }
+
+    #[test]
+    fn only_a_frame_from_before_the_device_was_back_is_too_late() {
+        let sent = Instant::now();
+        let after = |ms| sent + Duration::from_millis(ms);
+        assert!(!too_late(sent, after(900), after(1000)));
+        assert!(too_late(sent, after(900), after(1001)));
+        // Sent to an open device: it waits its turn.
+        assert!(!too_late(sent, sent, after(60_000)));
+    }
+
+    /// Frames sent while the device is down go out once it is back, unless
+    /// that took too long.
+    #[test]
+    fn frames_that_waited_too_long_are_dropped() {
+        /// Writes a frame's PGN.
+        struct PgnEncoder;
+        impl DeviceEncoder for PgnEncoder {
+            fn encode_frame(&self, frame: &RawFrame) -> Option<Vec<u8>> {
+                Some(vec![frame.pgn as u8])
+            }
+        }
+        let written = RecordingWriter::default();
+        let writer = written.clone();
+        let (go, wait) = mpsc::channel::<()>();
+        let sup = supervise(move || {
+            let _ = wait.recv();
+            Ok(run_device(
+                TestDecoder,
+                PgnEncoder,
+                Box::new(QuietReader),
+                Box::new(writer.clone()),
+            ))
+        });
+        let send = |pgn| {
+            sup.send_frame(RawFrame::new(None, 0, pgn, 0, 0, std::iter::empty()))
+                .unwrap();
+        };
+        send(1);
+        send(2);
+        thread::sleep(MAX_LATE + Duration::from_millis(100));
+        go.send(()).unwrap();
+        // Until one arrives: a busy machine may hold up the first ones.
+        let until = Instant::now() + Duration::from_secs(30);
+        while written.0.lock().unwrap().is_empty() && Instant::now() < until {
+            send(3);
+            thread::sleep(Duration::from_millis(20));
+        }
+        let written = written.0.lock().unwrap().clone();
+        assert!(
+            !written.is_empty() && written.iter().all(|&p| p == 3),
+            "{written:?}"
+        );
     }
 
     /// Factory that opens a fresh `OneShotReader` for each call,

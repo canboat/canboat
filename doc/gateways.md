@@ -235,6 +235,10 @@ does; `canboat interface` exits with an error instead, and has to be started
 again. An SLCAN adapter may only report the frames it
 refused, which canboat logs. The USB-CAN-A and the ECAN say nothing at all.
 
+`canboat server` does not send late what came in while it had no connection to
+its adapter or gateway: once that is back, it drops the messages that had
+waited for more than a second, and logs how many.
+
 Before you connect an adapter to a bus that matters, run it with `--no-claim`
 and check that it receives frames: one with swapped wires receives nothing.
 

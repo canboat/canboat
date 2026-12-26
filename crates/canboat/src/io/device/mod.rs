@@ -205,10 +205,18 @@ pub trait DeviceEncoder<F = RawFrame>: Send + Sync + 'static {
 /// Commands accepted by the writer thread.
 pub(crate) enum WriterCmd<F = RawFrame> {
     Bytes(Vec<u8>),
-    Frame(F),
+    /// A frame to send, and when the application sent it.
+    Frame(F, Instant),
     /// Write the encoder's [`DeviceEncoder::shutdown_bytes`] and stop,
     /// then tell the sender, if any, whether that succeeded.
     Shutdown(Option<mpsc::Sender<bool>>),
+}
+
+impl<F> WriterCmd<F> {
+    /// `frame`, sent now.
+    pub(crate) fn frame(frame: F) -> Self {
+        Self::Frame(frame, Instant::now())
+    }
 }
 
 /// Returned by [`run`]. Owns the reader/writer threads' join handles
@@ -350,7 +358,7 @@ impl<F: Send + 'static> DeviceHandle<F> {
     /// Queue a frame to be encoded and written to the device.
     pub fn send_frame(&self, frame: F) -> Result<(), DeviceWriterGone> {
         self.cmd_tx
-            .send(WriterCmd::Frame(frame))
+            .send(WriterCmd::frame(frame))
             .map_err(|_| DeviceWriterGone)
     }
 
@@ -496,7 +504,7 @@ impl<F> Clone for FrameSender<F> {
 impl<F> FrameSender<F> {
     pub fn send_frame(&self, frame: F) -> Result<(), DeviceWriterGone> {
         self.cmd_tx
-            .send(WriterCmd::Frame(frame))
+            .send(WriterCmd::frame(frame))
             .map_err(|_| DeviceWriterGone)
     }
 }
@@ -982,7 +990,7 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
 
         let bytes = match cmd {
             WriterCmd::Bytes(b) => b,
-            WriterCmd::Frame(f) => match encoder.encode_frame(&f) {
+            WriterCmd::Frame(f, _) => match encoder.encode_frame(&f) {
                 Some(b) => {
                     // Space frames for a device that loses them otherwise.
                     if let Some(last) = last_frame {
@@ -1433,7 +1441,7 @@ mod tests {
             let (tx, rx) = mpsc::channel();
             for src in 1..=3 {
                 let frame = RawFrame::new(None, 0, 1, src, 0, std::iter::empty());
-                tx.send(WriterCmd::Frame(frame)).unwrap();
+                tx.send(WriterCmd::frame(frame)).unwrap();
             }
             let (done, closed) = mpsc::channel();
             tx.send(WriterCmd::Shutdown(Some(done))).unwrap();

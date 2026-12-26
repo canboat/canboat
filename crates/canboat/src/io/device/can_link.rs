@@ -620,7 +620,7 @@ impl<L: Link> Worker<L> {
     /// Let `cmd` wait for its turn, if there is room.
     fn hold(&mut self, mut cmd: WriterCmd) {
         // From our address is from us, whatever that is when it goes out.
-        if let WriterCmd::Frame(f) = &mut cmd
+        if let WriterCmd::Frame(f, _) = &mut cmd
             && self.node.claim.send_address() == Some(f.src)
         {
             f.src = 0;
@@ -645,7 +645,7 @@ impl<L: Link> Worker<L> {
             );
         }
         self.refused += 1;
-        if let WriterCmd::Frame(f) = &cmd {
+        if let WriterCmd::Frame(f, _) = &cmd {
             self.tx_buf.reject(f);
         }
     }
@@ -909,7 +909,7 @@ mod tests {
         let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
         let long = RawFrame::new(None, 6, 65280, 7, ADDR_GLOBAL, [1; 20]);
         let (mut bus, node) = worker.bus();
-        dispatch_cmd(&mut bus, node, WriterCmd::Frame(long));
+        dispatch_cmd(&mut bus, node, WriterCmd::frame(long));
         // Some 14 ms each.
         let frame = CanFrame {
             id: 1,
@@ -953,7 +953,7 @@ mod tests {
         }
         let own = worker.node.claim.send_address().unwrap();
         for src in [own, own + 1] {
-            worker.hold(WriterCmd::Frame(RawFrame::new(
+            worker.hold(WriterCmd::frame(RawFrame::new(
                 None, 6, 61184, src, 40, [1; 8],
             )));
         }
@@ -961,7 +961,7 @@ mod tests {
             .pending
             .iter()
             .map(|cmd| match cmd {
-                WriterCmd::Frame(f) => f.src,
+                WriterCmd::Frame(f, _) => f.src,
                 _ => unreachable!(),
             })
             .collect();
@@ -1003,7 +1003,7 @@ mod tests {
         let (frames_tx, _frames_rx) = mpsc::channel();
         let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
         let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
-        let cmd = || WriterCmd::Frame(RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
+        let cmd = || WriterCmd::frame(RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
         for _ in 0..MAX_PENDING + 10 {
             worker.hold(cmd());
         }
@@ -1073,7 +1073,7 @@ mod tests {
         let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
         let frame = RawFrame::new(None, 6, 61184, 7, 200, [1; 8]);
         let (tx, rx) = mpsc::channel();
-        tx.send(Input::Cmd(WriterCmd::Frame(frame))).unwrap();
+        tx.send(Input::Cmd(WriterCmd::frame(frame))).unwrap();
         tx.send(Input::CmdClosed).unwrap();
         let begin = Instant::now();
         assert!(worker.run(&config, &rx, &AtomicU8::new(0)).is_ok());
