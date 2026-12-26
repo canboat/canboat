@@ -6,6 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Sections can be: Added Changed Deprecated Removed Fixed Security.
 
+## [10.2.0](https://github.com/canboat/canboat/compare/v10.1.0...v10.2.0) (2026-12-26)
+
+
+### Added
+
+* **127491:** Electric Energy Storage PGNs follow MG's published layout ([#1288](https://github.com/canboat/canboat/issues/1288)) ([e69b7ca](https://github.com/canboat/canboat/commit/e69b7cacdfe2086561b1253597cedfa20fae9cf7))
+* **cli:** canboat probe finds NMEA 2000 gateways and CAN adapters ([#1292](https://github.com/canboat/canboat/issues/1292)) ([4509596](https://github.com/canboat/canboat/commit/45095969039ab1480730d3da2e851aee530f7d1f))
+* **device:** send to gateways at the rate they take, and report bus load from the frames' bits ([#1291](https://github.com/canboat/canboat/issues/1291)) ([c202548](https://github.com/canboat/canboat/commit/c20254826d5f1edb5403aa479c974407c0a16b68))
+* **ebyte:** support the EByte ECAN-E01 and ECAN-W01 CAN gateways ([#1271](https://github.com/canboat/canboat/issues/1271)) ([d24f5f1](https://github.com/canboat/canboat/commit/d24f5f134d924f6ab030f3afe7923315e5d6d09e))
+* **gs-usb:** support candleLight CAN adapters without a kernel driver ([#1273](https://github.com/canboat/canboat/issues/1273)) ([431a4eb](https://github.com/canboat/canboat/commit/431a4eb9c6fb030e73c83dad8ba7d39e9342d8bc))
+* **io:** write to an adapter as fast as its bus takes the frames ([#1290](https://github.com/canboat/canboat/issues/1290)) ([23abe45](https://github.com/canboat/canboat/commit/23abe45be3bf7772e98a5a415f371eac87bc933d))
+* **slcan:** support SLCAN serial CAN adapters on every platform ([#1272](https://github.com/canboat/canboat/issues/1272)) ([afda4af](https://github.com/canboat/canboat/commit/afda4afb4293aa25973076548318e1252faaeb76))
+* **usb-can-a:** open the adapter directly over USB, without a serial driver ([#1274](https://github.com/canboat/canboat/issues/1274)) ([2373f7c](https://github.com/canboat/canboat/commit/2373f7cd2d907aa7e5d21c278f99c2516fafbaec))
+
+
+### Fixed
+
+* **analyze:** let a PGN filter find messages sent with ISO TP ([#1295](https://github.com/canboat/canboat/issues/1295)) ([1a3234e](https://github.com/canboat/canboat/commit/1a3234e45ff0fb08688f2b4e1e75df29d3d48232))
+* **convert:** binary inputs to RAW ASCII, write errors, --from on containers ([#1281](https://github.com/canboat/canboat/issues/1281)) ([e09caf5](https://github.com/canboat/canboat/commit/e09caf54360569b9bd171e129774ede305aac43c))
+* **io:** open serial ports with serial2, so writes go out on Windows while a read waits ([#1282](https://github.com/canboat/canboat/issues/1282)) ([f459062](https://github.com/canboat/canboat/commit/f459062e7c012fbdfb47800c9a0bca2144dc47d6))
+* **node:** take another NAME when a node on the bus already has ours ([#1285](https://github.com/canboat/canboat/issues/1285)) ([37e4ed5](https://github.com/canboat/canboat/commit/37e4ed5f9083601170fb9ed6d57f18d926568355))
+* **reassembly:** don't mix two ISO TP transfers of one device ([#1294](https://github.com/canboat/canboat/issues/1294)) ([87cd3a3](https://github.com/canboat/canboat/commit/87cd3a35b7dc4eabb5aae38366ce16c1bb3fb2b1))
+* **reassembly:** drop incomplete fast-packets before their counter is reused ([#1293](https://github.com/canboat/canboat/issues/1293)) ([dd65e6d](https://github.com/canboat/canboat/commit/dd65e6da1dd641e012d5694bd512a39785a14d50))
+
+
+### Changed
+
+* **device:** set the login password without returning the Device ([#1275](https://github.com/canboat/canboat/issues/1275)) ([b276b60](https://github.com/canboat/canboat/commit/b276b6057221781977bdde31d28aaf209151adf1))
+
 ## [10.1.0](https://github.com/canboat/canboat/compare/v10.0.0...v10.1.0) (2026-12-20)
 
 
