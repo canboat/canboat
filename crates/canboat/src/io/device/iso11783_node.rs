@@ -1344,7 +1344,7 @@ fn on_message(bus: &mut Bus<'_>, claimer: &mut NmeaDevice, f: RawFrame) {
 /// nodes on the wire (e.g. the SCX-20 quirk uses `src = 52`).
 pub(super) fn dispatch_cmd(bus: &mut Bus<'_>, claimer: &mut NmeaDevice, cmd: WriterCmd) {
     match cmd {
-        WriterCmd::Frame(f) => {
+        WriterCmd::Frame(f, _) => {
             if f.pgn >= CANBOAT_PGN_START {
                 return; // synthetic, never goes on the bus
             }
@@ -1663,7 +1663,7 @@ mod tests {
                 dst: ADDR_GLOBAL,
                 data: vec![0; 8].into(),
             };
-            dispatch_cmd(&mut bus, dev, WriterCmd::Frame(frame));
+            dispatch_cmd(&mut bus, dev, WriterCmd::frame(frame));
         }
         // Only frames that go out as us are learned, which needs an
         // address of our own: scan, then claim, each to its deadline.
@@ -2025,7 +2025,7 @@ mod tests {
             tx_buf: &mut tx_buf,
             frames_tx: &frames_tx,
         };
-        let frame = |src| WriterCmd::Frame(RawFrame::new(None, 2, 127250, src, 255, [0; 8]));
+        let frame = |src| WriterCmd::frame(RawFrame::new(None, 2, 127250, src, 255, [0; 8]));
         let sources = |bus: &mut Bus<'_>| -> Vec<u8> {
             let written = bus.tx_buf.queue.iter().map(|f| f.id as u8).collect();
             while !bus.tx_buf.is_empty() {
@@ -2053,10 +2053,10 @@ mod tests {
         assert_eq!(sources(&mut bus), Vec::<u8>::new(), "not from 254");
         assert_eq!(rejected, 4);
         let claim = RawFrame::new(None, 6, PGN_ISO_ADDRESS_CLAIM, ADDR_NULL, 255, [0xff; 8]);
-        dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(claim));
+        dispatch_cmd(&mut bus, &mut dev, WriterCmd::frame(claim));
         let p = PGN_ISO_ADDRESS_CLAIM.to_le_bytes();
         let request = RawFrame::new(None, 6, PGN_ISO_REQUEST, ADDR_NULL, 255, [p[0], p[1], p[2]]);
-        dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(request));
+        dispatch_cmd(&mut bus, &mut dev, WriterCmd::frame(request));
         assert_eq!(sources(&mut bus), vec![ADDR_NULL, ADDR_NULL]);
 
         run_to_deadline(&mut dev, &mut bus);
@@ -2104,7 +2104,7 @@ mod tests {
         assert_eq!(dev.claim.state(), ClaimState::Pending);
         // One the application makes for another node changes nothing.
         let other = RawFrame::new(None, 6, PGN_ISO_ADDRESS_CLAIM, 52, 255, [1; 8]);
-        dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(other));
+        dispatch_cmd(&mut bus, &mut dev, WriterCmd::frame(other));
         bus.tx_buf.pop_sent(late + window - 1);
         dev.tick(&mut bus, late + window);
         assert!(dev.claim.is_claimed());
@@ -2248,12 +2248,12 @@ mod tests {
         for src in [0, 52] {
             for len in [8, 20] {
                 let f = RawFrame::new(None, 6, 61184, src, 40, vec![1; len]);
-                dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(f));
+                dispatch_cmd(&mut bus, &mut dev, WriterCmd::frame(f));
             }
         }
         let theirs = 1u64.to_le_bytes();
         let other = RawFrame::new(None, 6, PGN_ISO_ADDRESS_CLAIM, old, 255, theirs);
-        dispatch_cmd(&mut bus, &mut dev, WriterCmd::Frame(other));
+        dispatch_cmd(&mut bus, &mut dev, WriterCmd::frame(other));
         dev.on_claim(&mut bus, old, &theirs);
         let new = dev.claim.claiming().unwrap().0;
         assert_ne!(new, old);

@@ -17,7 +17,8 @@ use std::time::Duration;
 use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient};
 use nusb::{Endpoint, Interface, MaybeFuture};
 
-use super::usb::{Selector, bulk_endpoints, transfer_error};
+use super::usb::CANNOT_SEND;
+use super::usb::{Selector, bulk_endpoints, transfer_error, write_error};
 use crate::engine::codec::Refused;
 use crate::engine::codec::gs_usb::{
     FRAME_LEN, LIMITS_LEN, Limits, RECEIVED, Record, address, channel, close_record, overflowed,
@@ -62,6 +63,11 @@ const IN_FLIGHT: u32 = 10;
 /// after one that restarted sometimes sent nothing, however often it
 /// restarted, while opening the adapter again mended it.
 const REOPEN_AFTER: u32 = 3;
+
+/// Frames an adapter that gets nothing onto the bus may still say it sent
+/// after a restart: candleLight does so once a frame is in one of the CAN
+/// controller's three mailboxes.
+const MAILBOXES: u32 = 3;
 
 /// How long the writer waits for the reader to let go of the adapter, so it
 /// can open it again. The reader looks at least every [`READ_TIMEOUT`].
@@ -371,6 +377,7 @@ pub fn open_rw(
         handover,
         failed: 0,
         sent_then: None,
+        restarts: Restarts::default(),
         room,
         long: opened.long,
         pending: Vec::with_capacity(FRAME_LEN),
@@ -491,6 +498,29 @@ fn failed_in_a_row(failed: u32, then: Option<u32>, now: u32) -> u32 {
 /// to open it again from the start, rather than restart its channel.
 fn reopen_now(failed: u32) -> bool {
     failed.is_multiple_of(REOPEN_AFTER)
+}
+
+/// Whether restarting the adapter helps.
+#[derive(Default)]
+struct Restarts {
+    /// Restarts in a row after which it sent no more than [`MAILBOXES`].
+    useless: u32,
+    /// [`Room::sent`] at the last one, `None` before the first.
+    sent_then: Option<u32>,
+}
+
+impl Restarts {
+    /// The adapter cannot send, and has sent `sent`: whether to give it up,
+    /// as [`REOPEN_AFTER`] restarts in a row did not help. The last of those
+    /// opened it again, if it sent nothing at all.
+    fn give_up(&mut self, sent: u32) -> bool {
+        let helped = self
+            .sent_then
+            .is_none_or(|then| sent.wrapping_sub(then) > MAILBOXES);
+        self.useless = if helped { 0 } else { self.useless + 1 };
+        self.sent_then = Some(sent);
+        self.useless >= REOPEN_AFTER
+    }
 }
 
 /// The frames the adapter was given and has not sent yet, a bit for each of
@@ -668,6 +698,7 @@ struct RecordWriter {
     failed: u32,
     /// [`Room::sent`] at the last of them.
     sent_then: Option<u32>,
+    restarts: Restarts,
     room: Arc<Room>,
     /// Send [`FRAME_LEN`] + 1 bytes ([`FEATURE_LPC546XX`]).
     long: bool,
@@ -756,6 +787,12 @@ impl RecordWriter {
                 // taken after a restart do not count as sent: only those the
                 // adapter says it sent do.
                 let sent = self.room.sent();
+                if self.restarts.give_up(sent) {
+                    // Ends the session: canboat's node has to claim its
+                    // address again once its frames get out, and each restart
+                    // may disturb the bus.
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, CANNOT_SEND));
+                }
                 self.failed = failed_in_a_row(self.failed, self.sent_then, sent);
                 self.sent_then = Some(sent);
                 if reopen_now(self.failed) {
@@ -787,7 +824,8 @@ impl RecordWriter {
         }
         let (_, endpoint) = self.conn.as_mut().ok_or_else(gone)?;
         let done = endpoint.transfer_blocking(Buffer::from(data), WRITE_TIMEOUT);
-        done.status.map_err(transfer_error)
+        done.status
+            .map_err(|e| write_error(e, "the adapter takes no more frames"))
     }
 
     fn control(&self) -> io::Result<&Control> {
@@ -1096,6 +1134,29 @@ mod tests {
     fn every_third_restart_in_a_row_opens_the_adapter_again() {
         let reopens: Vec<u32> = (1..=9).filter(|&n| reopen_now(n)).collect();
         assert_eq!(reopens, [3, 6, 9]);
+    }
+
+    /// #1209: also when it says it sent what is only in the controller.
+    #[test]
+    fn an_adapter_that_cannot_send_is_given_up() {
+        for echoes in [0, MAILBOXES] {
+            let mut restarts = Restarts::default();
+            let given_up: Vec<bool> = (0..5).map(|n| restarts.give_up(n * echoes)).collect();
+            assert_eq!(given_up, [false, false, false, true, true]);
+        }
+    }
+
+    #[test]
+    fn an_adapter_that_sends_again_is_not_given_up() {
+        let mut restarts = Restarts::default();
+        for n in 0..3 {
+            assert!(!restarts.give_up(n * MAILBOXES));
+        }
+        // The third restart helped, until now.
+        assert!(!restarts.give_up(100));
+        assert!(!restarts.give_up(100));
+        assert!(!restarts.give_up(100));
+        assert!(restarts.give_up(100));
     }
 
     #[test]
