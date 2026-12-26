@@ -915,7 +915,11 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
     let mut last_frame: Option<Instant> = None;
     if !init.is_empty() {
         if let Err(e) = writer.write_all(&init) {
-            log::error!("device init write failed: {e}");
+            let why = format!("device init write failed: {e}");
+            log::error!("{why}");
+            if is_write_timeout(&e) {
+                lost.set_write_failed(&why, &e);
+            }
             return false;
         }
         let _ = writer.flush();
@@ -956,7 +960,11 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                             continue;
                         };
                         if let Err(e) = writer.write_all(payload) {
-                            log::warn!("device keepalive failed: {e}");
+                            let why = format!("device keepalive failed: {e}");
+                            log::warn!("{why}");
+                            if is_write_timeout(&e) {
+                                lost.set_write_failed(&why, &e);
+                            }
                             return false;
                         }
                         let _ = writer.flush();
@@ -1574,6 +1582,24 @@ mod tests {
             ));
             assert!(handle.lost().cannot_send());
         }
+        // So does one that does not take what it is opened with.
+        struct Opens;
+        impl DeviceEncoder for Opens {
+            fn encode_frame(&self, _frame: &RawFrame) -> Option<Vec<u8>> {
+                None
+            }
+            fn init_bytes(&self) -> Vec<u8> {
+                vec![1]
+            }
+        }
+        let full = Full(io::ErrorKind::TimedOut);
+        let handle = run(Plain, Opens, Box::new(Quiet), Box::new(full));
+        assert!(matches!(
+            handle.frames_rx.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert!(handle.lost().cannot_send());
+
         let other = Full(io::ErrorKind::PermissionDenied);
         let handle = run(Plain, Plain, Box::new(Quiet), Box::new(other));
         handle

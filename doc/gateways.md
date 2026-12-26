@@ -230,7 +230,9 @@ throw other devices off the bus each time it tries. canboat notices this on a
 CANalyst-II and a candleLight adapter, logs that the adapter cannot send, and
 then tries less and less often, up to 30 seconds apart. After you have mended
 the bus it can therefore take that long before canboat sends again; restarting
-canboat makes it try at once. An SLCAN adapter may only report the frames it
+canboat makes it try at once. On a CANalyst-II that is what `canboat server`
+does; `canboat interface` exits with an error instead, and has to be started
+again. An SLCAN adapter may only report the frames it
 refused, which canboat logs. The USB-CAN-A and the ECAN say nothing at all.
 
 Before you connect an adapter to a bus that matters, run it with `--no-claim`

@@ -77,6 +77,34 @@ pub const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
 /// starts it afresh.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
+/// How long to wait before the device is opened again.
+struct Backoff(Duration);
+
+impl Default for Backoff {
+    fn default() -> Self {
+        Self(INITIAL_BACKOFF)
+    }
+}
+
+impl Backoff {
+    /// The device did not open, or its session failed: the wait before the
+    /// next attempt. The one after that is twice as long.
+    fn failed(&mut self) -> Duration {
+        let wait = self.0;
+        self.0 = (wait * 2).min(MAX_BACKOFF);
+        wait
+    }
+
+    /// The device's session ended after `lasted`: as [`failed`](Self::failed)
+    /// if it did.
+    fn session_ended(&mut self, failed: bool, lasted: Duration) -> Duration {
+        if !failed || lasted >= MAX_BACKOFF {
+            *self = Self::default();
+        }
+        if failed { self.failed() } else { self.0 }
+    }
+}
+
 /// The [`DeviceCloser`](super::DeviceCloser) of a supervised handle
 /// waiting for the session to close: told whether it did.
 type Done = Arc<Mutex<Option<mpsc::Sender<bool>>>>;
@@ -122,7 +150,7 @@ fn supervisor_loop<F: Send + 'static>(
     failure: &DeviceFailure,
     progress: &AtomicU64,
 ) {
-    let mut backoff = INITIAL_BACKOFF;
+    let mut backoff = Backoff::default();
     // Hold cmd_rx in an Option so we can move it into the per-session
     // forwarder and get it back via a one-shot return channel.
     let mut held_cmd_rx = Some(cmd_rx);
@@ -135,13 +163,9 @@ fn supervisor_loop<F: Send + 'static>(
                 h
             }
             Err(e) => {
-                log::warn!(
-                    "{}: open failed: {e}; retrying in {:?}",
-                    factory.name(),
-                    backoff
-                );
-                sleep_interruptible(backoff, stop);
-                backoff = (backoff * 2).min(MAX_BACKOFF);
+                let wait = backoff.failed();
+                log::warn!("{}: open failed: {e}; retrying in {wait:?}", factory.name());
+                sleep_interruptible(wait, stop);
                 continue;
             }
         };
@@ -175,20 +199,15 @@ fn supervisor_loop<F: Send + 'static>(
         // A node's own frames count as delivered, so that alone does not say
         // that the session was of use.
         let failed = session_lost.cannot_send() || !delivered;
-        if !failed || started.elapsed() >= MAX_BACKOFF {
-            backoff = INITIAL_BACKOFF;
-        }
+        let wait = backoff.session_ended(failed, started.elapsed());
         let why = session_lost
             .get()
             .map_or(String::new(), |why| format!(": {why}"));
         log::warn!(
-            "{}: session ended{why}; reconnecting in {backoff:?}",
+            "{}: session ended{why}; reconnecting in {wait:?}",
             factory.name()
         );
-        sleep_interruptible(backoff, stop);
-        if failed {
-            backoff = (backoff * 2).min(MAX_BACKOFF);
-        }
+        sleep_interruptible(wait, stop);
     }
     log::info!("{}: supervisor stopped", factory.name());
 }
@@ -481,23 +500,6 @@ mod tests {
         assert_eq!(opened.load(Ordering::Relaxed), 1);
     }
 
-    /// How often a device is opened in 2.2 s when each session ends at once.
-    fn opened_in_a_while(
-        mut session: impl FnMut() -> DeviceHandle + Send + 'static,
-    ) -> (u32, Vec<Duration>) {
-        let opened = Arc::new(Mutex::new(Vec::new()));
-        let log = opened.clone();
-        let sup = supervise(move || {
-            log.lock().unwrap().push(Instant::now());
-            Ok(session())
-        });
-        thread::sleep(Duration::from_millis(2200));
-        let at = opened.lock().unwrap().clone();
-        drop(sup);
-        let waits = at.windows(2).map(|w| w[1] - w[0]).collect();
-        (at.len() as u32, waits)
-    }
-
     /// A handle whose session is over: it brought `frames`, and ended with
     /// the write error `e`, if any.
     fn ended(frames: u32, e: Option<io::Error>) -> DeviceHandle {
@@ -520,30 +522,45 @@ mod tests {
     }
 
     /// #1209: an adapter that cannot send opens fine every time, and may
-    /// disturb the bus whenever it tries. Its own claim counts as a frame.
+    /// disturb the bus whenever it tries.
     #[test]
-    fn a_device_that_cannot_send_is_tried_less_and_less() {
-        let (opened, waits) = opened_in_a_while(|| ended(1, Some(io::ErrorKind::TimedOut.into())));
-        assert!((2..=3).contains(&opened), "opened {opened} times");
-        assert!(waits.windows(2).all(|w| w[1] > w[0]), "{waits:?}");
+    fn a_device_that_fails_is_tried_less_and_less() {
+        let mut backoff = Backoff::default();
+        let short = Duration::from_secs(3);
+        let ms: Vec<u128> = (0..8)
+            .map(|_| backoff.session_ended(true, short).as_millis())
+            .collect();
+        assert_eq!(ms, [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+        // Not opening at all is one more failure.
+        assert_eq!(backoff.failed(), MAX_BACKOFF);
+        // One that worked for long starts afresh, though it failed then.
+        assert_eq!(backoff.session_ended(true, MAX_BACKOFF), INITIAL_BACKOFF);
+        assert_eq!(backoff.failed(), INITIAL_BACKOFF * 2);
+        // One that was of use is back soon, however often it breaks.
+        assert_eq!(backoff.session_ended(false, short), INITIAL_BACKOFF);
+        assert_eq!(backoff.session_ended(false, short), INITIAL_BACKOFF);
     }
 
-    /// So is one that ends each session without a single frame.
+    /// The supervisor counts a session as failed that could not send, though
+    /// its own claim counts as a frame, and one without any frame. Only that
+    /// the waits are not shorter: a busy machine makes them longer.
     #[test]
-    fn a_device_that_brings_nothing_is_tried_less_and_less() {
-        let (opened, waits) = opened_in_a_while(|| ended(0, None));
-        assert!((2..=3).contains(&opened), "opened {opened} times");
-        assert!(waits.windows(2).all(|w| w[1] > w[0]), "{waits:?}");
-    }
-
-    /// One that works between its breaks is back soon every time: 1 s would
-    /// be the second wait of the others. The best of the waits, as a busy
-    /// machine makes any of them longer.
-    #[test]
-    fn a_device_that_brings_frames_is_back_soon() {
-        let (_, waits) = opened_in_a_while(|| ended(3, None));
-        let after_the_first = waits.iter().skip(1).min().expect("opened three times");
-        assert!(*after_the_first < Duration::from_secs(1), "{waits:?}");
+    fn a_session_that_could_not_send_or_brought_nothing_has_failed() {
+        let cannot_send = || ended(1, Some(io::ErrorKind::TimedOut.into()));
+        let nothing = || ended(0, None);
+        for session in [cannot_send as fn() -> DeviceHandle, nothing] {
+            let (tx, opened) = mpsc::channel();
+            let sup = supervise(move || {
+                let _ = tx.send(Instant::now());
+                Ok(session())
+            });
+            let at: Vec<Instant> = (0..3)
+                .map(|_| opened.recv_timeout(Duration::from_secs(30)).unwrap())
+                .collect();
+            drop(sup);
+            assert!(at[1] - at[0] >= INITIAL_BACKOFF);
+            assert!(at[2] - at[1] >= INITIAL_BACKOFF * 2);
+        }
     }
 
     /// Factory that opens a fresh `OneShotReader` for each call,

@@ -381,6 +381,7 @@ pub fn open_rw(
         failed: 0,
         sent_then: None,
         restarts: Restarts::default(),
+        dropped: 0,
         room,
         long: opened.long,
         pending: Vec::with_capacity(FRAME_LEN),
@@ -505,8 +506,7 @@ fn reopen_now(failed: u32) -> bool {
 
 /// How long to leave the adapter alone after `useless` restarts in a row that
 /// did not get frames onto the bus: not at all for the first
-/// [`REOPEN_AFTER`], the last of which opens it again, and then from 1 s,
-/// doubling, to [`MAX_REST`].
+/// [`REOPEN_AFTER`], and then from 1 s, doubling, to [`MAX_REST`].
 fn rest(useless: u32) -> Duration {
     match useless.checked_sub(REOPEN_AFTER) {
         None => Duration::ZERO,
@@ -736,6 +736,8 @@ struct RecordWriter {
     /// [`Room::sent`] at the last of them.
     sent_then: Option<u32>,
     restarts: Restarts,
+    /// Frames dropped since the last the adapter took, while it rested.
+    dropped: u32,
     room: Arc<Room>,
     /// Send [`FRAME_LEN`] + 1 bytes ([`FEATURE_LPC546XX`]).
     long: bool,
@@ -766,16 +768,18 @@ enum State {
 /// go out, then take the channel off the bus with `stop`: `Ok` only if the
 /// adapter took all and `stop` succeeded, which is also when the channel
 /// counts as stopped. That the last frames were acknowledged on the bus is
-/// more than the adapter tells.
+/// more than the adapter tells. `dropped` frames after the last one it took
+/// were never given to it.
 fn close_channel(
     room: &Room,
+    dropped: u32,
     state: &mut State,
     stop: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     if *state == State::Running {
         *state = State::Closing;
     }
-    let unsent = room.drain(SEND_WAIT);
+    let unsent = room.drain(SEND_WAIT) + dropped;
     std::thread::sleep(SETTLE);
     stop()?;
     *state = State::Stopped;
@@ -820,7 +824,10 @@ impl RecordWriter {
         let number = match self.room.take(wait) {
             Some(number) => number,
             // Dropped, as those are that a restart drops.
-            None if resting => return Ok(()),
+            None if resting => {
+                self.dropped = self.dropped.saturating_add(1);
+                return Ok(());
+            }
             None => {
                 // Nobody acknowledges, or the adapter is off the bus.
                 // Starting again drops what it holds, and brings it back;
@@ -834,6 +841,7 @@ impl RecordWriter {
                          not swapped, the bit rate, and that another device is on the bus; \
                          dropping frames, and trying again in {rest:?}"
                     );
+                    self.dropped = self.dropped.saturating_add(1);
                     return Ok(());
                 }
                 self.failed = failed_in_a_row(self.failed, self.sent_then, sent);
@@ -860,6 +868,7 @@ impl RecordWriter {
                 })?
             }
         };
+        self.dropped = 0;
         address(&mut record, number, self.channel);
         let mut data = record.to_vec();
         if self.long {
@@ -927,7 +936,7 @@ impl RecordWriter {
     /// off the bus: `Ok` only if both happened.
     fn close(&mut self) -> io::Result<()> {
         let conn = &self.conn;
-        close_channel(&self.room, &mut self.state, || match conn {
+        close_channel(&self.room, self.dropped, &mut self.state, || match conn {
             Some((control, _)) => control.stop(),
             None => Err(gone()),
         })
@@ -1089,7 +1098,7 @@ mod tests {
             stops.set(stops.get() + 1);
             Err(io::Error::other("the adapter is gone"))
         };
-        assert!(close_channel(&room, &mut state, fail).is_err());
+        assert!(close_channel(&room, 0, &mut state, fail).is_err());
         assert_eq!(state, State::Closing);
         // Dropping the writer stops the channel after all.
         stop_on_drop(&room, state, Duration::ZERO, fail);
@@ -1101,7 +1110,7 @@ mod tests {
             stops.set(stops.get() + 1);
             Ok(())
         };
-        assert!(close_channel(&room, &mut state, ok).is_ok());
+        assert!(close_channel(&room, 0, &mut state, ok).is_ok());
         assert_eq!(state, State::Stopped);
         stop_on_drop(&room, state, Duration::ZERO, ok);
         assert_eq!(stops.get(), 3);
@@ -1110,9 +1119,15 @@ mod tests {
         let mut state = State::Running;
         room.take(Duration::ZERO);
         assert_eq!(
-            close_channel(&room, &mut state, ok).unwrap_err().kind(),
+            close_channel(&room, 0, &mut state, ok).unwrap_err().kind(),
             io::ErrorKind::TimedOut
         );
+        assert_eq!(state, State::Stopped);
+
+        // Frames the adapter was never given are unsent too.
+        let (room, mut state) = (Room::default(), State::Running);
+        let closed = close_channel(&room, 2, &mut state, ok);
+        assert!(closed.unwrap_err().to_string().contains("last 2 frames"));
         assert_eq!(state, State::Stopped);
     }
 
