@@ -474,6 +474,11 @@ pub(super) fn transfer_error(e: TransferError) -> io::Error {
     }
 }
 
+/// Why a CAN adapter that is there takes no more frames.
+pub(super) const CANNOT_SEND: &str = "the adapter cannot send: check that CAN_H and CAN_L are \
+                                      not swapped, the bit rate, and that another device is \
+                                      on the bus";
+
 /// As [`transfer_error`], for a write given up on after its timeout: that is
 /// [`TimedOut`](io::ErrorKind::TimedOut), for the reason `stuck`.
 pub(super) fn write_error(e: TransferError, stuck: &str) -> io::Error {

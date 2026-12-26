@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use nusb::transfer::{Buffer, Bulk, In, Out};
 use nusb::{Endpoint, Interface, MaybeFuture};
 
-use super::usb::{Selector, check_winusb, transfer_error, write_error};
+use super::usb::{CANNOT_SEND, Selector, check_winusb, transfer_error, write_error};
 use crate::engine::codec::canalyst::{MESSAGES_PER_PACKET, PACKET_LEN};
 
 /// The ids every CANalyst-II seen so far has: Microchip's vendor id (the
@@ -28,11 +28,6 @@ pub const CANALYST_IDS: (u16, u16) = (0x04D8, 0x0053);
 const READ_TIMEOUT: Duration = Duration::from_millis(250);
 const COMMAND_TIMEOUT: Duration = Duration::from_millis(500);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// The adapter takes no more packets once its queue is full, which is when
-/// it cannot get its frames onto the bus.
-const STUCK: &str = "the adapter cannot send: check that CAN_H and CAN_L are not swapped, \
-                     the bit rate, and that another device is on the bus";
 
 /// Bulk IN transfers queued on the message endpoint at most, one packet
 /// each: every packet is a full 64 bytes, so a larger transfer would wait
@@ -299,6 +294,8 @@ struct PacketWriter {
 }
 
 impl Write for PacketWriter {
+    /// The adapter takes no more once its queue is full, which is when it
+    /// cannot get its frames onto the bus.
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         if data.is_empty() {
             return Ok(0);
@@ -306,7 +303,7 @@ impl Write for PacketWriter {
         let done = self
             .endpoint
             .transfer_blocking(Buffer::from(data), WRITE_TIMEOUT);
-        done.status.map_err(|e| write_error(e, STUCK))?;
+        done.status.map_err(|e| write_error(e, CANNOT_SEND))?;
         Ok(done.actual_len)
     }
 

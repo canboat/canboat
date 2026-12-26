@@ -82,10 +82,42 @@ pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// than carried out late.
 const MAX_LATE: Duration = Duration::from_secs(1);
 
-/// Whether a frame sent `at` is too old at `now`, for a device that opened at
-/// `opened`. One sent since then only waits its turn, however long that is.
-fn too_late(at: Instant, opened: Instant, now: Instant) -> bool {
-    at < opened && now.saturating_duration_since(at) > MAX_LATE
+/// Whether a frame sent `at` is too old for a device that opened at `opened`.
+/// One sent since then only waits its turn, however long that is.
+fn too_late(at: Instant, opened: Instant) -> bool {
+    opened.saturating_duration_since(at) > MAX_LATE
+}
+
+/// The messages dropped as [`too_late`], logged once they have all been.
+struct Late {
+    name: String,
+    count: u32,
+}
+
+impl Late {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            count: 0,
+        }
+    }
+
+    fn log(&mut self) {
+        if self.count > 0 {
+            log::warn!(
+                "{}: dropped {} messages that waited more than {MAX_LATE:?} for the device",
+                self.name,
+                self.count
+            );
+            self.count = 0;
+        }
+    }
+}
+
+impl Drop for Late {
+    fn drop(&mut self) {
+        self.log();
+    }
 }
 
 /// How long to wait before the device is opened again.
@@ -263,7 +295,7 @@ fn run_session<F: Send + 'static>(
     let session_done_for_fwd = session_done.clone();
     let (return_tx, return_rx) = mpsc::channel::<mpsc::Receiver<WriterCmd<F>>>();
     let fwd_name = format!("{name}-cmd-fwd");
-    let log_name = name.to_owned();
+    let mut late = Late::new(name);
 
     // Forwarder: stable cmd_rx -> current session's device sender.
     // Owns cmd_rx for the duration of the session; returns it via
@@ -271,7 +303,6 @@ fn run_session<F: Send + 'static>(
     let cmd_join = thread::Builder::new()
         .name(fwd_name)
         .spawn(move || {
-            let mut late = 0u32;
             loop {
                 if stop_for_fwd.load(Ordering::Relaxed)
                     || session_done_for_fwd.load(Ordering::Relaxed)
@@ -282,19 +313,13 @@ fn run_session<F: Send + 'static>(
                 // / `session_done` even when no commands are flowing.
                 let cmd = cmd_rx.recv_timeout(Duration::from_millis(250));
                 if let Ok(WriterCmd::Frame(_, at)) = &cmd
-                    && too_late(*at, opened, Instant::now())
+                    && too_late(*at, opened)
                 {
-                    late += 1;
+                    late.count += 1;
                     continue;
                 }
                 // They were sent before all others.
-                if late > 0 {
-                    log::warn!(
-                        "{log_name}: dropped {late} messages that waited more than \
-                         {MAX_LATE:?} for the device"
-                    );
-                    late = 0;
-                }
+                late.log();
                 match cmd {
                     Ok(WriterCmd::Frame(f, _)) => {
                         if device_sender.send_frame(f).is_err() {
@@ -384,9 +409,10 @@ fn run_session<F: Send + 'static>(
         // What the forwarder left: a closer sets `stop` before it queues
         // its Shutdown, so the forwarder may have stopped first. Frames
         // queued before it go out first; the closer waits to hear.
+        let mut late = Late::new(name);
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
-                WriterCmd::Frame(_, at) if too_late(at, opened, Instant::now()) => {}
+                WriterCmd::Frame(_, at) if too_late(at, opened) => late.count += 1,
                 WriterCmd::Frame(f, _) => {
                     let _ = handle.send_frame(f);
                 }
@@ -597,10 +623,10 @@ mod tests {
     fn only_a_frame_from_before_the_device_was_back_is_too_late() {
         let sent = Instant::now();
         let after = |ms| sent + Duration::from_millis(ms);
-        assert!(!too_late(sent, after(900), after(1000)));
-        assert!(too_late(sent, after(900), after(1001)));
+        assert!(!too_late(sent, after(1000)));
+        assert!(too_late(sent, after(1001)));
         // Sent to an open device: it waits its turn.
-        assert!(!too_late(sent, sent, after(60_000)));
+        assert!(!too_late(after(1), sent));
     }
 
     /// Frames sent while the device is down go out once it is back, unless
