@@ -136,6 +136,8 @@ enum Input {
 enum Stop {
     /// The adapter went away, or went quiet; reconnecting may mend it.
     Lost(String),
+    /// Writing to the adapter failed.
+    WriteFailed(io::Error),
     /// The adapter refused to start: the device is given up on.
     Failed(String),
 }
@@ -250,6 +252,11 @@ pub(crate) fn run<L: Link>(
                     Err(Stop::Lost(why)) => {
                         log::error!("{why}");
                         lost.set(&why);
+                    }
+                    Err(Stop::WriteFailed(e)) => {
+                        let why = format!("{}: writing to the adapter: {e}", L::NAME);
+                        log::error!("{why}");
+                        lost.set_write_failed(&why, &e);
                     }
                     Err(Stop::Failed(why)) => {
                         log::error!("{why}");
@@ -493,7 +500,7 @@ impl<L: Link> Worker<L> {
             let now = now_ms();
             self.follow_broadcast(now, Instant::now());
             self.tx_buf.poll_tp(now);
-            let due = self.write_due().map_err(Self::write_failed)?;
+            let due = self.write_due().map_err(Stop::WriteFailed)?;
             let claim = &self.node.claim;
             let mut wait = if claim.is_timing() && claim.deadline() > now {
                 claim.deadline() - now
@@ -545,7 +552,7 @@ impl<L: Link> Worker<L> {
                         return self
                             .write_all_queued(input)
                             .and_then(|()| self.wait_until_sent(input))
-                            .map_err(Self::write_failed);
+                            .map_err(Stop::WriteFailed);
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
@@ -641,10 +648,6 @@ impl<L: Link> Worker<L> {
         if let WriterCmd::Frame(f) = &cmd {
             self.tx_buf.reject(f);
         }
-    }
-
-    fn write_failed(e: io::Error) -> Stop {
-        Stop::Lost(format!("{}: writing to the adapter: {e}", L::NAME))
     }
 
     /// Write the next [`Link::FRAMES_PER_WRITE`] of the frames queued, unless
@@ -835,6 +838,42 @@ mod tests {
                     Err(self.1.into())
                 }
             }
+        }
+    }
+
+    /// #1209: an adapter that takes nothing more cannot send, which the
+    /// supervisor has to know. One that went away is another matter.
+    #[test]
+    fn a_write_that_times_out_says_the_adapter_cannot_send() {
+        struct Fails(io::ErrorKind);
+        impl Write for Fails {
+            fn write(&mut self, _data: &[u8]) -> io::Result<usize> {
+                Err(self.0.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for (kind, cannot_send) in [
+            (io::ErrorKind::TimedOut, true),
+            (io::ErrorKind::NotConnected, false),
+        ] {
+            // Its first frame is its address claim.
+            let handle = run::<Paced>(
+                Box::new(Script(Default::default(), io::ErrorKind::TimedOut)),
+                Box::new(Fails(kind)),
+                Config::default(),
+                Arc::default(),
+            )
+            .unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            while handle.lost().get().is_none() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let lost = handle.lost();
+            let why = lost.get().expect("the session ended");
+            assert!(why.starts_with("paced: writing to the adapter"), "{why}");
+            assert_eq!(lost.cannot_send(), cannot_send, "{kind:?}");
         }
     }
 

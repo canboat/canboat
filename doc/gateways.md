@@ -222,6 +222,20 @@ its SocketCAN daemon adds a channel as `cansub0`
 `can_bridge` with the [python-can-cansub](https://pypi.org/project/python-can-cansub/) plugin
 forwards a channel to `vcan0`. canboat opens either with `--kind socketcan`.
 
+### When an adapter cannot send
+
+An adapter gets nothing onto the bus when CAN_H and CAN_L are swapped, the bit
+rate is wrong, or no other device is on the bus. With swapped wires it can also
+throw other devices off the bus each time it tries. canboat notices this on a
+CANalyst-II and a candleLight adapter, logs that the adapter cannot send, and
+then tries less and less often, up to 30 seconds apart. After you have mended
+the bus it can therefore take that long before canboat sends again; restarting
+canboat makes it try at once. An SLCAN adapter may only report the frames it
+refused, which canboat logs. The USB-CAN-A and the ECAN say nothing at all.
+
+Before you connect an adapter to a bus that matters, run it with `--no-claim`
+and check that it receives frames: one with swapped wires receives nothing.
+
 ### SLCAN adapters
 
 A CANable, CANtact, WeAct or USBtin adapter, and Lawicel's CANUSB, is a serial

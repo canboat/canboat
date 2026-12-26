@@ -12,12 +12,12 @@
 
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient};
 use nusb::{Endpoint, Interface, MaybeFuture};
 
-use super::usb::{Selector, bulk_endpoints, transfer_error};
+use super::usb::{Selector, bulk_endpoints, transfer_error, write_error};
 use crate::engine::codec::Refused;
 use crate::engine::codec::gs_usb::{
     FRAME_LEN, LIMITS_LEN, Limits, RECEIVED, Record, address, channel, close_record, overflowed,
@@ -62,6 +62,15 @@ const IN_FLIGHT: u32 = 10;
 /// after one that restarted sometimes sent nothing, however often it
 /// restarted, while opening the adapter again mended it.
 const REOPEN_AFTER: u32 = 3;
+
+/// Frames an adapter that gets nothing onto the bus may still say it sent
+/// after a restart: candleLight does so once a frame is in one of the CAN
+/// controller's three mailboxes.
+const MAILBOXES: u32 = 3;
+
+/// The longest to leave an adapter that cannot send alone, before restarting
+/// it once more. One wired wrong may disturb the bus at every restart.
+const MAX_REST: Duration = Duration::from_secs(30);
 
 /// How long the writer waits for the reader to let go of the adapter, so it
 /// can open it again. The reader looks at least every [`READ_TIMEOUT`].
@@ -253,11 +262,11 @@ type Link = (Endpoint<Bulk, In>, Interface);
 /// the claim on the interface, also after the link is dropped, and the
 /// adapter cannot be claimed again before the last one is gone.
 fn end_transfers(link: &mut Link, wait: Duration) {
-    let deadline = std::time::Instant::now() + wait;
+    let deadline = Instant::now() + wait;
     let (endpoint, _) = link;
     endpoint.cancel_all();
     while endpoint.pending() > 0 {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let left = deadline.saturating_duration_since(Instant::now());
         if endpoint.wait_next_complete(left).is_none() {
             log::debug!("gs-usb: {} transfers did not end", endpoint.pending());
             return;
@@ -371,6 +380,7 @@ pub fn open_rw(
         handover,
         failed: 0,
         sent_then: None,
+        restarts: Restarts::default(),
         room,
         long: opened.long,
         pending: Vec::with_capacity(FRAME_LEN),
@@ -493,6 +503,63 @@ fn reopen_now(failed: u32) -> bool {
     failed.is_multiple_of(REOPEN_AFTER)
 }
 
+/// How long to leave the adapter alone after `useless` restarts in a row that
+/// did not get frames onto the bus: not at all for the first
+/// [`REOPEN_AFTER`], the last of which opens it again, and then from 1 s,
+/// doubling, to [`MAX_REST`].
+fn rest(useless: u32) -> Duration {
+    match useless.checked_sub(REOPEN_AFTER) {
+        None => Duration::ZERO,
+        Some(more) => Duration::from_secs(1 << more.min(5)).min(MAX_REST),
+    }
+}
+
+/// Which restarts of the adapter were of use, and when the next may be.
+#[derive(Default)]
+struct Restarts {
+    /// Those in a row after which it sent no more than [`MAILBOXES`].
+    useless: u32,
+    /// [`Room::sent`] at the last one, `None` before the first.
+    sent_then: Option<u32>,
+    /// The adapter is left alone until then.
+    until: Option<Instant>,
+}
+
+impl Restarts {
+    /// Whether frames got out since the last restart, now that the adapter
+    /// has sent `sent`.
+    fn works(&self, sent: u32) -> bool {
+        self.sent_then
+            .is_none_or(|then| sent.wrapping_sub(then) > MAILBOXES)
+    }
+
+    /// Whether the adapter is being left alone at `now`.
+    fn resting(&mut self, sent: u32, now: Instant) -> bool {
+        if self.until.is_some() && self.works(sent) {
+            *self = Self::default();
+        }
+        self.until.is_some_and(|until| now < until)
+    }
+
+    /// The adapter cannot send, at `now`: how long to leave it alone first,
+    /// `None` to restart it now.
+    fn stuck(&mut self, sent: u32, now: Instant) -> Option<Duration> {
+        if self.works(sent) {
+            self.useless = 0;
+        } else if self.until.is_none() {
+            self.useless += 1;
+            let rest = rest(self.useless);
+            if !rest.is_zero() {
+                self.until = Some(now + rest);
+                return Some(rest);
+            }
+        }
+        self.until = None;
+        self.sent_then = Some(sent);
+        None
+    }
+}
+
 /// The frames the adapter was given and has not sent yet, a bit for each of
 /// the [`IN_FLIGHT`] numbers, and the restarts of the channel.
 #[derive(Default)]
@@ -613,9 +680,9 @@ struct RecordReader {
 
 impl Read for RecordReader {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let deadline = std::time::Instant::now() + READ_TIMEOUT;
+        let deadline = Instant::now() + READ_TIMEOUT;
         while self.pos == FRAME_LEN {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = deadline.saturating_duration_since(Instant::now());
             if self.handover.closed() {
                 if let Some(mut link) = self.link.take() {
                     end_transfers(&mut link, READ_TIMEOUT);
@@ -668,6 +735,7 @@ struct RecordWriter {
     failed: u32,
     /// [`Room::sent`] at the last of them.
     sent_then: Option<u32>,
+    restarts: Restarts,
     room: Arc<Room>,
     /// Send [`FRAME_LEN`] + 1 bytes ([`FEATURE_LPC546XX`]).
     long: bool,
@@ -747,8 +815,12 @@ impl RecordWriter {
                 "the CAN channel is closed",
             ));
         }
-        let number = match self.room.take(SEND_WAIT) {
+        let resting = self.restarts.resting(self.room.sent(), Instant::now());
+        let wait = if resting { Duration::ZERO } else { SEND_WAIT };
+        let number = match self.room.take(wait) {
             Some(number) => number,
+            // Dropped, as those are that a restart drops.
+            None if resting => return Ok(()),
             None => {
                 // Nobody acknowledges, or the adapter is off the bus.
                 // Starting again drops what it holds, and brings it back;
@@ -756,6 +828,14 @@ impl RecordWriter {
                 // taken after a restart do not count as sent: only those the
                 // adapter says it sent do.
                 let sent = self.room.sent();
+                if let Some(rest) = self.restarts.stuck(sent, Instant::now()) {
+                    log::warn!(
+                        "gs-usb: the adapter cannot send: check that CAN_H and CAN_L are \
+                         not swapped, the bit rate, and that another device is on the bus; \
+                         dropping frames, and trying again in {rest:?}"
+                    );
+                    return Ok(());
+                }
                 self.failed = failed_in_a_row(self.failed, self.sent_then, sent);
                 self.sent_then = Some(sent);
                 if reopen_now(self.failed) {
@@ -787,7 +867,8 @@ impl RecordWriter {
         }
         let (_, endpoint) = self.conn.as_mut().ok_or_else(gone)?;
         let done = endpoint.transfer_blocking(Buffer::from(data), WRITE_TIMEOUT);
-        done.status.map_err(transfer_error)
+        done.status
+            .map_err(|e| write_error(e, "the adapter takes no more frames"))
     }
 
     fn control(&self) -> io::Result<&Control> {
@@ -812,7 +893,7 @@ impl RecordWriter {
         }
         // The system may be a while closing what was let go of, and refuses
         // the adapter until then.
-        let since = std::time::Instant::now();
+        let since = Instant::now();
         let opened = loop {
             match connect(&self.target, self.channel, self.bitrate) {
                 Err(e) if since.elapsed() < REOPEN_WAIT => {
@@ -1098,6 +1179,45 @@ mod tests {
         assert_eq!(reopens, [3, 6, 9]);
     }
 
+    /// Restarts `restarts` at every chance for `secs` seconds, with `echoes`
+    /// frames said to be sent after each: when it did, in seconds.
+    fn restarted_at(restarts: &mut Restarts, echoes: u32, secs: u64) -> Vec<u64> {
+        let start = Instant::now();
+        let mut sent = 0;
+        let mut at = Vec::new();
+        for s in 0..secs {
+            let now = start + Duration::from_secs(s);
+            if !restarts.resting(sent, now) && restarts.stuck(sent, now).is_none() {
+                at.push(s);
+                sent += echoes;
+            }
+        }
+        at
+    }
+
+    /// #1209: also when it says it sent what is only in the controller.
+    #[test]
+    fn an_adapter_that_cannot_send_is_restarted_less_and_less() {
+        for echoes in [0, MAILBOXES] {
+            let at = restarted_at(&mut Restarts::default(), echoes, 170);
+            assert_eq!(at[..3], [0, 1, 2], "at once, up to the reopening");
+            let waits: Vec<u64> = at[2..].windows(2).map(|w| w[1] - w[0]).collect();
+            assert_eq!(waits, [2, 3, 5, 9, 17, 31, 31, 31, 31]);
+        }
+    }
+
+    #[test]
+    fn an_adapter_that_sends_again_is_not_left_alone() {
+        let mut restarts = Restarts::default();
+        restarted_at(&mut restarts, 0, 60);
+        let now = Instant::now() + Duration::from_secs(60);
+        assert!(restarts.resting(MAILBOXES, now), "not on the bus yet");
+        assert!(!restarts.resting(MAILBOXES + 1, now));
+        // The next time it is stuck, it is restarted at once again.
+        assert_eq!(restarts.stuck(100, now), None);
+        assert_eq!(restarts.stuck(100, now), None);
+    }
+
     #[test]
     fn the_reader_keeps_its_link_unless_asked() {
         let handover = Handover::<u8>::default();
@@ -1168,7 +1288,7 @@ mod tests {
         let handover = Arc::new(Handover::<u8>::default());
         assert!(!handover.closed());
         let other = handover.clone();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let reader = std::thread::spawn(move || other.exchange(None, Duration::from_secs(10)));
         std::thread::sleep(Duration::from_millis(20));
         handover.close();

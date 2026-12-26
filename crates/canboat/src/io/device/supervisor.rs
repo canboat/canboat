@@ -11,7 +11,10 @@
 //! [`supervise`] wraps a [`DeviceFactory`] (a thunk that knows how to
 //! open the device) in a `DeviceHandle` whose `frames_rx` and
 //! [`FrameSender`](super::FrameSender) survive any number of disconnects. On failure it logs,
-//! backs off exponentially, and reopens the device. Frames sent while the
+//! backs off exponentially, and reopens the device. A session that could
+//! not send, or brought nothing, counts as a failure too: a CAN adapter with
+//! its wires swapped opens fine, and disturbs the bus every time it tries to
+//! send. Frames sent while the
 //! device is down wait in the handle's command channel, and go to the
 //! next session's writer once it is up.
 
@@ -19,7 +22,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::engine::RawFrame;
 
@@ -70,7 +73,8 @@ where
 /// [`MAX_BACKOFF`].
 pub const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
 /// Cap on the exponential backoff so a sustained outage doesn't
-/// stretch reconnect attempts past 30 s.
+/// stretch reconnect attempts past 30 s. A session that lasted this long
+/// starts it afresh.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
 /// The [`DeviceCloser`](super::DeviceCloser) of a supervised handle
@@ -128,7 +132,6 @@ fn supervisor_loop<F: Send + 'static>(
         let handle = match factory.open() {
             Ok(h) => {
                 log::info!("{}: device session opened", factory.name());
-                backoff = INITIAL_BACKOFF;
                 h
             }
             Err(e) => {
@@ -148,7 +151,8 @@ fn supervisor_loop<F: Send + 'static>(
             .expect("held_cmd_rx is always Some at session start");
         let session_failure = handle.failure();
         let session_lost = handle.lost();
-        held_cmd_rx = Some(run_session(
+        let started = Instant::now();
+        let (cmd_rx, delivered) = run_session(
             factory.name(),
             handle,
             &frames_tx,
@@ -156,7 +160,8 @@ fn supervisor_loop<F: Send + 'static>(
             stop,
             &done,
             progress,
-        ));
+        );
+        held_cmd_rx = Some(cmd_rx);
 
         if stop.load(Ordering::Relaxed) {
             break;
@@ -167,11 +172,23 @@ fn supervisor_loop<F: Send + 'static>(
             failure.set(why);
             break;
         }
-        match session_lost.get() {
-            Some(why) => log::warn!("{}: session ended: {why}; will reconnect", factory.name()),
-            None => log::warn!("{}: session ended; will reconnect", factory.name()),
+        // A node's own frames count as delivered, so that alone does not say
+        // that the session was of use.
+        let failed = session_lost.cannot_send() || !delivered;
+        if !failed || started.elapsed() >= MAX_BACKOFF {
+            backoff = INITIAL_BACKOFF;
         }
-        sleep_interruptible(Duration::from_millis(500), stop);
+        let why = session_lost
+            .get()
+            .map_or(String::new(), |why| format!(": {why}"));
+        log::warn!(
+            "{}: session ended{why}; reconnecting in {backoff:?}",
+            factory.name()
+        );
+        sleep_interruptible(backoff, stop);
+        if failed {
+            backoff = (backoff * 2).min(MAX_BACKOFF);
+        }
     }
     log::info!("{}: supervisor stopped", factory.name());
 }
@@ -193,7 +210,7 @@ fn sleep_interruptible(duration: Duration, stop: &Arc<AtomicBool>) {
 }
 
 /// Run one device session. Returns the (still-live) `cmd_rx` so the
-/// caller can use it for the next session.
+/// caller can use it for the next session, and whether any frame came.
 fn run_session<F: Send + 'static>(
     name: &str,
     handle: DeviceHandle<F>,
@@ -202,7 +219,8 @@ fn run_session<F: Send + 'static>(
     stop: &Arc<AtomicBool>,
     done: &Done,
     progress: &AtomicU64,
-) -> mpsc::Receiver<WriterCmd<F>> {
+) -> (mpsc::Receiver<WriterCmd<F>>, bool) {
+    let mut delivered = false;
     let device_sender = handle.frame_sender();
     let stop_for_fwd = stop.clone();
     let done_for_fwd = done.clone();
@@ -283,6 +301,7 @@ fn run_session<F: Send + 'static>(
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        delivered = true;
         if frames_tx.send(frame).is_err() {
             // Outer consumer is gone: nobody wants another session.
             stop.store(true, Ordering::Relaxed);
@@ -363,7 +382,7 @@ fn run_session<F: Send + 'static>(
     } else {
         drop(handle);
     }
-    cmd_rx
+    (cmd_rx, delivered)
 }
 
 #[cfg(test)]
@@ -460,6 +479,71 @@ mod tests {
         ));
         assert_eq!(failure.get(), Some("not the device"));
         assert_eq!(opened.load(Ordering::Relaxed), 1);
+    }
+
+    /// How often a device is opened in 2.2 s when each session ends at once.
+    fn opened_in_a_while(
+        mut session: impl FnMut() -> DeviceHandle + Send + 'static,
+    ) -> (u32, Vec<Duration>) {
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let log = opened.clone();
+        let sup = supervise(move || {
+            log.lock().unwrap().push(Instant::now());
+            Ok(session())
+        });
+        thread::sleep(Duration::from_millis(2200));
+        let at = opened.lock().unwrap().clone();
+        drop(sup);
+        let waits = at.windows(2).map(|w| w[1] - w[0]).collect();
+        (at.len() as u32, waits)
+    }
+
+    /// A handle whose session is over: it brought `frames`, and ended with
+    /// the write error `e`, if any.
+    fn ended(frames: u32, e: Option<io::Error>) -> DeviceHandle {
+        let (frames_tx, frames_rx) = mpsc::channel();
+        for pgn in 0..frames {
+            let _ = frames_tx.send(RawFrame::new(None, 0, pgn, 0, 0, std::iter::empty()));
+        }
+        let lost = DeviceFailure::default();
+        if let Some(e) = e {
+            lost.set_write_failed("test", &e);
+        }
+        super::super::from_parts(
+            frames_rx,
+            mpsc::channel().0,
+            Vec::new(),
+            Arc::default(),
+            DeviceFailure::default(),
+            lost,
+        )
+    }
+
+    /// #1209: an adapter that cannot send opens fine every time, and may
+    /// disturb the bus whenever it tries. Its own claim counts as a frame.
+    #[test]
+    fn a_device_that_cannot_send_is_tried_less_and_less() {
+        let (opened, waits) = opened_in_a_while(|| ended(1, Some(io::ErrorKind::TimedOut.into())));
+        assert!((2..=3).contains(&opened), "opened {opened} times");
+        assert!(waits.windows(2).all(|w| w[1] > w[0]), "{waits:?}");
+    }
+
+    /// So is one that ends each session without a single frame.
+    #[test]
+    fn a_device_that_brings_nothing_is_tried_less_and_less() {
+        let (opened, waits) = opened_in_a_while(|| ended(0, None));
+        assert!((2..=3).contains(&opened), "opened {opened} times");
+        assert!(waits.windows(2).all(|w| w[1] > w[0]), "{waits:?}");
+    }
+
+    /// One that works between its breaks is back soon every time: 1 s would
+    /// be the second wait of the others. The best of the waits, as a busy
+    /// machine makes any of them longer.
+    #[test]
+    fn a_device_that_brings_frames_is_back_soon() {
+        let (_, waits) = opened_in_a_while(|| ended(3, None));
+        let after_the_first = waits.iter().skip(1).min().expect("opened three times");
+        assert!(*after_the_first < Duration::from_secs(1), "{waits:?}");
     }
 
     /// Factory that opens a fresh `OneShotReader` for each call,

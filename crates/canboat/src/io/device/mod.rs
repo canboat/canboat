@@ -256,17 +256,42 @@ impl Drop for StopOnDrop {
 /// [`DeviceHandle::lost`]. Clone it out of a [`DeviceHandle`] to ask once
 /// the frames have stopped.
 #[derive(Debug, Clone, Default)]
-pub struct DeviceFailure(Arc<std::sync::OnceLock<String>>);
+pub struct DeviceFailure(Arc<std::sync::OnceLock<Reason>>);
+
+#[derive(Debug)]
+struct Reason {
+    why: String,
+    /// See [`DeviceFailure::cannot_send`].
+    cannot_send: bool,
+}
 
 impl DeviceFailure {
     /// The reason, once there is one.
     pub fn get(&self) -> Option<&str> {
-        self.0.get().map(String::as_str)
+        self.0.get().map(|r| r.why.as_str())
     }
 
     /// Record `why`, unless a reason is already there.
     pub(crate) fn set(&self, why: &str) {
-        let _ = self.0.set(why.to_owned());
+        let _ = self.0.set(Reason {
+            why: why.to_owned(),
+            cannot_send: false,
+        });
+    }
+
+    /// Record `why` writing failed with `e`, unless a reason is already there.
+    pub(crate) fn set_write_failed(&self, why: &str, e: &io::Error) {
+        let _ = self.0.set(Reason {
+            why: why.to_owned(),
+            cannot_send: is_write_timeout(e),
+        });
+    }
+
+    /// Whether the device was there but took nothing more to send. A CAN
+    /// adapter does that when its frames do not get onto the bus, and may
+    /// disturb the bus each time it tries.
+    pub(crate) fn cannot_send(&self) -> bool {
+        self.0.get().is_some_and(|r| r.cannot_send)
     }
 }
 
@@ -485,6 +510,15 @@ impl<F> FrameSender<F> {
     }
 }
 
+/// Whether a write failed because the device took nothing for too long. A
+/// socket's timeout is WouldBlock on Unix.
+pub(crate) fn is_write_timeout(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    )
+}
+
 /// Build a [`DeviceHandle`] from already-wired channels and thread
 /// handles. Used by codecs whose I/O model isn't byte-stream-shaped
 /// (e.g. `socketcan`) and can't use the generic [`run`] runner below.
@@ -534,6 +568,8 @@ pub fn run<F: Send + 'static, D: DeviceDecoder<F>, E: DeviceEncoder<F>>(
     let closed = Arc::new(AtomicBool::new(false));
     let reader_closed = closed.clone();
 
+    let lost = DeviceFailure::default();
+    let writer_lost = lost.clone();
     let writer_join = thread::Builder::new()
         .name("device-writer".into())
         .spawn(move || {
@@ -544,6 +580,7 @@ pub fn run<F: Send + 'static, D: DeviceDecoder<F>, E: DeviceEncoder<F>>(
                 keepalive,
                 cmd_rx,
                 &writer_progress,
+                &writer_lost,
             );
             // Before the writer is dropped, which may end the reader.
             closed.store(on_purpose, Ordering::Release);
@@ -552,7 +589,6 @@ pub fn run<F: Send + 'static, D: DeviceDecoder<F>, E: DeviceEncoder<F>>(
 
     let failure = DeviceFailure::default();
     let reader_failure = failure.clone();
-    let lost = DeviceFailure::default();
     let reader_lost = lost.clone();
     let reader_join = thread::Builder::new()
         .name("device-reader".into())
@@ -762,6 +798,12 @@ fn reader_thread<F, D: DeviceDecoder<F>>(
         true
     };
     loop {
+        // The writer gave the device up.
+        if lost.cannot_send() {
+            decoder.finish(&mut events);
+            deliver(&mut events);
+            return;
+        }
         match reader.read(&mut buf) {
             // The stream of a device that was closed ends too.
             Ok(0) => {
@@ -867,6 +909,7 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
     keepalive: Option<(Duration, Vec<u8>)>,
     rx: mpsc::Receiver<WriterCmd<F>>,
     progress: &AtomicU64,
+    lost: &DeviceFailure,
 ) -> bool {
     let gap = encoder.write_gap();
     let mut last_frame: Option<Instant> = None;
@@ -981,7 +1024,13 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
         };
         if let Err(e) = write_batch(writer, &encoder, &bytes, progress) {
             encoder.failed();
-            log::error!("device write failed: {e}");
+            let why = format!("device write failed: {e}");
+            log::error!("{why}");
+            // The device is still there, so its reader would go on, with
+            // nothing sent ever again: end the session.
+            if is_write_timeout(&e) {
+                lost.set_write_failed(&why, &e);
+            }
             return false;
         }
         unflushed = true;
@@ -1389,7 +1438,8 @@ mod tests {
                 Vec::new(),
                 None,
                 rx,
-                &progress
+                &progress,
+                &DeviceFailure::default(),
             ));
             assert_eq!(port.0, expected);
             assert_eq!(closed.recv(), Ok(true));
@@ -1428,7 +1478,8 @@ mod tests {
                 Vec::new(),
                 None,
                 rx,
-                &progress
+                &progress,
+                &DeviceFailure::default(),
             ));
             assert_eq!(out, b"last\nbye");
             assert_eq!(closed.recv(), Ok(true));
@@ -1480,5 +1531,57 @@ mod tests {
         let lost = handle.lost();
         assert_eq!(handle.frames_rx.iter().count(), 0);
         assert_eq!(lost.get(), Some("the device ended the connection"));
+    }
+
+    /// A device that takes nothing more ends the session, though it still
+    /// answers reads: it would never be sent anything again (#1209). Any
+    /// other write error is left to the reader to meet.
+    #[test]
+    fn a_device_that_takes_nothing_ends_the_session() {
+        struct Quiet;
+        impl Read for Quiet {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                thread::sleep(Duration::from_millis(5));
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        }
+        struct Full(io::ErrorKind);
+        impl Write for Full {
+            fn write(&mut self, _data: &[u8]) -> io::Result<usize> {
+                Err(self.0.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        struct Plain;
+        impl DeviceDecoder for Plain {
+            fn decode(&mut self, _bytes: &[u8], _events: &mut Vec<DeviceEvent>) {}
+        }
+        impl DeviceEncoder for Plain {
+            fn encode_frame(&self, _frame: &RawFrame) -> Option<Vec<u8>> {
+                Some(vec![1])
+            }
+        }
+        for kind in [io::ErrorKind::TimedOut, io::ErrorKind::WouldBlock] {
+            let handle = run(Plain, Plain, Box::new(Quiet), Box::new(Full(kind)));
+            handle
+                .send_frame(RawFrame::new(None, 0, 1, 0, 0, std::iter::empty()))
+                .unwrap();
+            assert!(matches!(
+                handle.frames_rx.recv_timeout(Duration::from_secs(5)),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            ));
+            assert!(handle.lost().cannot_send());
+        }
+        let other = Full(io::ErrorKind::PermissionDenied);
+        let handle = run(Plain, Plain, Box::new(Quiet), Box::new(other));
+        handle
+            .send_frame(RawFrame::new(None, 0, 1, 0, 0, std::iter::empty()))
+            .unwrap();
+        assert!(matches!(
+            handle.frames_rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
     }
 }
