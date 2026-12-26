@@ -1042,11 +1042,10 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
             encoder.failed();
             let why = format!("device write failed: {e}");
             log::error!("{why}");
-            // The device is still there, so its reader would go on, with
-            // nothing sent ever again: end the session.
-            if is_write_timeout(&e) {
-                lost.set_write_failed(&why, &e);
-            }
+            // After a timeout the device is still there, and its reader would
+            // go on with nothing sent ever again: this ends the session. After
+            // another error the reader meets the end of the device itself.
+            lost.set_write_failed(&why, &e);
             return false;
         }
         unflushed = true;
@@ -1617,5 +1616,7 @@ mod tests {
             handle.frames_rx.recv_timeout(Duration::from_millis(100)),
             Err(mpsc::RecvTimeoutError::Timeout)
         ));
+        // Why is known all the same.
+        assert!(handle.lost().get().is_some() && !handle.lost().cannot_send());
     }
 }

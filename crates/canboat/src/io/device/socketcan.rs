@@ -504,15 +504,12 @@ mod imp {
         let join = thread::Builder::new()
             .name("socketcan-worker".into())
             .spawn(move || {
-                let claimed = claim_addr.clone();
                 let shared = Shared {
                     claim_addr,
                     progress: worker_progress,
                     lost: worker_lost,
                 };
-                worker(sock, fd, iface_owned, config, frames_tx, cmd_rx, shared);
-                // The next session has to claim an address of its own.
-                claimed.store(super::CLAIM_UNCLAIMED, Ordering::Relaxed);
+                worker(sock, fd, iface_owned, config, frames_tx, cmd_rx, shared)
             })?;
 
         Ok(from_parts(
@@ -523,6 +520,16 @@ mod imp {
             DeviceFailure::default(),
             lost,
         ))
+    }
+
+    /// Clears the published address when the session ends: the next one has
+    /// to claim an address of its own.
+    struct Unclaim(Arc<AtomicU8>);
+
+    impl Drop for Unclaim {
+        fn drop(&mut self) {
+            self.0.store(super::CLAIM_UNCLAIMED, Ordering::Relaxed);
+        }
     }
 
     /// The error pending on socket `fd`, which reading it clears.
@@ -575,6 +582,8 @@ mod imp {
             progress,
             lost,
         } = shared;
+        // Before `frames_tx` goes, which is when the next session may start.
+        let _unclaim = Unclaim(claim_addr.clone());
         let gone = |why: String| {
             log::error!("{why}");
             lost.set(&why);
