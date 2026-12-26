@@ -123,7 +123,7 @@ this repository in v8 and is the [`canboat` crate](./crates/canboat/README.md).)
 | [boatkit n2k](https://github.com/boatkit-io/n2k) | Go NMEA 2000 library | Go types generated from canboat.json at a pinned release | v8.1.0 | 2026-10 |
 | [CanLab](https://github.com/Sherin-SEF-AI/CanLab) | CAN, J1939 and NMEA 2000 analysis workbench (Python) | PGN table built from canboat.json | v8.2.1 | 2026-09 |
 | [canboat_vendor](https://github.com/robotic-esp/canboat_vendor) | ROS 2 package | builds the CANboat tools | 2026-08 (pre-v8.0.0-beta3) | 2026-08 |
-| [ElectricPropulsion.org CAN tools](https://electricpropulsion.org/tools/can-bus) | Browser-based NMEA 2000 frame decoder, log analyzer, two-way frame builder and per-PGN field reference | canboat.json converted to a compact JSON, decoded client-side | v9.0.0 | 2026-12 |
+| [ElectricPropulsion.org CAN tools](https://electricpropulsion.org/tools/can-bus) | Browser-based NMEA 2000 frame decoder, log analyzer, two-way frame builder and per-PGN field reference | canboat.json converted to a compact JSON, decoded client-side | v10.1.0 | 2026-12 |
 | [go-nmea-client](https://github.com/aldas/go-nmea-client) | Go NMEA 2000 library | canboat.json loaded at runtime | whichever file is supplied | 2023-07 |
 | [korri-n2k](https://github.com/fard-draf/korri-n2k) | NMEA 2000 stack for embedded Rust | code generated from canboat.json | v7.1.0 | 2026-09 |
 | [maritime-dissector](https://github.com/fkie-cad/maritime-dissector) | Wireshark dissectors for maritime protocols | NMEA 2000 dissector generated from canboat.json | latest, at generation time | 2026-03 |

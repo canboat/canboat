@@ -52,3 +52,8 @@ request = "https://github.com/canboat/canboat/issues/1141"
 repo = "boatkit-io/n2k"
 releases = "minor"
 request = "https://github.com/canboat/canboat/issues/1212"
+
+[[project]]
+repo = "tesfaTMH/electricpropulsion-canboat-updates"
+releases = "minor"
+request = "https://github.com/canboat/canboat/issues/1286"
