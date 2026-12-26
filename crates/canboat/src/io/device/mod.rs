@@ -925,9 +925,7 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
         if let Err(e) = writer.write_all(&init) {
             let why = format!("device init write failed: {e}");
             log::error!("{why}");
-            if is_write_timeout(&e) {
-                lost.set_write_failed(&why, &e);
-            }
+            lost.set_write_failed(&why, &e);
             return false;
         }
         let _ = writer.flush();
@@ -970,9 +968,7 @@ fn writer_thread<F, E: DeviceEncoder<F>>(
                         if let Err(e) = writer.write_all(payload) {
                             let why = format!("device keepalive failed: {e}");
                             log::warn!("{why}");
-                            if is_write_timeout(&e) {
-                                lost.set_write_failed(&why, &e);
-                            }
+                            lost.set_write_failed(&why, &e);
                             return false;
                         }
                         let _ = writer.flush();
@@ -1618,5 +1614,26 @@ mod tests {
         ));
         // Why is known all the same.
         assert!(handle.lost().get().is_some() && !handle.lost().cannot_send());
+
+        // Also when that was the write it is opened with, and the reader then
+        // ends as it cannot send a reply.
+        struct Replies;
+        impl DeviceDecoder for Replies {
+            fn decode(&mut self, _bytes: &[u8], _events: &mut Vec<DeviceEvent>) {}
+            fn tick(&mut self, events: &mut Vec<DeviceEvent>) {
+                events.push(DeviceEvent::SendBytes(vec![1]));
+            }
+        }
+        let broken = Full(io::ErrorKind::BrokenPipe);
+        let handle = run(Replies, Opens, Box::new(Quiet), Box::new(broken));
+        assert!(matches!(
+            handle.frames_rx.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let lost = handle.lost();
+        assert!(
+            lost.get()
+                .is_some_and(|why| why.contains("init write failed"))
+        );
     }
 }
