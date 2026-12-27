@@ -447,7 +447,10 @@ fn run_overrides_control_client(
         if crate::n2kd::overrides::is_set_frame(&frame) {
             // Persist + apply now: inject the PGN 126208 Request onto the
             // bus (when there's a device writer).
-            let request = engine.lock().unwrap().apply_set_frame(&frame.data);
+            // Under the lock, so that no replay of an older interval comes
+            // after it.
+            let mut engine = engine.lock().unwrap();
+            let request = engine.apply_set_frame(&frame.data);
             if let (Some(req), Some(sender)) = (request, device_sender.as_ref()) {
                 let _ = sender.send_frame(req);
             }

@@ -106,8 +106,8 @@ struct State {
     devices: HashMap<u8, DeviceState>,
     /// The `(dst, pgn)` request we are waiting on an answer for.
     outstanding: Option<(u8, u32)>,
-    /// Whether the bus showed traffic in the current session.
-    heard: bool,
+    /// The last session in which the bus showed traffic.
+    heard: Option<u64>,
 }
 
 /// Tracks which source addresses we've seen and when each last
@@ -139,15 +139,9 @@ impl RequestEngine {
         self.sessions.as_ref().map_or(Some(0), Sessions::current)
     }
 
-    /// A new session: wait for traffic before asking anything.
-    fn listen(&self) {
-        let mut state = self.state.lock().unwrap();
-        state.heard = false;
-        state.outstanding = None;
-    }
-
-    fn heard(&self) -> bool {
-        self.state.lock().unwrap().heard
+    /// Whether the bus showed traffic in `session`.
+    fn heard_in(&self, session: Option<u64>) -> bool {
+        self.state.lock().unwrap().heard == session
     }
 
     /// Note that we just received PGN `pgn` with payload `data` from
@@ -163,7 +157,7 @@ impl RequestEngine {
         }
         let now = Instant::now();
         let mut state = self.state.lock().unwrap();
-        state.heard = true;
+        state.heard = self.session().or(state.heard);
         let entry = state.devices.entry(src).or_default();
         if let Some(kind) = RequestKind::from_pgn(pgn) {
             entry.last_received[kind.index()] = Some(now);
@@ -311,10 +305,7 @@ pub fn spawn(engine: Arc<RequestEngine>, emit: impl Fn(u8, u32) + Send + 'static
                     // The writer may still be opening the device; a frame
                     // seen means the bus is up and the broadcast will be
                     // heard.
-                    if asked_in.is_some() {
-                        engine.listen();
-                    }
-                    while !engine.heard() && engine.session() == session {
+                    while !engine.heard_in(session) && engine.session() == session {
                         thread::sleep(IDLE_POLL);
                     }
                     if engine.session() != session {
@@ -538,6 +529,7 @@ mod tests {
         device(&e);
         assert!(rx.recv_timeout(short).is_err(), "no device to send to");
         sessions.turn();
+        device(&e);
         assert_eq!(rx.recv_timeout(long), broadcast);
         sessions.turn();
         sessions.turn();
@@ -545,6 +537,11 @@ mod tests {
             rx.recv_timeout(REQUEST_TIMEOUT + short).is_err(),
             "the bus is quiet"
         );
+        device(&e);
+        assert_eq!(rx.recv_timeout(long), broadcast);
+        // One frame is enough, however soon it came.
+        sessions.turn();
+        sessions.turn();
         device(&e);
         assert_eq!(rx.recv_timeout(long), broadcast);
     }
