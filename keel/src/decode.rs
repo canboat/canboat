@@ -393,7 +393,27 @@ fn decode_bits(
                         .unwrap_or(remaining);
                     let vbits = vsize.min(remaining);
                     unit_override = vft.and_then(|t| t.unit.clone());
-                    let val = if let Some(nl) = &nested {
+                    let val = if vroot == "STRING_FIX" {
+                        // As long as the record says, where it does.
+                        let v = slice_bytes(data, ctx.bit, bits.min(remaining) / 8);
+                        let text = v.split(|&b| b == 0).next().unwrap_or_default();
+                        Value::Str(decode_text(f, trim_padding(text)))
+                    } else if let (Some(nl), "BITLOOKUP") = (&nested, vroot) {
+                        match extract_bits(data, ctx.bit, vbits, false, 0) {
+                            Some(e) => Value::Bits(
+                                (0..(vbits as u64).min(64))
+                                    .filter(|b| e.raw & (1u64 << b) != 0)
+                                    .map(|b| {
+                                        db.lookups
+                                            .get(nl)
+                                            .and_then(|lk| lk.pairs.iter().find(|(v, _)| *v == b))
+                                            .map_or_else(|| format!("bit {b}"), |(_, n)| n.clone())
+                                    })
+                                    .collect(),
+                            ),
+                            None => Value::Unavailable,
+                        }
+                    } else if let Some(nl) = &nested {
                         // the key also names a nested pair enumeration for the value
                         match extract_bits(data, ctx.bit, vbits, false, 0) {
                             Some(e) => {

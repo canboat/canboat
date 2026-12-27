@@ -95,10 +95,10 @@ samples:
     instance: 0
     networkGroup: ~
     source: 0
-    key: 8390680
+    key: "Steering profile name"
     operation: "Reply"
     length: 10
-    value: "0x454e47494e4500000000"
+    value: "ENGINE"
 - raw: "2023-01-01-00:00:00.000,3,130846,22,255,19,41,9f,ff,00,ff,78,14,0a,80,02,08,fb,9b,70,22,00,9b,50,c0"  # from nac3-operations.raw
   expects:
     manufacturerCode: "Simrad"
@@ -107,7 +107,19 @@ samples:
     instance: 0
     networkGroup: ~
     source: 120
-    key: 8391188
+    key: "Rudder feedback device"
     operation: "Reply"
     length: 8
     value: "0xfb9b7022009b50c0"
+- raw: "2026-11-16-15:09:04.126,3,130846,17,255,19,41,9f,ff,ff,01,ff,ff,15,80,01,08,55,55,55,55,45,55,55,01"  # from canboat/canboat#1234: the "AP off course" alarm is switched off
+  expects:
+    manufacturerCode: "Simrad"
+    industryCode: "Marine Industry"
+    address: 255
+    instance: ~
+    networkGroup: "Default"
+    source: ~
+    key: "Alert bits"
+    operation: "Set"
+    length: 8
+    value: ["No GPS fix", "No active autopilot control unit", "No autopilot computer", "AP clutch overload", "AP clutch disengaged", "Rudder controller fault", "No rudder response", "Rudder drive overload", "High drive supply", "Low drive supply", "Memory fail", "AP position data missing", "AP speed data missing", "AP depth data missing", "AP heading data missing", "AP nav data missing", "AP rudder data missing", "AP wind data missing", "High drive temperature", "Drive inhibit", "Rudder limit", "Drive computer missing", "Drive ready missing", "EVC com error", "EVC override", "Low CAN bus voltage", "CAN bus supply overload", "Wind sensor battery low"]

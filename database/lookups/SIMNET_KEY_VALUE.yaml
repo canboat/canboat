@@ -235,12 +235,6 @@ values:
 - value: 32536
   name: Cruising speed
   type: SPEED_UFIX16_CM
-- value: 32789
-  name: Alert bits
-  type: BITLOOKUP
-  bits: 64
-  lookup: SIMNET_ALERT_BITFIELD
-  lookupKind: bit
 - value: 33051
   name: Track approach angle
   type: ANGLE_UFIX16
@@ -275,6 +269,19 @@ values:
 - value: 55087
   name: Day mode invert
   type: UINT8
+- value: 8390680
+  name: Steering profile name
+  type: STRING_FIX
+  bits: 80
+- value: 8391188
+  name: Rudder feedback device
+  type: ISO_NAME
+- value: 8394239
+  name: Alert bits
+  type: BITLOOKUP
+  bits: 64
+  lookup: SIMNET_ALERT_BITFIELD
+  lookupKind: bit
 valueNotes:
   265: 'NAC-3 rudder feedback and RF25: the calibrated starboard end; see #1234'
   521: 'NAC-3 rudder feedback and RF25: the calibrated port end, negative; see #1234'

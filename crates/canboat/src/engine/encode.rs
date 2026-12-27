@@ -1266,6 +1266,21 @@ impl PgnBuilder {
         if v.is_none() && ends_message && !sentinel {
             return Ok(());
         }
+        // Text, padded with NULs as a NAC-3 autopilot sends it.
+        if let Some(EncodeValue::Text(s)) = v
+            && entry.is_some_and(|e| e.field_type == Some("STRING_FIX"))
+        {
+            let len = length
+                .or_else(|| entry.and_then(|e| e.bit_length()))
+                .ok_or(EncodeError::NotFixedLength(f.name))? as usize
+                / 8;
+            let text = fit_utf8(s, len).as_bytes();
+            let pad = std::iter::repeat_n(&0u8, len - text.len());
+            for &b in text.iter().chain(pad) {
+                write_bits(buf, next_bit, 8, u64::from(b));
+            }
+            return Ok(());
+        }
         // Digits are a number when the key types the value as one (a NAME
         // or other 64-bit number, which canboat writes as its digits), and
         // otherwise hex bytes, as canboat writes binary data ("10").
@@ -3690,6 +3705,31 @@ mod tests {
         let mut b = db().encode("simnetKeyValue").unwrap();
         b.push_by_name("Value", EncodeValue::Int(4)).unwrap();
         assert!(b.build().is_err());
+    }
+
+    /// A key/value text takes the width of the record's length (#1234).
+    #[test]
+    fn dynamic_text_round_trips() {
+        use crate::engine::field::simnet_parameter_set::{KEY, LENGTH, VALUE};
+        for text in ["ENGINE", "1234567890", "10"] {
+            let frame = db()
+                .encode_for(crate::engine::pgn::SIMNET_PARAMETER_SET)
+                .push(KEY, EncodeValue::Lookup("Steering profile name".into()))
+                .unwrap()
+                .push(LENGTH, 10)
+                .unwrap()
+                .push(VALUE, text)
+                .unwrap()
+                .build()
+                .unwrap();
+            assert_eq!(frame.data.len(), 21, "{text}");
+            let mut wire = [0u8; 10];
+            wire[..text.len()].copy_from_slice(text.as_bytes());
+            assert_eq!(frame.data[11..], wire, "{text}");
+            let d = db().decode(&frame).unwrap();
+            let got = d.field(VALUE).and_then(|f| f.value.as_str());
+            assert_eq!(got, Some(text));
+        }
     }
 
     #[test]

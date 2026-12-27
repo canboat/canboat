@@ -2439,6 +2439,12 @@ extern bool fieldPrintKeyValue(const Field   *field,
         f.reservedCount = reservedCountForSize((uint32_t) *bits);
       }
 
+      // A string's length is the record's, not its field type's.
+      if (f.ft->pf == fieldPrintStringFix)
+      {
+        f.size = (uint32_t) *bits;
+      }
+
       if (*bits > 64 && f.ft->pf != fieldPrintBinary && f.ft->pf != fieldPrintStringFix
           && f.ft->pf != fieldPrintStringLZ && f.ft->pf != fieldPrintStringLAU)
       {
