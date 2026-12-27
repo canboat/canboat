@@ -854,6 +854,9 @@ fn variant_by_match_fields(
     fields: Option<&Value>,
 ) -> Option<&'static crate::engine::types::PgnInfo> {
     let fields = fields?.as_object()?;
+    let has = |info: &crate::engine::types::PgnInfo, name: &str| {
+        info.fields.iter().any(|f| f.id == name || f.name == name)
+    };
     let mut best: Option<((bool, usize), &'static crate::engine::types::PgnInfo)> = None;
     let mut tied = false;
     'variants: for info in db.pgn_variants(pgn) {
@@ -875,7 +878,9 @@ fn variant_by_match_fields(
         let complete = fields.iter().all(|(name, v)| {
             v.is_null()
                 || matches!(name.as_str(), "list" | "list2")
-                || info.fields.iter().any(|f| f.id == name || f.name == name)
+                || has(info, name)
+                // A field no definition has says nothing.
+                || !db.pgn_variants(pgn).any(|i| has(i, name))
         });
         let rank = (complete, agreed);
         match &best {
@@ -1656,6 +1661,10 @@ mod tests {
             ("", [0xff; 4]),
             (r#","value":null"#, [0xff; 4]),
             (r#","value":"52 E1 FF FF""#, [0x52, 0xe1, 0xff, 0xff]),
+            (
+                r#","value":"52 E1 FF FF","note":"x""#,
+                [0x52, 0xe1, 0xff, 0xff],
+            ),
         ] {
             let line = format!(
                 r#"{{"prio":2,"src":10,"dst":255,"pgn":130845,"fields":{{"manufacturerCode":"Simrad","industryCode":"Marine Industry","address":2,"key":"Rudder calibration starboard","operation":"Read"{value}}}}}"#
