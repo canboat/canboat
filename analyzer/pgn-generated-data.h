@@ -10847,6 +10847,28 @@ Pgn pgnList[] = {
      .repeatingStart1 = 11,
      .repeatingField1 = 255},
 
+    {"Simnet: Key Value - Read",
+     130845,
+     PACKET_FIELDS_UNKNOWN,
+     PACKET_FAST,
+     {
+      {.name = "Manufacturer Code", .camelName = "manufacturerCode", .fieldType = "LOOKUP", .size = 11, .resolution = 1.0, .hasMatchValue = true, .matchValue = 1857, .description = "Simrad", .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupMANUFACTURER_CODE, .lookup.name = "MANUFACTURER_CODE"},
+      {.name = "Reserved", .camelName = "reserved", .fieldType = "RESERVED", .size = 2, .resolution = 1.0},
+      {.name = "Industry Code", .camelName = "industryCode", .fieldType = "LOOKUP", .size = 3, .resolution = 1.0, .hasMatchValue = true, .matchValue = 4, .description = "Marine Industry", .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupINDUSTRY_CODE, .lookup.name = "INDUSTRY_CODE"},
+      {.name = "Address", .camelName = "address", .fieldType = "ADDRESS", .resolution = 1.0, .description = "NMEA 2000 address of commanded device", .reservedOverride = 1},
+      {.name = "Instance", .camelName = "instance", .fieldType = "UINT8", .resolution = 1.0, .description = "Instance index when a Key has multiple sources/instances; 0xFF when not applicable. Caller-supplied and echoed back in replies."},
+      {.name = "Network Group", .camelName = "networkGroup", .fieldType = "LOOKUP", .size = 8, .resolution = 1.0, .description = "This can be either the Display Group, Units Group, Damping Group or Alarms Group, depending on which key is being set", .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupSIMNET_NETWORK_GROUP, .lookup.name = "SIMNET_NETWORK_GROUP"},
+      {.name = "Source", .camelName = "source", .fieldType = "UINT8", .resolution = 1.0, .description = "Source/owner that provided the value; set by the responder when Operation = Reply, 0xFF in read/set requests. This is NOT an NMEA 2000 bus address."},
+      {.name = "Key", .camelName = "key", .fieldType = "DYNAMIC_FIELD_KEY", .size = 24, .resolution = 1.0, .description = "Composite 24-bit little-endian key = command group (low byte) | parameter key (upper 16 bits) << 8. The two parts are NOT split into separate fields because the parameter key is only unique within a command group (e.g. key 1 is \"True wind high\" in group 4 but \"Deep water\" in group 8), so the value's data type can only be resolved from the group and key together. This key space is distinct from the PGN 130822 tDataType ids and from the B&G and Mercury key spaces.", .lookup.type = LOOKUP_TYPE_FIELDTYPE, LOOKUP_FIELDTYPE_MEMBER = lookupSIMNET_KEY_VALUE, .lookup.name = "SIMNET_KEY_VALUE", .partOfPrimaryKey = true},
+      {.name = "Operation", .camelName = "operation", .fieldType = "LOOKUP", .size = 8, .resolution = 1.0, .hasMatchValue = true, .matchValue = 0, .description = "Read", .lookup.type = LOOKUP_TYPE_PAIR, LOOKUP_PAIR_MEMBER = lookupSIMNET_KEY_OPERATION, .lookup.name = "SIMNET_KEY_OPERATION", .partOfPrimaryKey = true},
+      {.name = "Reserved", .camelName = "reserved10", .fieldType = "RESERVED", .size = 16, .resolution = 1.0, .hasMatchValue = true, .matchValue = 65535, .description = "The place of the value, all ones as there is none"},
+      {.name = "Reserved", .camelName = "reserved11", .fieldType = "RESERVED", .size = 16, .resolution = 1.0, .hasMatchValue = true, .matchValue = 65535, .description = "The rest of the place of the value"}
+     },
+     .camelDescription = "simnetKeyValueRead",
+     .interval = UINT16_MAX,
+     .explanation = "Asks for the value of a Key; the answer is a Simnet: Key Value with Operation Reply. The four bytes where that message has its value are all ones here. For a signed value they would read as -1 and for a bit field as every bit set, so they are not decoded. A few old devices send a Read with other bytes there, which is a Simnet: Key Value.",
+     .researchDoc = "navico_alarms_and_commands"},
+
     {"Simnet: Key Value",
      130845,
      PACKET_FIELDS_UNKNOWN | PACKET_FIELD_LENGTHS_UNKNOWN | PACKET_RESOLUTION_UNKNOWN,

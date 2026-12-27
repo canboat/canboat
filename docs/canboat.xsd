@@ -1,4 +1,4 @@
-<xs:schema version="2.9.0"
+<xs:schema version="2.10.0"
            attributeFormDefault="unqualified"
            elementFormDefault="qualified"
            xmlns:xs="http://www.w3.org/2001/XMLSchema">
@@ -244,7 +244,7 @@ limitations under the License.
         </xs:annotation>
       </xs:element>
     </xs:sequence>
-    <xs:attribute type="xs:unsignedShort" name="Value" />
+    <xs:attribute type="xs:unsignedInt" name="Value" />
     <xs:attribute type="xs:string" name="Name" />
     <xs:attribute type="xs:string" name="FieldType" use="optional" />
     <xs:attribute type="xs:boolean" name="Signed" use="optional" />

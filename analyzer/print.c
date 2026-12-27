@@ -2439,11 +2439,18 @@ extern bool fieldPrintKeyValue(const Field   *field,
         f.reservedCount = reservedCountForSize((uint32_t) *bits);
       }
 
-      if (*bits > 64 && f.ft->pf != fieldPrintBinary && f.ft->pf != fieldPrintStringFix
-          && f.ft->pf != fieldPrintStringLZ && f.ft->pf != fieldPrintStringLAU)
+      // A string's length is the record's, not its field type's.
+      if (f.ft->pf == fieldPrintStringFix)
+      {
+        f.size = (uint32_t) *bits;
+      }
+
+      if ((*bits > 64 && f.ft->pf != fieldPrintBinary && f.ft->pf != fieldPrintStringFix && f.ft->pf != fieldPrintStringLZ
+           && f.ft->pf != fieldPrintStringLAU)
+          || (*bits != 64 && f.ft->pf == fieldPrintName))
       {
         // The key says the value is a number, the record's length says it is
-        // wider than any number can be. Skip the value but keep the announced
+        // wider than any number can be, or that a NAME is not 64 bits. Skip the value but keep the announced
         // width, so the next record is still read from the right offset.
         logDebug("fieldPrintKeyValue('%s'): %zu bits is wider than a %s value, skipping\n", fieldName, *bits, f.ft->name);
         g_skip = true;

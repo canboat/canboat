@@ -1,0 +1,9 @@
+name: SIMNET_AP_DRIVE_FLAGS
+kind: bit
+bits: 32
+values:
+  1: Solenoid
+  4: Virtual rudder feedback
+  5: Drive engage auto
+  7: Rudder deadband auto
+  12: High voltage

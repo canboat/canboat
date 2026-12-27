@@ -23101,6 +23101,57 @@ Tried before the general Mercury command/response definition.</p><p>
                       bitfield
                       <a href="#lookupbit-FURUNO_BASELINE_STATUS">FURUNO_BASELINE_STATUS</a></td><td/></tr></table><h3 id="pgn-130845">0x1FF1D:
             PGN 130845
+            - Simnet: Key Value - Read</h3><p>
+              This PGN description applies when the following field(s) match:
+              <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr><tr><td>Operation</td><td>0</td></tr><tr><td>Reserved</td><td>65535</td></tr><tr><td>Reserved</td><td>65535</td></tr></table></p><p>Asks for the value of a Key; the answer is a Simnet: Key Value with Operation Reply. The four bytes where that message has its value are all ones here. For a signed value they would read as -1 and for a bit field as every bit set, so they are not decoded. A few old devices send a Read with other bytes there, which is a Simnet: Key Value.</p><p>
+              For a detailed explanation see:
+              <a href="navico_alarms_and_commands.html">navico_alarms_and_commands.html</a></p><p>
+                This PGN is not fully reverse engineered. Some aspects that are known to be missing/incorrect:
+                <ul><li>The list of fields is incomplete; some fields maybe be missing or their attributes may be incorrect</li></ul></p><p>
+            This
+             fast-packet 
+            PGN is
+            14
+            bytes long and contains 11 fields.
+
+            
+              It is not transmitted at a regular interval, but when data is available or it is requested.
+            </p><table><tr><th> Field # </th><th> Field Name </th><th> Description </th><th> Unit </th><th> Type </th><th> PartOfPrimaryKey </th></tr><tr><td>1</td><td>Manufacturer Code</td><td>1857:
+                  Simrad</td><td><div class="xs">0 .. 2044</div></td><td>11 bits
+                  
+                      lookup
+                      <a href="#lookup-MANUFACTURER_CODE">MANUFACTURER_CODE</a></td><td/></tr><tr><td>2</td><td>Reserved</td><td/><td/><td>2 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>3</td><td>Industry Code</td><td>4:
+                  Marine Industry</td><td><div class="xs">0 .. 6</div></td><td>3 bits
+                  
+                      lookup
+                      <a href="#lookup-INDUSTRY_CODE">INDUSTRY_CODE</a></td><td/></tr><tr><td>4</td><td>Address</td><td>NMEA 2000 address of commanded device</td><td><div class="xs">0 .. 255</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-ADDRESS">ADDRESS</a></td><td/></tr><tr><td>5</td><td>Instance</td><td>Instance index when a Key has multiple sources/instances; 0xFF when not applicable. Caller-supplied and echoed back in replies.</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>6</td><td>Network Group</td><td>This can be either the Display Group, Units Group, Damping Group or Alarms Group, depending on which key is being set</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_NETWORK_GROUP">SIMNET_NETWORK_GROUP</a></td><td/></tr><tr><td>7</td><td>Source</td><td>Source/owner that provided the value; set by the responder when Operation = Reply, 0xFF in read/set requests. This is NOT an NMEA 2000 bus address.</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                        unsigned
+                      <a href="#ft-NUMBER">NUMBER</a></td><td/></tr><tr><td>8</td><td>Key</td><td>Composite 24-bit little-endian key = command group (low byte) | parameter key (upper 16 bits) &lt;&lt; 8. The two parts are NOT split into separate fields because the parameter key is only unique within a command group (e.g. key 1 is "True wind high" in group 4 but "Deep water" in group 8), so the value's data type can only be resolved from the group and key together. This key space is distinct from the PGN 130822 tDataType ids and from the B&amp;G and Mercury key spaces.</td><td><div class="xs">0 .. 16777212</div></td><td>24 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_KEY_VALUE">SIMNET_KEY_VALUE</a>
+                      that defines the next variable field's type.
+                    </td><td>true</td></tr><tr><td>9</td><td>Operation</td><td>0:
+                  Read</td><td><div class="xs">0 .. 252</div></td><td>8 bits
+                  
+                      lookup
+                      <a href="#lookup-SIMNET_KEY_OPERATION">SIMNET_KEY_OPERATION</a></td><td>true</td></tr><tr><td>10</td><td>Reserved</td><td>65535:
+                  The place of the value, all ones as there is none</td><td/><td>16 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr><tr><td>11</td><td>Reserved</td><td>65535:
+                  The rest of the place of the value</td><td/><td>16 bits
+                  <a href="#ft-RESERVED">RESERVED</a></td><td/></tr></table><h3 id="pgn-130845">0x1FF1D:
+            PGN 130845
             - Simnet: Key Value</h3><p>
               This PGN description applies when the following field(s) match:
               <table><tr><td>Manufacturer Code</td><td>1857</td></tr><tr><td>Industry Code</td><td>4</td></tr></table></p><p>Navico/Simrad get-set protocol for instrument and autopilot settings. The Key selects which parameter (and thus the data type of the Value); the Operation byte selects read/set/reply. The Operation byte is NOT a value length (the Value width comes from the resolved data type); it is only ever 0/1/2, confirmed against NAC3 and AC42 autopilot and MFD capture corpus. Backlight level (key 4863) is a 0-99 scale, 99 being the brightest. Its labels (10% at 0 up to 100% at 99, in steps of 11) are the levels set by older-generation devices, namely B&amp;G Triton and Triton2 and their Simrad counterparts (IS35, IS40), the AP24, AP28 and AP48 autopilot controllers, and NOS-based MFDs. The NEON-based chartplotters set it in steps of 1, so a value between the labels is valid and decodes as a plain number. Day and night mode are a separate key, 9983 (Night mode).</p><p>
@@ -25609,7 +25660,13 @@ Tried before the general Mercury command/response definition.</p><p>
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>2</td><td>Follow/Non Follow</td></tr><tr><td>6</td><td>Standby</td></tr><tr><td>9</td><td>Heading mode</td></tr><tr><td>10</td><td>Nav mode</td></tr><tr><td>12</td><td>No Drift mode</td></tr><tr><td>13</td><td>Non Follow Up mode</td></tr><tr><td>14</td><td>Follow Up mode</td></tr><tr><td>15</td><td>Wind mode</td></tr><tr><td>17</td><td>Tack</td></tr><tr><td>18</td><td>Square (Turn)</td></tr><tr><td>19</td><td>C-Turn</td></tr><tr><td>20</td><td>U-Turn</td></tr><tr><td>21</td><td>Spiral (Turn)</td></tr><tr><td>22</td><td>Zig Zag (Turn)</td></tr><tr><td>23</td><td>Lazy-S (Turn)</td></tr><tr><td>24</td><td>Depth (Turn)</td></tr><tr><td>26</td><td>Change course</td></tr><tr><td>61</td><td>Timer sync</td></tr><tr><td>107</td><td>MOB Activated</td></tr><tr><td>108</td><td>MOB Deactivated</td></tr><tr><td>112</td><td>Ping port end</td></tr><tr><td>113</td><td>Ping starboard end</td></tr></table><h3 id="lookup-SIMNET_AP_INIT_RUDDER">SIMNET_AP_INIT_RUDDER
         (0 - 255)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Actual</td></tr><tr><td>1</td><td>Midships</td></tr></table><h3 id="lookup-SIMNET_AP_MODE">SIMNET_AP_MODE
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Actual</td></tr><tr><td>1</td><td>Midships</td></tr></table><h3 id="lookup-SIMNET_AP_INPUT_FUNCTION_NAC1">SIMNET_AP_INPUT_FUNCTION_NAC1
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Disabled</td></tr><tr><td>1</td><td>Auto standby</td></tr><tr><td>2</td><td>SteadySteer</td></tr></table><h3 id="lookup-SIMNET_AP_INPUT_FUNCTION_NAC3">SIMNET_AP_INPUT_FUNCTION_NAC3
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Disabled</td></tr><tr><td>1</td><td>Disengage</td></tr><tr><td>2</td><td>SteadySteer</td></tr></table><h3 id="lookup-SIMNET_AP_INPUT_FUNCTION_NACD">SIMNET_AP_INPUT_FUNCTION_NACD
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Disabled</td></tr><tr><td>1</td><td>Override</td></tr><tr><td>2</td><td>SteadySteer</td></tr></table><h3 id="lookup-SIMNET_AP_MODE">SIMNET_AP_MODE
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>2</td><td>Heading</td></tr><tr><td>3</td><td>Wind</td></tr><tr><td>10</td><td>Nav</td></tr><tr><td>11</td><td>No Drift</td></tr></table><h3 id="lookup-SIMNET_AP_STATUS">SIMNET_AP_STATUS
         (0 - 255)
@@ -25625,7 +25682,11 @@ Tried before the general Mercury command/response definition.</p><p>
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>50</td><td>Text</td></tr></table><h3 id="lookup-SIMNET_COMPASS_AUTOCAL_MODE">SIMNET_COMPASS_AUTOCAL_MODE
         (0 - 255)
-      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Off</td></tr><tr><td>1</td><td>On</td></tr><tr><td>2</td><td>Auto locked</td></tr><tr><td>3</td><td>Auto</td></tr></table><h3 id="lookup-SIMNET_DATA_SOURCE">SIMNET_DATA_SOURCE
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Off</td></tr><tr><td>1</td><td>On</td></tr><tr><td>2</td><td>Auto locked</td></tr><tr><td>3</td><td>Auto</td></tr></table><h3 id="lookup-SIMNET_COMPASS_AUTOCAL_STATUS">SIMNET_COMPASS_AUTOCAL_STATUS
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Calibrated</td></tr><tr><td>1</td><td>Not calibrated</td></tr><tr><td>2</td><td>Calibrating</td></tr><tr><td>3</td><td>Unknown</td></tr></table><h3 id="lookup-SIMNET_COMPASS_AUTOCAL_WARNING">SIMNET_COMPASS_AUTOCAL_WARNING
+        (0 - 255)
+      </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>None</td></tr><tr><td>1</td><td>First calibration in progress</td></tr><tr><td>2</td><td>Parameters not valid</td></tr></table><h3 id="lookup-SIMNET_DATA_SOURCE">SIMNET_DATA_SOURCE
         (0 - 255)
       </h3><table><tr><th>Value</th><th>Description</th></tr><tr><td>0</td><td>Heading</td></tr><tr><td>1</td><td>Navigation</td></tr><tr><td>2</td><td>Position</td></tr><tr><td>3</td><td>Apparent Wind</td></tr><tr><td>4</td><td>True Wind</td></tr><tr><td>5</td><td>Speed Through Water</td></tr><tr><td>6</td><td>Sea Temperature</td></tr><tr><td>7</td><td>Distance Log</td></tr><tr><td>8</td><td>Depth</td></tr><tr><td>9</td><td>Rudder Feedback</td></tr><tr><td>19</td><td>Monitor Compass</td></tr><tr><td>20</td><td>Position Backup</td></tr><tr><td>21</td><td>Boat Speed Backup</td></tr><tr><td>22</td><td>Air Temperature</td></tr><tr><td>28</td><td>Barometric Pressure</td></tr><tr><td>30</td><td>Heel Angle</td></tr><tr><td>34</td><td>Sailing Navigation</td></tr><tr><td>35</td><td>Trim Angle</td></tr><tr><td>36</td><td>Sailing</td></tr><tr><td>37</td><td>Aft Depth</td></tr><tr><td>38</td><td>Speed Log</td></tr><tr><td>39</td><td>RTCM Signal</td></tr><tr><td>40</td><td>RTCM Corrections</td></tr><tr><td>54</td><td>Autopilot</td></tr><tr><td>59</td><td>Autopilot Function Backup</td></tr><tr><td>104</td><td>Autopilot Control</td></tr></table><h3 id="lookup-SIMNET_DEPTH_UNIT">SIMNET_DEPTH_UNIT
         (0 - 255)
@@ -25789,7 +25850,9 @@ Tried before the general Mercury command/response definition.</p><p>
         (0 - 2^7-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>Beacon</td></tr><tr><td>1</td><td>Cruise Control</td></tr></table><h3 id="lookupbit-SIMNET_ALERT_BITFIELD">SIMNET_ALERT_BITFIELD
         (0 - 2^63-1)
-      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>No GPS fix</td></tr><tr><td>2</td><td>No active autopilot control unit</td></tr><tr><td>4</td><td>No autopilot computer</td></tr><tr><td>6</td><td>AP clutch overload</td></tr><tr><td>8</td><td>AP clutch disengaged</td></tr><tr><td>10</td><td>Rudder controller fault</td></tr><tr><td>12</td><td>No rudder response</td></tr><tr><td>14</td><td>Rudder drive overload</td></tr><tr><td>16</td><td>High drive supply</td></tr><tr><td>18</td><td>Low drive supply</td></tr><tr><td>20</td><td>Memory fail</td></tr><tr><td>22</td><td>AP position data missing</td></tr><tr><td>24</td><td>AP speed data missing</td></tr><tr><td>26</td><td>AP depth data missing</td></tr><tr><td>28</td><td>AP heading data missing</td></tr><tr><td>30</td><td>AP nav data missing</td></tr><tr><td>32</td><td>AP rudder data missing</td></tr><tr><td>34</td><td>AP wind data missing</td></tr><tr><td>36</td><td>AP off course</td></tr><tr><td>38</td><td>High drive temperature</td></tr><tr><td>40</td><td>Drive inhibit</td></tr><tr><td>42</td><td>Rudder limit</td></tr><tr><td>44</td><td>Drive computer missing</td></tr><tr><td>46</td><td>Drive ready missing</td></tr><tr><td>48</td><td>EVC com error</td></tr><tr><td>50</td><td>EVC override</td></tr><tr><td>52</td><td>Low CAN bus voltage</td></tr><tr><td>54</td><td>CAN bus supply overload</td></tr><tr><td>56</td><td>Wind sensor battery low</td></tr></table><h3 id="lookupbit-SIMNET_AP_MODE_BITFIELD">SIMNET_AP_MODE_BITFIELD
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>0</td><td>No GPS fix</td></tr><tr><td>2</td><td>No active autopilot control unit</td></tr><tr><td>4</td><td>No autopilot computer</td></tr><tr><td>6</td><td>AP clutch overload</td></tr><tr><td>8</td><td>AP clutch disengaged</td></tr><tr><td>10</td><td>Rudder controller fault</td></tr><tr><td>12</td><td>No rudder response</td></tr><tr><td>14</td><td>Rudder drive overload</td></tr><tr><td>16</td><td>High drive supply</td></tr><tr><td>18</td><td>Low drive supply</td></tr><tr><td>20</td><td>Memory fail</td></tr><tr><td>22</td><td>AP position data missing</td></tr><tr><td>24</td><td>AP speed data missing</td></tr><tr><td>26</td><td>AP depth data missing</td></tr><tr><td>28</td><td>AP heading data missing</td></tr><tr><td>30</td><td>AP nav data missing</td></tr><tr><td>32</td><td>AP rudder data missing</td></tr><tr><td>34</td><td>AP wind data missing</td></tr><tr><td>36</td><td>AP off course</td></tr><tr><td>38</td><td>High drive temperature</td></tr><tr><td>40</td><td>Drive inhibit</td></tr><tr><td>42</td><td>Rudder limit</td></tr><tr><td>44</td><td>Drive computer missing</td></tr><tr><td>46</td><td>Drive ready missing</td></tr><tr><td>48</td><td>EVC com error</td></tr><tr><td>50</td><td>EVC override</td></tr><tr><td>52</td><td>Low CAN bus voltage</td></tr><tr><td>54</td><td>CAN bus supply overload</td></tr><tr><td>56</td><td>Wind sensor battery low</td></tr></table><h3 id="lookupbit-SIMNET_AP_DRIVE_FLAGS">SIMNET_AP_DRIVE_FLAGS
+        (0 - 2^31-1)
+      </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>1</td><td>Solenoid</td></tr><tr><td>4</td><td>Virtual rudder feedback</td></tr><tr><td>5</td><td>Drive engage auto</td></tr><tr><td>7</td><td>Rudder deadband auto</td></tr><tr><td>12</td><td>High voltage</td></tr></table><h3 id="lookupbit-SIMNET_AP_MODE_BITFIELD">SIMNET_AP_MODE_BITFIELD
         (0 - 2^15-1)
       </h3><table><tr><th>Bit</th><th>Description</th></tr><tr><td>3</td><td>Standby</td></tr><tr><td>4</td><td>Heading</td></tr><tr><td>6</td><td>Nav</td></tr><tr><td>7</td><td>Awaiting confirmation</td></tr><tr><td>8</td><td>No Drift</td></tr><tr><td>10</td><td>Wind</td></tr></table><h3 id="lookupbit-SIMNET_AP_WIND_MODE">SIMNET_AP_WIND_MODE
         (0 - 2^7-1)
@@ -26504,6 +26567,9 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>6</td><td>Sea temperature offset</td><td>0.01 K</td><td>16 bits 
               
                     signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>20</td><td>Drive high voltage</td><td>0.01 V</td><td>16 bits 
+              
+                    unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>41</td><td>Timezone offset</td><td>60 s</td><td>16 bits 
               
                     signed
@@ -26519,6 +26585,9 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>58</td><td>Air temperature offset</td><td>0.01 K</td><td>16 bits 
               
                     signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>257</td><td>XTE limit</td><td>0.01 m</td><td>32 bits 
+              
+                    unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>260</td><td>True wind high</td><td>0.01 m/s</td><td>16 bits 
               
                     unsigned
@@ -26528,6 +26597,9 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>265</td><td>Rudder calibration starboard</td><td>0.0001 rad</td><td>16 bits 
               
                     signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>276</td><td>Maximum power</td><td> %</td><td>8 bits 
+              
+                    unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>516</td><td>True wind low</td><td>0.01 m/s</td><td>16 bits 
               
                     unsigned
@@ -26541,6 +26613,9 @@ Tried before the general Mercury command/response definition.</p><p>
               
                     signed
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>532</td><td>Minimum power</td><td> %</td><td>8 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>580</td><td>Shallow aft depth alarm limit</td><td>0.01 m</td><td>16 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>768</td><td>Local field</td><td>0.004 %</td><td>16 bits 
@@ -26579,13 +26654,16 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>1556</td><td>Rudder deadband</td><td>0.0001 rad</td><td>16 bits 
               
                     unsigned
-                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>1800</td><td>Anchor depth</td><td>0.01 m</td><td>16 bits 
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>1800</td><td>Anchor depth alarm</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-OFF_ON">OFF_ON</a></td></tr><tr><td>2076</td><td>Tack time</td><td>0.1 s</td><td>16 bits 
               
                     unsigned
-                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>2076</td><td>Tack time</td><td>0.1 s</td><td>16 bits 
+                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>2324</td><td>Drive control flags</td><td> </td><td>32 bits 
               
-                    unsigned
-                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>2332</td><td>Wind mode</td><td> </td><td>8 bits 
+                  bitfield
+                  <a href="#lookupbit-SIMNET_AP_DRIVE_FLAGS">SIMNET_AP_DRIVE_FLAGS</a></td></tr><tr><td>2332</td><td>Wind mode</td><td> </td><td>8 bits 
               
                   bitfield
                   <a href="#lookupbit-SIMNET_AP_WIND_MODE">SIMNET_AP_WIND_MODE</a></td></tr><tr><td>2584</td><td>Boat type</td><td> </td><td>8 bits 
@@ -26669,7 +26747,16 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>16903</td><td>Race timer duration</td><td>60 s</td><td>32 bits 
               
                     unsigned
-                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>22040</td><td>Boat length</td><td>0.1 m</td><td>16 bits 
+                  <a href="#ft-DURATION">DURATION</a></td></tr><tr><td>18991</td><td>Display standby</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-OFF_ON">OFF_ON</a></td></tr><tr><td>19988</td><td>Drive type</td><td> </td><td>8 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>20500</td><td>Drive control method</td><td> </td><td>8 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>22040</td><td>Boat length</td><td>0.1 m</td><td>16 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>22296</td><td>AP low boat speed</td><td>0.01 m/s</td><td>16 bits 
@@ -26678,7 +26765,10 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>24852</td><td>Drive engage</td><td> </td><td>8 bits 
               
                   lookup
-                  <a href="#lookup-SIMNET_AP_DRIVE_ENGAGE">SIMNET_AP_DRIVE_ENGAGE</a></td></tr><tr><td>25364</td><td>Minimum rudder</td><td>0.0001 rad</td><td>16 bits 
+                  <a href="#lookup-SIMNET_AP_DRIVE_ENGAGE">SIMNET_AP_DRIVE_ENGAGE</a></td></tr><tr><td>25108</td><td>Rudder feedback</td><td> </td><td>8 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>25364</td><td>Minimum rudder</td><td>0.0001 rad</td><td>16 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>30744</td><td>Off heading limit</td><td>0.0001 rad</td><td>16 bits 
@@ -26690,13 +26780,16 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#lookup-SIMNET_AP_INIT_RUDDER">SIMNET_AP_INIT_RUDDER</a></td></tr><tr><td>31256</td><td>Rudder limit</td><td>0.0001 rad</td><td>16 bits 
               
                     unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>32283</td><td>XTD alarm limit</td><td>0.1 m</td><td>16 bits 
+              
+                    unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>32536</td><td>Cruising speed</td><td>0.01 m/s</td><td>16 bits 
               
                     unsigned
-                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>32789</td><td>Alert bits</td><td> </td><td>64 bits 
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>33051</td><td>Track approach angle</td><td>0.0001 rad</td><td>16 bits 
               
-                  bitfield
-                  <a href="#lookupbit-SIMNET_ALERT_BITFIELD">SIMNET_ALERT_BITFIELD</a></td></tr><tr><td>33051</td><td>Track approach angle</td><td>0.0001 rad</td><td>16 bits 
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>34328</td><td>Active work profile</td><td> </td><td>8 bits 
               
                     unsigned
                   <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>36871</td><td>Distance unit (small)</td><td> </td><td>8 bits 
@@ -26717,10 +26810,44 @@ Tried before the general Mercury command/response definition.</p><p>
                   <a href="#lookup-OFF_ON">OFF_ON</a></td></tr><tr><td>53760</td><td>Auto calibration mode</td><td> </td><td>8 bits 
               
                   lookup
-                  <a href="#lookup-SIMNET_COMPASS_AUTOCAL_MODE">SIMNET_COMPASS_AUTOCAL_MODE</a></td></tr><tr><td>55087</td><td>Day mode invert</td><td> </td><td>8 bits 
+                  <a href="#lookup-SIMNET_COMPASS_AUTOCAL_MODE">SIMNET_COMPASS_AUTOCAL_MODE</a></td></tr><tr><td>54016</td><td>Auto calibration warning</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_COMPASS_AUTOCAL_WARNING">SIMNET_COMPASS_AUTOCAL_WARNING</a></td></tr><tr><td>54272</td><td>Auto calibration status</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_COMPASS_AUTOCAL_STATUS">SIMNET_COMPASS_AUTOCAL_STATUS</a></td></tr><tr><td>55087</td><td>Day mode invert</td><td> </td><td>8 bits 
               
                     unsigned
-                  <a href="#ft-NUMBER">NUMBER</a></td></tr></table><h3 id="lookup-VICTRON_VREG">VICTRON_VREG
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>55341</td><td>Vessel message alarm</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-OFF_ON">OFF_ON</a></td></tr><tr><td>55597</td><td>Dangerous vessel alarm</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-OFF_ON">OFF_ON</a></td></tr><tr><td>56575</td><td>Low CAN bus voltage alarm limit</td><td>0.01 V</td><td>16 bits 
+              
+                    signed
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>57368</td><td>Input function NAC-1 and NAC-2</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_AP_INPUT_FUNCTION_NAC1">SIMNET_AP_INPUT_FUNCTION_NAC1</a></td></tr><tr><td>57624</td><td>Input function NAC-3</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_AP_INPUT_FUNCTION_NAC3">SIMNET_AP_INPUT_FUNCTION_NAC3</a></td></tr><tr><td>57880</td><td>Input function NAC-D</td><td> </td><td>8 bits 
+              
+                  lookup
+                  <a href="#lookup-SIMNET_AP_INPUT_FUNCTION_NACD">SIMNET_AP_INPUT_FUNCTION_NACD</a></td></tr><tr><td>59672</td><td>SteadySteer response</td><td> </td><td>8 bits 
+              
+                    unsigned
+                  <a href="#ft-NUMBER">NUMBER</a></td></tr><tr><td>8390680</td><td>Steering profile name</td><td> </td><td>80 bits 
+              <a href="#ft-STRING_FIX">STRING_FIX</a></td></tr><tr><td>8391188</td><td>Rudder feedback device</td><td>1 </td><td>64 bits 
+              
+                    unsigned
+                  <a href="#ft-ISO_NAME">ISO_NAME</a></td></tr><tr><td>8394239</td><td>Alert bits</td><td> </td><td>64 bits 
+              
+                  bitfield
+                  <a href="#lookupbit-SIMNET_ALERT_BITFIELD">SIMNET_ALERT_BITFIELD</a></td></tr></table><h3 id="lookup-VICTRON_VREG">VICTRON_VREG
         (0 - 65535)
       </h3><table><tr><th>Value</th><th>Description</th><th>Unit</th><th>Type</th></tr><tr><td>260</td><td>Group ID</td><td> </td><td>8 bits 
               

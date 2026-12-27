@@ -1,0 +1,7 @@
+name: SIMNET_AP_INPUT_FUNCTION_NAC3
+kind: pair
+bits: 8
+values:
+  0: Disabled
+  1: Disengage
+  2: SteadySteer

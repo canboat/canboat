@@ -372,8 +372,8 @@ fn stage_instances<'a>(
                 log::warn!("{key}[{idx}]: unknown field '{fkey}' ignored");
                 continue;
             };
-            if let Some(ev) =
-                to_encode_value(db, info, fval).with_context(|| format!("{key}[{idx}].{fkey}"))?
+            if let Some(ev) = scoped_value(db, builder, inst_fields, info, fval)
+                .with_context(|| format!("{key}[{idx}].{fkey}"))?
             {
                 builder
                     .push_in_set(set, idx, info.id, ev)
@@ -409,7 +409,9 @@ fn stage_fields(
             log::warn!("unknown field '{key}' ignored");
             continue;
         };
-        if let Some(ev) = to_encode_value(db, info, value).with_context(|| key.clone())? {
+        if let Some(ev) =
+            scoped_value(db, builder, fields, info, value).with_context(|| key.clone())?
+        {
             // Push the field `info` itself: several fields can share a
             // name (a PGN's Reserved fields), and pushing by name would
             // set the first of them.
@@ -563,6 +565,85 @@ fn is_lookup(f: &FieldInfo) -> bool {
     f.field_type.is_some_and(|t| LOOKUP_TYPES.contains(&t))
 }
 
+/// [`to_encode_value`] for a field of the object `record`. A key/value
+/// value that the record's key makes text or a bit field is read as that.
+fn scoped_value(
+    db: &'static PgnDatabase,
+    builder: &PgnBuilder,
+    record: &Map<String, Value>,
+    f: &'static FieldInfo,
+    v: &Value,
+) -> Result<Option<EncodeValue>> {
+    if f.field_type != Some(FieldType::DynamicFieldValue) {
+        return to_encode_value(db, f, v);
+    }
+    let entry = record.iter().find_map(|(name, key)| {
+        let key_field = find_field(builder, name)
+            .filter(|k| k.field_type == Some(FieldType::DynamicFieldKey))?;
+        let table = key_field.lookup_field_type_enumeration?;
+        match key.get("value").unwrap_or(key) {
+            Value::Number(n) => db.field_type_lookup(table, n.as_u64()?),
+            Value::String(s) => db
+                .field_type_lookup_by_name(table, s)
+                .or_else(|| db.field_type_lookup(table, s.parse().ok()?)),
+            _ => None,
+        }
+    });
+    let Some(entry) = entry else {
+        return to_encode_value(db, f, v);
+    };
+    match (entry.field_type, v.get("value").unwrap_or(v)) {
+        // "FACE" is a name, not two bytes. Hex that is too long to be the
+        // text is what canboat wrote before it knew the key.
+        (Some("STRING_FIX"), Value::String(s)) => {
+            let length = record.iter().find_map(|(name, length)| {
+                let l = find_field(builder, name).filter(|l| {
+                    l.field_type == Some(FieldType::DynamicFieldLength)
+                        || l.is_dynamic_length_marker
+                })?;
+                let n = length.get("value").unwrap_or(length);
+                let n = n.as_u64().or_else(|| n.as_str()?.parse().ok())?;
+                n.checked_sub(l.dynamic_field_length_overhead.into())
+            });
+            let width = length
+                .or(entry.bits.map(|b| u64::from(b) / 8))
+                .map_or(usize::MAX, |w| w as usize);
+            Ok(Some(match parse_hex(s) {
+                Ok(bytes) if s.len() > width => EncodeValue::Bytes(bytes),
+                _ => EncodeValue::Text(s.clone()),
+            }))
+        }
+        (Some("BITLOOKUP"), Value::Array(entries)) => bit_mask(entries, |name| {
+            entry
+                .lookup_bit_enumeration
+                .and_then(|t| db.bit_lookup(t))
+                .and_then(|t| t.values.iter().find(|b| b.name == name))
+                .map(|b| b.bit)
+                .ok_or_else(|| anyhow!("field '{}': unknown bit '{name}'", f.name))
+        })
+        .map(|raw| Some(EncodeValue::Raw(raw))),
+        _ => to_encode_value(db, f, v),
+    }
+}
+
+/// The mask of a list of set bits, each a `-nv` object or a number (its
+/// mask), or a name that `bit` gives the number of.
+fn bit_mask(entries: &[Value], bit: impl Fn(&str) -> Result<u8>) -> Result<u64> {
+    let mut raw: u64 = 0;
+    for e in entries {
+        raw |= match e {
+            Value::Object(o) => o
+                .get("value")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| anyhow!("bit entry without numeric 'value'"))?,
+            Value::String(name) => 1u64 << bit(name)?,
+            Value::Number(n) => n.as_u64().ok_or_else(|| anyhow!("bad bit mask {n}"))?,
+            other => bail!("unsupported bit entry {other}"),
+        };
+    }
+    Ok(raw)
+}
+
 /// Translate one JSON field value into an [`EncodeValue`], or `None` to
 /// leave the field at its default. The `-nv` object form carries the
 /// raw wire value and is written back verbatim — the lossless path.
@@ -632,25 +713,7 @@ fn to_encode_value(
         // A bit lookup: the set bits, as `-nv` objects (mask values) or
         // bit names. OR them into one raw value.
         Value::Array(entries) => {
-            let mut raw: u64 = 0;
-            for e in entries {
-                match e {
-                    Value::Object(o) => {
-                        let mask = o
-                            .get("value")
-                            .and_then(Value::as_u64)
-                            .ok_or_else(|| anyhow!("bit entry without numeric 'value'"))?;
-                        raw |= mask;
-                    }
-                    Value::String(name) => {
-                        raw |= 1u64 << bit_by_name(db, f, name)?;
-                    }
-                    Value::Number(n) => {
-                        raw |= n.as_u64().ok_or_else(|| anyhow!("bad bit mask {n}"))?;
-                    }
-                    other => bail!("unsupported bit entry {other}"),
-                }
-            }
+            let raw = bit_mask(entries, |name| bit_by_name(db, f, name))?;
             Some(EncodeValue::Int(raw as i64))
         }
         Value::Bool(_) => bail!("boolean values are not part of analyzer JSON"),
@@ -780,7 +843,9 @@ fn parse_date_days(s: &str) -> Option<f64> {
 /// canboatjs's encoder does: a variant qualifies when every one of its
 /// match-valued fields that the record provides agrees with the
 /// declared match value; among qualifiers the one agreeing on the most
-/// provided fields wins (a strict winner — a tie stays ambiguous).
+/// provided fields wins (a strict winner — a tie stays ambiguous). One
+/// that has all the fields the record provides goes before one that has
+/// not: a Simnet Read with a value is not a `simnetKeyValueRead`.
 /// This is what resolves e.g. a 126208 with `"Function Code":"Command"`
 /// to the command variant without a camel wrapper or description.
 fn variant_by_match_fields(
@@ -789,7 +854,10 @@ fn variant_by_match_fields(
     fields: Option<&Value>,
 ) -> Option<&'static crate::engine::types::PgnInfo> {
     let fields = fields?.as_object()?;
-    let mut best: Option<(usize, &'static crate::engine::types::PgnInfo)> = None;
+    let has = |info: &crate::engine::types::PgnInfo, name: &str| {
+        info.fields.iter().any(|f| f.id == name || f.name == name)
+    };
+    let mut best: Option<((bool, usize), &'static crate::engine::types::PgnInfo)> = None;
     let mut tied = false;
     'variants: for info in db.pgn_variants(pgn) {
         let mut agreed = 0usize;
@@ -807,11 +875,19 @@ fn variant_by_match_fields(
         if agreed == 0 {
             continue;
         }
+        let complete = fields.iter().all(|(name, v)| {
+            v.is_null()
+                || matches!(name.as_str(), "list" | "list2")
+                || has(info, name)
+                // A field no definition has says nothing.
+                || !db.pgn_variants(pgn).any(|i| has(i, name))
+        });
+        let rank = (complete, agreed);
         match &best {
-            Some((n, _)) if *n == agreed => tied = true,
-            Some((n, _)) if *n > agreed => {}
+            Some((r, _)) if *r == rank => tied = true,
+            Some((r, _)) if *r > rank => {}
             _ => {
-                best = Some((agreed, info));
+                best = Some((rank, info));
                 tied = false;
             }
         }
@@ -1305,7 +1381,23 @@ mod tests {
     /// (canboat#1114).
     #[test]
     fn key_value_records_encode_back() {
-        let frames: [(u32, &str); 4] = [
+        let frames: [(u32, &str); 8] = [
+            // A steering profile without a name.
+            (
+                130846,
+                "41,9f,ff,03,ff,00,18,08,80,02,0a,00,00,00,00,00,00,00,00,00,00",
+            ),
+            // A Read, which has no value.
+            (130845, "41,9f,18,ff,ff,ff,39,00,00,00,ff,ff,ff,ff"),
+            // Alert bits, and the name of a steering profile.
+            (
+                130846,
+                "41,9f,ff,ff,01,ff,ff,15,80,01,08,55,55,55,55,45,55,55,01",
+            ),
+            (
+                130846,
+                "41,9f,ff,03,ff,00,18,08,80,02,0a,42,45,41,54,00,00,00,00,00,00",
+            ),
             (
                 130824,
                 "7d,99,2b,41,26,24,ad,0c,2c,41,3f,75,b8,63,37,21,d1,35,38,21,bb,03,7e,20,9b,01,7c,20,f8,03,32,21,e4,a0,33,21,29,cd,1d,21,87,03",
@@ -1558,6 +1650,60 @@ mod tests {
         let by_hex = frame_from_json(db, &record(r#""01""#)).unwrap().unwrap();
         assert_eq!(by_name.data, by_hex.data);
         assert_eq!(by_name.data[by_name.data.len() - 1], 0x01);
+    }
+
+    /// A Read without a description is a `simnetKeyValueRead`, unless it
+    /// carries a value.
+    #[test]
+    fn a_bare_read_keeps_the_value_it_has() {
+        let db = PgnDatabase::embedded(crate::engine::Units::Si);
+        for (value, wire) in [
+            ("", [0xff; 4]),
+            (r#","value":null"#, [0xff; 4]),
+            (r#","value":"52 E1 FF FF""#, [0x52, 0xe1, 0xff, 0xff]),
+            (
+                r#","value":"52 E1 FF FF","note":"x""#,
+                [0x52, 0xe1, 0xff, 0xff],
+            ),
+        ] {
+            let line = format!(
+                r#"{{"prio":2,"src":10,"dst":255,"pgn":130845,"fields":{{"manufacturerCode":"Simrad","industryCode":"Marine Industry","address":2,"key":"Rudder calibration starboard","operation":"Read"{value}}}}}"#
+            );
+            let frame = frame_from_json(db, &line).unwrap().unwrap();
+            assert_eq!(frame.data[9..], [&[0], &wire[..]].concat(), "{value}");
+        }
+    }
+
+    /// Text and bits under a key are read by that key, given as its name or
+    /// its number.
+    #[test]
+    fn key_value_text_and_bits_are_read_by_the_key() {
+        let db = PgnDatabase::embedded(crate::engine::Units::Si);
+        let data = |key: &str, length: &str, value: &str| {
+            let line = format!(
+                r#"{{"prio":3,"src":4,"dst":255,"pgn":130846,"fields":{{"manufacturerCode":1857,"industryCode":4,"address":255,"networkGroup":255,"key":{key},"operation":2,"length":{length},"value":{value}}}}}"#
+            );
+            frame_from_json(db, &line).unwrap().unwrap().data[11..].to_vec()
+        };
+        for key in [
+            r#""Steering profile name""#,
+            "8390680",
+            r#""8390680""#,
+            r#"{"value":8390680}"#,
+        ] {
+            assert_eq!(data(key, "10", r#""FACE""#), b"FACE\0\0\0\0\0\0");
+            let hex = r#""52 55 4E 00 00 00 00 00 00 00""#;
+            assert_eq!(data(key, "10", hex), b"RUN\0\0\0\0\0\0\0");
+            assert_eq!(data(key, "3", r#""46 41 43""#), b"FAC");
+            assert_eq!(data(key, r#""3""#, r#""46 41 43""#), b"FAC");
+            assert_eq!(data(key, "12", r#""ABCDEFABCDEF""#), b"ABCDEFABCDEF");
+        }
+        for key in [r#""Alert bits""#, "8394239", r#""8394239""#] {
+            let bits = data(key, "8", r#"["No GPS fix",4]"#);
+            let table = db.bit_lookup("SIMNET_ALERT_BITFIELD").unwrap();
+            let gps = table.values.iter().find(|b| b.name == "No GPS fix");
+            assert_eq!(bits, (1u64 << gps.unwrap().bit | 4).to_le_bytes());
+        }
     }
 
     /// A key given by its name encodes as its code; a name the lookup

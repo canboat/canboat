@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use keel::model::{Database, FieldType, Protocol};
-use keel::{check, derive, emit_c, emit_rust, emit_text, emit_xml, read_versions, yamlio};
+use keel::{check, decode, derive, emit_c, emit_rust, emit_text, emit_xml, read_versions, yamlio};
 
 /// The repo root — `keel/`'s parent, resolved from the manifest dir so the
 /// test does not depend on the working directory.
@@ -308,4 +308,22 @@ fn r43_refuses_a_continuation_that_cannot_be_joined() {
     low.lookup = None;
     set(&mut db, low);
     assert_eq!(r43(&db), 1);
+}
+
+/// A text under a key takes the bytes its record's length gives it, not
+/// those of its key's own type.
+#[test]
+fn a_key_value_text_is_as_long_as_its_record_says() {
+    let (_, db, _) = load();
+    for text in ["ENGINE", "TWELVE BYTES"] {
+        let mut data = vec![0x41, 0x9f, 0xff, 0, 0xff, 0x78, 0x18, 0x08, 0x80, 2];
+        data.push(text.len() as u8);
+        data.extend(text.bytes());
+        let pgn = decode::select_variant(&db, 130846, &data, Protocol::Nmea2000)
+            .expect("130846 is in the database");
+        let fields = decode::decode(&db, pgn, &data).expect("it decodes");
+        let value = fields.last().expect("it has fields");
+        assert!(matches!(&value.value, decode::Value::Str(s) if s == text));
+        assert_eq!(value.bits, text.len() * 8);
+    }
 }
