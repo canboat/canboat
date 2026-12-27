@@ -601,7 +601,8 @@ fn scoped_value(
                     l.field_type == Some(FieldType::DynamicFieldLength)
                         || l.is_dynamic_length_marker
                 })?;
-                let n = length.get("value").unwrap_or(length).as_u64()?;
+                let n = length.get("value").unwrap_or(length);
+                let n = n.as_u64().or_else(|| n.as_str()?.parse().ok())?;
                 n.checked_sub(l.dynamic_field_length_overhead.into())
             });
             let width = length
@@ -842,7 +843,9 @@ fn parse_date_days(s: &str) -> Option<f64> {
 /// canboatjs's encoder does: a variant qualifies when every one of its
 /// match-valued fields that the record provides agrees with the
 /// declared match value; among qualifiers the one agreeing on the most
-/// provided fields wins (a strict winner — a tie stays ambiguous).
+/// provided fields wins (a strict winner — a tie stays ambiguous). One
+/// that has all the fields the record provides goes before one that has
+/// not: a Simnet Read with a value is not a `simnetKeyValueRead`.
 /// This is what resolves e.g. a 126208 with `"Function Code":"Command"`
 /// to the command variant without a camel wrapper or description.
 fn variant_by_match_fields(
@@ -851,7 +854,7 @@ fn variant_by_match_fields(
     fields: Option<&Value>,
 ) -> Option<&'static crate::engine::types::PgnInfo> {
     let fields = fields?.as_object()?;
-    let mut best: Option<(usize, &'static crate::engine::types::PgnInfo)> = None;
+    let mut best: Option<((bool, usize), &'static crate::engine::types::PgnInfo)> = None;
     let mut tied = false;
     'variants: for info in db.pgn_variants(pgn) {
         let mut agreed = 0usize;
@@ -869,11 +872,17 @@ fn variant_by_match_fields(
         if agreed == 0 {
             continue;
         }
+        let complete = fields.iter().all(|(name, v)| {
+            v.is_null()
+                || matches!(name.as_str(), "list" | "list2")
+                || info.fields.iter().any(|f| f.id == name || f.name == name)
+        });
+        let rank = (complete, agreed);
         match &best {
-            Some((n, _)) if *n == agreed => tied = true,
-            Some((n, _)) if *n > agreed => {}
+            Some((r, _)) if *r == rank => tied = true,
+            Some((r, _)) if *r > rank => {}
             _ => {
-                best = Some((agreed, info));
+                best = Some((rank, info));
                 tied = false;
             }
         }
@@ -1367,7 +1376,12 @@ mod tests {
     /// (canboat#1114).
     #[test]
     fn key_value_records_encode_back() {
-        let frames: [(u32, &str); 7] = [
+        let frames: [(u32, &str); 8] = [
+            // A steering profile without a name.
+            (
+                130846,
+                "41,9f,ff,03,ff,00,18,08,80,02,0a,00,00,00,00,00,00,00,00,00,00",
+            ),
             // A Read, which has no value.
             (130845, "41,9f,18,ff,ff,ff,39,00,00,00,ff,ff,ff,ff"),
             // Alert bits, and the name of a steering profile.
@@ -1633,12 +1647,30 @@ mod tests {
         assert_eq!(by_name.data[by_name.data.len() - 1], 0x01);
     }
 
+    /// A Read without a description is a `simnetKeyValueRead`, unless it
+    /// carries a value.
+    #[test]
+    fn a_bare_read_keeps_the_value_it_has() {
+        let db = PgnDatabase::embedded(crate::engine::Units::Si);
+        for (value, wire) in [
+            ("", [0xff; 4]),
+            (r#","value":null"#, [0xff; 4]),
+            (r#","value":"52 E1 FF FF""#, [0x52, 0xe1, 0xff, 0xff]),
+        ] {
+            let line = format!(
+                r#"{{"prio":2,"src":10,"dst":255,"pgn":130845,"fields":{{"manufacturerCode":"Simrad","industryCode":"Marine Industry","address":2,"key":"Rudder calibration starboard","operation":"Read"{value}}}}}"#
+            );
+            let frame = frame_from_json(db, &line).unwrap().unwrap();
+            assert_eq!(frame.data[9..], [&[0], &wire[..]].concat(), "{value}");
+        }
+    }
+
     /// Text and bits under a key are read by that key, given as its name or
     /// its number.
     #[test]
     fn key_value_text_and_bits_are_read_by_the_key() {
         let db = PgnDatabase::embedded(crate::engine::Units::Si);
-        let data = |key: &str, length: u32, value: &str| {
+        let data = |key: &str, length: &str, value: &str| {
             let line = format!(
                 r#"{{"prio":3,"src":4,"dst":255,"pgn":130846,"fields":{{"manufacturerCode":1857,"industryCode":4,"address":255,"networkGroup":255,"key":{key},"operation":2,"length":{length},"value":{value}}}}}"#
             );
@@ -1650,17 +1682,18 @@ mod tests {
             r#""8390680""#,
             r#"{"value":8390680}"#,
         ] {
-            assert_eq!(data(key, 10, r#""FACE""#), b"FACE\0\0\0\0\0\0");
+            assert_eq!(data(key, "10", r#""FACE""#), b"FACE\0\0\0\0\0\0");
             let hex = r#""52 55 4E 00 00 00 00 00 00 00""#;
-            assert_eq!(data(key, 10, hex), b"RUN\0\0\0\0\0\0\0");
-            assert_eq!(data(key, 3, r#""46 41 43""#), b"FAC");
-            assert_eq!(data(key, 12, r#""ABCDEFABCDEF""#), b"ABCDEFABCDEF");
+            assert_eq!(data(key, "10", hex), b"RUN\0\0\0\0\0\0\0");
+            assert_eq!(data(key, "3", r#""46 41 43""#), b"FAC");
+            assert_eq!(data(key, r#""3""#, r#""46 41 43""#), b"FAC");
+            assert_eq!(data(key, "12", r#""ABCDEFABCDEF""#), b"ABCDEFABCDEF");
         }
         for key in [r#""Alert bits""#, "8394239", r#""8394239""#] {
-            let bits = data(key, 8, r#"["No GPS fix",1]"#);
+            let bits = data(key, "8", r#"["No GPS fix",4]"#);
             let table = db.bit_lookup("SIMNET_ALERT_BITFIELD").unwrap();
             let gps = table.values.iter().find(|b| b.name == "No GPS fix");
-            assert_eq!(bits, (1u64 << gps.unwrap().bit | 1).to_le_bytes());
+            assert_eq!(bits, (1u64 << gps.unwrap().bit | 4).to_le_bytes());
         }
     }
 

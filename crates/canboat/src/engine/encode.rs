@@ -1263,13 +1263,18 @@ impl PgnBuilder {
                     || matches!(ft, "TIME" | "DURATION")
             })
         });
-        if v.is_none() && ends_message && !sentinel {
+        let is_text = entry.is_some_and(|e| e.field_type == Some("STRING_FIX"));
+        if v.is_none() && ends_message && !sentinel && !is_text {
             return Ok(());
         }
-        // Text, padded with NULs as a NAC-3 autopilot sends it.
-        if let Some(EncodeValue::Text(s)) = v
-            && entry.is_some_and(|e| e.field_type == Some("STRING_FIX"))
-        {
+        // Text, padded with NULs as a NAC-3 autopilot sends it. The decoder
+        // leaves an empty one out.
+        let text = match v {
+            Some(EncodeValue::Text(s)) => Some(s.as_str()),
+            None => Some(""),
+            _ => None,
+        };
+        if let Some(s) = text.filter(|_| is_text) {
             let len = length
                 .or_else(|| entry.and_then(|e| e.bit_length()))
                 .ok_or(EncodeError::NotFixedLength(f.name))? as usize
