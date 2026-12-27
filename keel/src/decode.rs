@@ -365,6 +365,7 @@ fn decode_bits(
     // Variable-length fields: DYNAMIC_FIELD_VALUE takes the pending
     // dynamicFieldLength (overhead already subtracted); other variable
     // fields consume the remainder of the payload.
+    let has_length = ctx.dyn_len.is_some();
     let bits = if declared_bits == 0 && !matches!(root, "STRING_LAU" | "STRING_LZ") {
         match (root, ctx.dyn_len.take()) {
             ("DYNAMIC_FIELD_VALUE", Some(nbytes)) => (nbytes * 8).min(remaining),
@@ -387,15 +388,16 @@ fn decode_bits(
                 Some((ftname, ebits, nested)) => {
                     let vft = db.fieldtypes.iter().find(|t| t.name == ftname);
                     let vroot = vft.map(|t| t.root_name.as_str()).unwrap_or("BINARY");
-                    let vsize = ebits
-                        .map(|b| b as usize)
+                    // A text is as long as the record says, where it does.
+                    let vsize = (has_length && vroot == "STRING_FIX")
+                        .then_some(bits)
+                        .or_else(|| ebits.map(|b| b as usize))
                         .or_else(|| vft.map(|t| t.size as usize).filter(|&s| s > 0))
                         .unwrap_or(remaining);
                     let vbits = vsize.min(remaining);
                     unit_override = vft.and_then(|t| t.unit.clone());
                     let val = if vroot == "STRING_FIX" {
-                        // As long as the record says, where it does.
-                        let v = slice_bytes(data, ctx.bit, bits.min(remaining) / 8);
+                        let v = slice_bytes(data, ctx.bit, vbits / 8);
                         let text = v.split(|&b| b == 0).next().unwrap_or_default();
                         Value::Str(decode_text(f, trim_padding(text)))
                     } else if let (Some(nl), "BITLOOKUP") = (&nested, vroot) {
