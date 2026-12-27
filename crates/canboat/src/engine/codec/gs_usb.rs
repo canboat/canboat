@@ -34,6 +34,14 @@ const EXTENDED: u32 = 1 << 31;
 const REMOTE: u32 = 1 << 30;
 const ERROR: u32 = 1 << 29;
 const BUS_OFF: u32 = 0x40;
+/// In an error record: a frame did not get out in time.
+const TX_TIMEOUT: u32 = 1;
+/// In an error record: data bytes 6 and 7 are the transmit and receive error
+/// counters.
+const COUNTERS: u32 = 0x200;
+/// The transmit error counter from which the controller is error passive. It
+/// gets there when nobody acknowledges, and no higher.
+const PASSIVE: u8 = 128;
 const OVERFLOW: u8 = 1;
 const FD: u8 = 1 << 1;
 
@@ -46,6 +54,12 @@ pub(crate) enum Record {
     Sent(u32),
     /// The adapter went off the bus because of errors.
     BusOff,
+    /// The adapter dropped the frames it held, as none got out in time. Some
+    /// firmware does so (ElmueSoft's Candlelight after half a second), after
+    /// it reported them as [`Record::Sent`].
+    NotSent,
+    /// The adapter counts few errors when it sends.
+    SendsWell,
     /// A remote, CAN FD or other error frame.
     Other,
 }
@@ -73,6 +87,10 @@ pub(crate) fn parse(record: &[u8; FRAME_LEN]) -> Record {
     if id & ERROR != 0 {
         return if id & BUS_OFF != 0 {
             Record::BusOff
+        } else if id & TX_TIMEOUT != 0 {
+            Record::NotSent
+        } else if id & COUNTERS != 0 && record[18] < PASSIVE {
+            Record::SendsWell
         } else {
             Record::Other
         };
@@ -259,6 +277,23 @@ mod tests {
         }
         assert!(overflowed(&received(1, OVERFLOW)));
         assert!(!overflowed(&received(1, 0)));
+    }
+
+    /// What a CANable 2 with Candlelight 2.5 says with nothing else on its bus.
+    #[test]
+    fn an_adapter_nobody_acknowledges_says_what_it_did_not_send() {
+        let error = |id: u8, state: u8, errors: u8| {
+            let mut r = [0; FRAME_LEN];
+            r[..4].fill(0xFF);
+            r[4..9].copy_from_slice(&[id, 2, 0, 0x20, 8]);
+            r[13] = state;
+            r[18] = errors;
+            r
+        };
+        assert_eq!(parse(&error(0x00, 0, 8)), Record::SendsWell);
+        assert_eq!(parse(&error(0x24, 0x20, 128)), Record::Other);
+        assert_eq!(parse(&error(0x25, 0x20, 128)), Record::NotSent);
+        assert_eq!(parse(&error(0x04, 0x20, 128)), Record::Other);
     }
 
     #[test]

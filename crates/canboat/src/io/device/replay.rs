@@ -158,7 +158,16 @@ pub fn run(config: Config) -> io::Result<DeviceHandle> {
     let writer_join = thread::Builder::new()
         .name("replay-writer".into())
         .spawn(move || {
-            writer_thread(&mut *writer, encoder, init, None, cmd_rx, &writer_progress);
+            let lost = DeviceFailure::default();
+            writer_thread(
+                &mut *writer,
+                encoder,
+                init,
+                None,
+                cmd_rx,
+                &writer_progress,
+                &lost,
+            );
             writing.store(false, Ordering::Release);
         })?;
     let lost = DeviceFailure::default();

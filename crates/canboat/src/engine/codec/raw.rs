@@ -330,7 +330,8 @@ impl RawCodec for GsUsb {
         self.records.push(bytes, |r| match gs_usb::parse(r) {
             Record::Frame(f) => events.push(Event::Frame(f)),
             Record::BusOff => events.push(Event::Error("the adapter is off the bus".into())),
-            Record::Sent(_) | Record::Other => {}
+            Record::NotSent => events.push(Event::Error("the adapter could not send".into())),
+            Record::Sent(_) | Record::SendsWell | Record::Other => {}
         });
     }
 

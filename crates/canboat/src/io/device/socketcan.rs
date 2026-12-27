@@ -522,6 +522,16 @@ mod imp {
         ))
     }
 
+    /// Clears the published address when the session ends: the next one has
+    /// to claim an address of its own.
+    struct Unclaim(Arc<AtomicU8>);
+
+    impl Drop for Unclaim {
+        fn drop(&mut self) {
+            self.0.store(super::CLAIM_UNCLAIMED, Ordering::Relaxed);
+        }
+    }
+
     /// The error pending on socket `fd`, which reading it clears.
     fn socket_error(fd: i32) -> std::io::Error {
         let mut err: libc::c_int = 0;
@@ -572,6 +582,8 @@ mod imp {
             progress,
             lost,
         } = shared;
+        // Before `frames_tx` goes, which is when the next session may start.
+        let _unclaim = Unclaim(claim_addr.clone());
         let gone = |why: String| {
             log::error!("{why}");
             lost.set(&why);

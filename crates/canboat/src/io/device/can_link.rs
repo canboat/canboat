@@ -136,6 +136,8 @@ enum Input {
 enum Stop {
     /// The adapter went away, or went quiet; reconnecting may mend it.
     Lost(String),
+    /// Writing to the adapter failed.
+    WriteFailed(io::Error),
     /// The adapter refused to start: the device is given up on.
     Failed(String),
 }
@@ -245,11 +247,19 @@ pub(crate) fn run<L: Link>(
             .name(format!("{}-worker", L::NAME))
             .spawn(move || {
                 let mut worker = Worker::<L>::new(writer, &config, frames_tx, counters, progress);
-                match worker.run(&config, &input_rx, &claim_addr) {
+                let ended = worker.run(&config, &input_rx, &claim_addr);
+                // The next session has to claim an address of its own.
+                claim_addr.store(CLAIM_UNCLAIMED, Ordering::Relaxed);
+                match ended {
                     Ok(()) => {}
                     Err(Stop::Lost(why)) => {
                         log::error!("{why}");
                         lost.set(&why);
+                    }
+                    Err(Stop::WriteFailed(e)) => {
+                        let why = format!("{}: writing to the adapter: {e}", L::NAME);
+                        log::error!("{why}");
+                        lost.set_write_failed(&why, &e);
                     }
                     Err(Stop::Failed(why)) => {
                         log::error!("{why}");
@@ -493,7 +503,7 @@ impl<L: Link> Worker<L> {
             let now = now_ms();
             self.follow_broadcast(now, Instant::now());
             self.tx_buf.poll_tp(now);
-            let due = self.write_due().map_err(Self::write_failed)?;
+            let due = self.write_due().map_err(Stop::WriteFailed)?;
             let claim = &self.node.claim;
             let mut wait = if claim.is_timing() && claim.deadline() > now {
                 claim.deadline() - now
@@ -545,7 +555,7 @@ impl<L: Link> Worker<L> {
                         return self
                             .write_all_queued(input)
                             .and_then(|()| self.wait_until_sent(input))
-                            .map_err(Self::write_failed);
+                            .map_err(Stop::WriteFailed);
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
@@ -613,7 +623,7 @@ impl<L: Link> Worker<L> {
     /// Let `cmd` wait for its turn, if there is room.
     fn hold(&mut self, mut cmd: WriterCmd) {
         // From our address is from us, whatever that is when it goes out.
-        if let WriterCmd::Frame(f) = &mut cmd
+        if let WriterCmd::Frame(f, _) = &mut cmd
             && self.node.claim.send_address() == Some(f.src)
         {
             f.src = 0;
@@ -638,13 +648,9 @@ impl<L: Link> Worker<L> {
             );
         }
         self.refused += 1;
-        if let WriterCmd::Frame(f) = &cmd {
+        if let WriterCmd::Frame(f, _) = &cmd {
             self.tx_buf.reject(f);
         }
-    }
-
-    fn write_failed(e: io::Error) -> Stop {
-        Stop::Lost(format!("{}: writing to the adapter: {e}", L::NAME))
     }
 
     /// Write the next [`Link::FRAMES_PER_WRITE`] of the frames queued, unless
@@ -838,6 +844,75 @@ mod tests {
         }
     }
 
+    /// #1209: an adapter that takes nothing more cannot send, which the
+    /// supervisor has to know. One that went away is another matter.
+    #[test]
+    fn a_write_that_times_out_says_the_adapter_cannot_send() {
+        struct Fails(io::ErrorKind);
+        impl Write for Fails {
+            fn write(&mut self, _data: &[u8]) -> io::Result<usize> {
+                Err(self.0.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for (kind, cannot_send) in [
+            (io::ErrorKind::TimedOut, true),
+            (io::ErrorKind::NotConnected, false),
+        ] {
+            // Its first frame is its address claim.
+            let handle = run::<Paced>(
+                Box::new(Script(Default::default(), io::ErrorKind::TimedOut)),
+                Box::new(Fails(kind)),
+                Config::default(),
+                Arc::default(),
+            )
+            .unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            while handle.lost().get().is_none() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let lost = handle.lost();
+            let why = lost.get().expect("the session ended");
+            assert!(why.starts_with("paced: writing to the adapter"), "{why}");
+            assert_eq!(lost.cannot_send(), cannot_send, "{kind:?}");
+        }
+    }
+
+    /// Nobody may go on sending from the address of a session that ended.
+    #[test]
+    fn a_session_that_ends_gives_up_its_address() {
+        /// Quiet until an address is claimed, and then gone.
+        struct UntilClaimed(Arc<AtomicU8>, mpsc::Sender<u8>);
+        impl Read for UntilClaimed {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                thread::sleep(Duration::from_millis(5));
+                match self.0.load(Ordering::Relaxed) {
+                    CLAIM_UNCLAIMED => Err(io::ErrorKind::TimedOut.into()),
+                    address => {
+                        let _ = self.1.send(address);
+                        Err(io::ErrorKind::NotConnected.into())
+                    }
+                }
+            }
+        }
+        let claim = Arc::new(AtomicU8::new(CLAIM_UNCLAIMED));
+        let (tx, claimed) = mpsc::channel();
+        let handle = run::<Paced>(
+            Box::new(UntilClaimed(claim.clone(), tx)),
+            Box::new(io::sink()),
+            Config::default(),
+            claim.clone(),
+        )
+        .unwrap();
+        claimed
+            .recv_timeout(Duration::from_secs(10))
+            .expect("an address was claimed");
+        handle.join();
+        assert_eq!(claim.load(Ordering::Relaxed), CLAIM_UNCLAIMED);
+    }
+
     /// A link that is written to by the time, and closed with a 0.
     struct Paced;
 
@@ -870,7 +945,7 @@ mod tests {
         let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
         let long = RawFrame::new(None, 6, 65280, 7, ADDR_GLOBAL, [1; 20]);
         let (mut bus, node) = worker.bus();
-        dispatch_cmd(&mut bus, node, WriterCmd::Frame(long));
+        dispatch_cmd(&mut bus, node, WriterCmd::frame(long));
         // Some 14 ms each.
         let frame = CanFrame {
             id: 1,
@@ -914,7 +989,7 @@ mod tests {
         }
         let own = worker.node.claim.send_address().unwrap();
         for src in [own, own + 1] {
-            worker.hold(WriterCmd::Frame(RawFrame::new(
+            worker.hold(WriterCmd::frame(RawFrame::new(
                 None, 6, 61184, src, 40, [1; 8],
             )));
         }
@@ -922,7 +997,7 @@ mod tests {
             .pending
             .iter()
             .map(|cmd| match cmd {
-                WriterCmd::Frame(f) => f.src,
+                WriterCmd::Frame(f, _) => f.src,
                 _ => unreachable!(),
             })
             .collect();
@@ -964,7 +1039,7 @@ mod tests {
         let (frames_tx, _frames_rx) = mpsc::channel();
         let writer = Output::<Paced>::new(Box::new(io::sink()), Arc::default());
         let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
-        let cmd = || WriterCmd::Frame(RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
+        let cmd = || WriterCmd::frame(RawFrame::new(None, 6, 61184, 7, 200, [1; 8]));
         for _ in 0..MAX_PENDING + 10 {
             worker.hold(cmd());
         }
@@ -1034,7 +1109,7 @@ mod tests {
         let mut worker = Worker::new(writer, &config, frames_tx, Arc::default(), Arc::default());
         let frame = RawFrame::new(None, 6, 61184, 7, 200, [1; 8]);
         let (tx, rx) = mpsc::channel();
-        tx.send(Input::Cmd(WriterCmd::Frame(frame))).unwrap();
+        tx.send(Input::Cmd(WriterCmd::frame(frame))).unwrap();
         tx.send(Input::CmdClosed).unwrap();
         let begin = Instant::now();
         assert!(worker.run(&config, &rx, &AtomicU8::new(0)).is_ok());

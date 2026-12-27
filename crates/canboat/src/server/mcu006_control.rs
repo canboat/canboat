@@ -552,7 +552,7 @@ mod tests {
         let mut times = Vec::new();
         for _ in 0..15 {
             match rx.recv_timeout(Duration::from_secs(5)) {
-                Ok(WriterCmd::Frame(_)) => times.push(Instant::now()),
+                Ok(WriterCmd::Frame(..)) => times.push(Instant::now()),
                 _ => panic!("expected a frame"),
             }
         }

@@ -245,7 +245,7 @@ mod linux {
     ) {
         while let Ok(cmd) = cmd_rx.recv() {
             let frame = match cmd {
-                WriterCmd::Frame(f) => f,
+                WriterCmd::Frame(f, _) => f,
                 // A raw link has no handshake bytes, and no goodbye.
                 WriterCmd::Bytes(_) => continue,
                 WriterCmd::Shutdown(done) => {

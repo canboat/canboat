@@ -216,7 +216,7 @@ impl Codec for Ngt1Node {
             return Err(Refused::Synthetic);
         }
         let (mut bus, device) = node.bus();
-        dispatch_cmd(&mut bus, device, WriterCmd::Frame(frame.clone()));
+        dispatch_cmd(&mut bus, device, WriterCmd::frame(frame.clone()));
         Ok(node.take_messages())
     }
 

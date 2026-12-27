@@ -474,6 +474,20 @@ pub(super) fn transfer_error(e: TransferError) -> io::Error {
     }
 }
 
+/// Why a CAN adapter that is there takes no more frames.
+pub(super) const CANNOT_SEND: &str = "the adapter cannot send: check that CAN_H and CAN_L are \
+                                      not swapped, the bit rate, and that another device is \
+                                      on the bus";
+
+/// As [`transfer_error`], for a write given up on after its timeout: that is
+/// [`TimedOut`](io::ErrorKind::TimedOut), for the reason `stuck`.
+pub(super) fn write_error(e: TransferError, stuck: &str) -> io::Error {
+    match e {
+        TransferError::Cancelled => io::Error::new(io::ErrorKind::TimedOut, stuck),
+        e => transfer_error(e),
+    }
+}
+
 struct UsbReader {
     endpoint: Endpoint<Bulk, In>,
     packet_size: usize,
@@ -552,7 +566,8 @@ impl Write for UsbWriter {
         let done = self
             .endpoint
             .transfer_blocking(Buffer::from(data), WRITE_TIMEOUT);
-        done.status.map_err(transfer_error)?;
+        done.status
+            .map_err(|e| write_error(e, "the device takes no more data"))?;
         Ok(done.actual_len)
     }
 
@@ -564,6 +579,16 @@ impl Write for UsbWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a write that ran out of time says the device is stuck.
+    #[test]
+    fn a_write_given_up_on_is_a_timeout() {
+        let e = write_error(TransferError::Cancelled, "stuck");
+        assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(e.to_string(), "stuck");
+        let e = write_error(TransferError::Disconnected, "stuck");
+        assert_eq!(e.kind(), io::ErrorKind::NotConnected);
+    }
 
     /// A stalled control request says what to try (#1085); other failures
     /// stay as they were.

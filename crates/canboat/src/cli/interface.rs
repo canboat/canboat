@@ -151,13 +151,20 @@ pub fn run(mut args: Args) -> Result<()> {
         });
     }
 
+    let lost = handle.lost();
     let result = stream(&args, handle);
     // Also when a stream step failed: the gateway still has to leave the bus.
     let closed = closer.close(device::CLOSE_TIMEOUT);
     // A stream error is the one to report; otherwise an unconfirmed close.
-    // A device that went away first (unplugged, timed out) is not one: its
-    // writer had already stopped, so there was nothing to close.
+    // A device that went away first (unplugged, timed out) has nothing left
+    // to close, but what it had not sent by then is lost: the last write may
+    // have failed after the stream ended.
     result?;
+    if closed == device::Closed::Gone
+        && let Some(why) = lost.get()
+    {
+        anyhow::bail!("{why}");
+    }
     if closed == device::Closed::Unconfirmed {
         anyhow::bail!("the device did not confirm closing (a gateway may still be on the bus)");
     }

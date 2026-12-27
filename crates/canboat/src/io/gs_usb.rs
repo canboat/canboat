@@ -17,7 +17,8 @@ use std::time::Duration;
 use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient};
 use nusb::{Endpoint, Interface, MaybeFuture};
 
-use super::usb::{Selector, bulk_endpoints, transfer_error};
+use super::usb::CANNOT_SEND;
+use super::usb::{Selector, bulk_endpoints, transfer_error, write_error};
 use crate::engine::codec::Refused;
 use crate::engine::codec::gs_usb::{
     FRAME_LEN, LIMITS_LEN, Limits, RECEIVED, Record, address, channel, close_record, overflowed,
@@ -62,6 +63,15 @@ const IN_FLIGHT: u32 = 10;
 /// after one that restarted sometimes sent nothing, however often it
 /// restarted, while opening the adapter again mended it.
 const REOPEN_AFTER: u32 = 3;
+
+/// Frames an adapter that gets nothing onto the bus may still say it sent
+/// after a restart: candleLight does so once a frame is in one of the CAN
+/// controller's three mailboxes.
+const MAILBOXES: u32 = 3;
+
+/// Times in a row the adapter dropped frames it could not send, after which
+/// it is given up ([`Record::NotSent`]).
+const DROPS: u32 = 3;
 
 /// How long the writer waits for the reader to let go of the adapter, so it
 /// can open it again. The reader looks at least every [`READ_TIMEOUT`].
@@ -371,6 +381,7 @@ pub fn open_rw(
         handover,
         failed: 0,
         sent_then: None,
+        restarts: Restarts::default(),
         room,
         long: opened.long,
         pending: Vec::with_capacity(FRAME_LEN),
@@ -493,6 +504,29 @@ fn reopen_now(failed: u32) -> bool {
     failed.is_multiple_of(REOPEN_AFTER)
 }
 
+/// Whether restarting the adapter helps.
+#[derive(Default)]
+struct Restarts {
+    /// Restarts in a row after which it sent no more than [`MAILBOXES`].
+    useless: u32,
+    /// [`Room::sent`] at the last one, `None` before the first.
+    sent_then: Option<u32>,
+}
+
+impl Restarts {
+    /// The adapter cannot send, and has sent `sent`: whether to give it up,
+    /// as [`REOPEN_AFTER`] restarts in a row did not help. The last of those
+    /// opened it again, if it sent nothing at all.
+    fn give_up(&mut self, sent: u32) -> bool {
+        let helped = self
+            .sent_then
+            .is_none_or(|then| sent.wrapping_sub(then) > MAILBOXES);
+        self.useless = if helped { 0 } else { self.useless + 1 };
+        self.sent_then = Some(sent);
+        self.useless >= REOPEN_AFTER
+    }
+}
+
 /// The frames the adapter was given and has not sent yet, a bit for each of
 /// the [`IN_FLIGHT`] numbers, and the restarts of the channel.
 #[derive(Default)]
@@ -508,6 +542,9 @@ struct Taken {
     generation: u32,
     /// Frames the adapter said it sent, counting round.
     sent: u32,
+    /// Times the adapter dropped what it could not send, since it last
+    /// showed that it is on a working bus.
+    drops: u32,
 }
 
 impl Room {
@@ -543,6 +580,23 @@ impl Room {
     /// How many frames the adapter said it sent, counting round.
     fn sent(&self) -> u32 {
         self.lock().sent
+    }
+
+    /// The adapter dropped frames it could not send.
+    fn dropped(&self) {
+        let mut taken = self.lock();
+        taken.drops = taken.drops.saturating_add(1);
+    }
+
+    /// The adapter received a frame, or sends without errors.
+    fn works(&self) {
+        self.lock().drops = 0;
+    }
+
+    /// Whether nothing the adapter is given gets onto the bus, though it
+    /// keeps making room for more.
+    fn drops_all(&self) -> bool {
+        self.lock().drops >= DROPS
     }
 
     /// Forget the frames given, for a restarted channel.
@@ -587,13 +641,24 @@ fn received(bytes: &[u8], channel_no: u8, room: &Room) -> Option<[u8; FRAME_LEN]
             log::warn!("gs-usb: dropped a received frame that was cut short");
             None
         }
-        Record::Frame(_) => Some(record),
+        Record::Frame(_) => {
+            room.works();
+            Some(record)
+        }
         Record::Sent(number) => {
             room.free(number);
             None
         }
         Record::BusOff => {
             log::warn!("gs-usb: the adapter went off the bus because of errors");
+            None
+        }
+        Record::NotSent => {
+            room.dropped();
+            None
+        }
+        Record::SendsWell => {
+            room.works();
             None
         }
         Record::Other => None,
@@ -668,6 +733,7 @@ struct RecordWriter {
     failed: u32,
     /// [`Room::sent`] at the last of them.
     sent_then: Option<u32>,
+    restarts: Restarts,
     room: Arc<Room>,
     /// Send [`FRAME_LEN`] + 1 bytes ([`FEATURE_LPC546XX`]).
     long: bool,
@@ -747,6 +813,10 @@ impl RecordWriter {
                 "the CAN channel is closed",
             ));
         }
+        if self.room.drops_all() {
+            // It restarts itself: only ending the session is left, as below.
+            return Err(io::Error::new(io::ErrorKind::TimedOut, CANNOT_SEND));
+        }
         let number = match self.room.take(SEND_WAIT) {
             Some(number) => number,
             None => {
@@ -756,6 +826,12 @@ impl RecordWriter {
                 // taken after a restart do not count as sent: only those the
                 // adapter says it sent do.
                 let sent = self.room.sent();
+                if self.restarts.give_up(sent) {
+                    // Ends the session: canboat's node has to claim its
+                    // address again once its frames get out, and each restart
+                    // may disturb the bus.
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, CANNOT_SEND));
+                }
                 self.failed = failed_in_a_row(self.failed, self.sent_then, sent);
                 self.sent_then = Some(sent);
                 if reopen_now(self.failed) {
@@ -787,7 +863,8 @@ impl RecordWriter {
         }
         let (_, endpoint) = self.conn.as_mut().ok_or_else(gone)?;
         let done = endpoint.transfer_blocking(Buffer::from(data), WRITE_TIMEOUT);
-        done.status.map_err(transfer_error)
+        done.status
+            .map_err(|e| write_error(e, "the adapter takes no more frames"))
     }
 
     fn control(&self) -> io::Result<&Control> {
@@ -1098,6 +1175,29 @@ mod tests {
         assert_eq!(reopens, [3, 6, 9]);
     }
 
+    /// #1209: also when it says it sent what is only in the controller.
+    #[test]
+    fn an_adapter_that_cannot_send_is_given_up() {
+        for echoes in [0, MAILBOXES] {
+            let mut restarts = Restarts::default();
+            let given_up: Vec<bool> = (0..5).map(|n| restarts.give_up(n * echoes)).collect();
+            assert_eq!(given_up, [false, false, false, true, true]);
+        }
+    }
+
+    #[test]
+    fn an_adapter_that_sends_again_is_not_given_up() {
+        let mut restarts = Restarts::default();
+        for n in 0..3 {
+            assert!(!restarts.give_up(n * MAILBOXES));
+        }
+        // The third restart helped, until now.
+        assert!(!restarts.give_up(100));
+        assert!(!restarts.give_up(100));
+        assert!(!restarts.give_up(100));
+        assert!(restarts.give_up(100));
+    }
+
     #[test]
     fn the_reader_keeps_its_link_unless_asked() {
         let handover = Handover::<u8>::default();
@@ -1175,6 +1275,39 @@ mod tests {
         assert_eq!(reader.join().unwrap().unwrap(), None);
         assert!(start.elapsed() < Duration::from_secs(5));
         assert!(handover.closed() && handover.closed());
+    }
+
+    /// An error record as Candlelight 2.5 sends it.
+    fn report(id: u8, errors: u8) -> [u8; FRAME_LEN] {
+        let mut r = record(RECEIVED, 0);
+        r[4..].copy_from_slice(&[id, 2, 0, 0x20, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, errors, 0]);
+        r
+    }
+
+    #[test]
+    fn an_adapter_that_drops_what_it_cannot_send_is_given_up() {
+        let room = Room::default();
+        for _ in 0..DROPS {
+            assert!(!room.drops_all());
+            // It says it sent the frame, and drops it later.
+            let number = room.take(Duration::ZERO).unwrap();
+            assert_eq!(received(&record(number, 0), 0, &room), None);
+            assert_eq!(received(&report(0x24, 128), 0, &room), None);
+            assert_eq!(received(&report(0x25, 128), 0, &room), None);
+        }
+        assert!(room.drops_all());
+    }
+
+    #[test]
+    fn an_adapter_on_a_working_bus_is_not_given_up() {
+        for good in [record(RECEIVED, 0), report(0, 127)] {
+            let room = Room::default();
+            for _ in 0..3 * DROPS {
+                received(&report(0x25, 128), 0, &room);
+                received(&good, 0, &room);
+                assert!(!room.drops_all());
+            }
+        }
     }
 
     #[test]
