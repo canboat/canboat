@@ -14,7 +14,10 @@
 //! * When the server first sees a NAME this session (or the NAME turns
 //!   up at a new source), it **replays** that device's overrides —
 //!   [`OverrideEngine::note_address_claim`] returns the PGN 126208
-//!   Request frames to inject.
+//!   Request frames to inject. A session ends when canboat loses its
+//!   adapter or gateway: requests may have been lost with it, and the
+//!   devices may have moved to other addresses in the meantime. So nothing
+//!   is sent to a device until it has claimed its address in this session.
 //! * When the bus **NAKs** a Request (PGN 126208 Acknowledge with a
 //!   non-zero error), the server **forgets** that override
 //!   ([`OverrideEngine::note_nak`]) so it isn't replayed forever.
@@ -32,6 +35,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::engine::RawFrame;
+use crate::io::device::Sessions;
+use crate::n2kd::request_engine::{PGN_CLAIM, iso_request_frame};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -124,7 +129,12 @@ pub struct OverrideEngine {
     rules: HashMap<u64, HashMap<u32, Override>>,
     /// `NAME → the source we last replayed its overrides to`, so we
     /// replay once on first sight and again if the NAME moves address.
+    /// Only what happened in `session`.
     replayed: HashMap<u64, u8>,
+    /// The device's sessions; `None` when it has only one.
+    sessions: Option<Sessions>,
+    /// The session `replayed` is about.
+    session: Option<u64>,
 }
 
 impl OverrideEngine {
@@ -151,7 +161,28 @@ impl OverrideEngine {
             src_name: [None; 256],
             rules,
             replayed: HashMap::new(),
+            sessions: None,
+            session: None,
         })
+    }
+
+    /// Replay the overrides again in each of the device's `sessions`.
+    pub(crate) fn follow(&mut self, sessions: Option<Sessions>) {
+        self.sessions = sessions;
+    }
+
+    /// Whether the device is there to send to. Forgets what was replayed in
+    /// an earlier session.
+    fn connected(&mut self) -> bool {
+        let Some(sessions) = &self.sessions else {
+            return true;
+        };
+        let now = sessions.current();
+        if now != self.session {
+            self.session = now;
+            self.replayed.clear();
+        }
+        now.is_some()
     }
 
     /// Persist the current overrides to [`Self::path`], sorted for a
@@ -181,9 +212,20 @@ impl OverrideEngine {
     /// Record an ISO Address Claim: `src` now belongs to `name`. Returns
     /// the PGN 126208 Request frames to inject — one per override for
     /// this NAME — when the NAME is seen for the first time this session
-    /// or has moved to a different source. Empty otherwise.
+    /// or has moved to a different source. Empty otherwise, and while the
+    /// device is away: the next claim after that gets them.
     pub fn note_address_claim(&mut self, src: u8, name: u64) -> Vec<RawFrame> {
-        self.src_name[src as usize] = Some(name);
+        let previous = self.src_name[src as usize].replace(name);
+        if !self.connected() {
+            return Vec::new();
+        }
+        // A request on its way to the device that lost this address reaches
+        // the new one instead: that device gets its own when it claims again.
+        if let Some(previous) = previous.filter(|&p| p != name)
+            && self.replayed.get(&previous) == Some(&src)
+        {
+            self.replayed.remove(&previous);
+        }
         if self.replayed.get(&name) == Some(&src) {
             return Vec::new();
         }
@@ -208,8 +250,11 @@ impl OverrideEngine {
 
     /// Apply a PGN 262658 `Set` payload: upsert the override under the
     /// NAME currently at `source`, persist, and return the PGN 126208
-    /// Request to inject now. `None` when the source has no learned NAME
-    /// (we key by NAME, so there's nothing to persist yet).
+    /// Request to inject now. A source that has not claimed its address in
+    /// this session may be another device by now, so that one is asked for
+    /// its claim instead, and [`note_address_claim`](Self::note_address_claim)
+    /// does the rest. `None` when the source has no learned NAME (we key by
+    /// NAME, so there's nothing to persist yet), and while the device is away.
     pub fn apply_set_frame(&mut self, data: &[u8]) -> Option<RawFrame> {
         let c = parse_control(data)?;
         let name = self.src_name[c.src as usize]?;
@@ -220,11 +265,17 @@ impl OverrideEngine {
             description: pgn_description(c.pgn),
         };
         self.rules.entry(name).or_default().insert(c.pgn, ov);
-        // We're applying to this source now, so treat it as replayed.
-        self.replayed.insert(name, c.src);
         if let Err(e) = self.save() {
             log::warn!("failed to persist override change: {e:#}");
         }
+        if !self.connected() {
+            return None;
+        }
+        if self.sessions.is_some() && self.replayed.get(&name) != Some(&c.src) {
+            return Some(iso_request_frame(LOCAL_SRC, c.src, PGN_CLAIM));
+        }
+        // We're applying to this source now, so treat it as replayed.
+        self.replayed.insert(name, c.src);
         Some(request_interval_frame(
             c.src,
             c.pgn,
@@ -439,6 +490,8 @@ mod tests {
             src_name: [None; 256],
             rules: HashMap::new(),
             replayed: HashMap::new(),
+            sessions: None,
+            session: None,
         }
     }
 
@@ -507,6 +560,50 @@ mod tests {
         assert!(e2.note_address_claim(42, NAME_A).is_empty());
         // But moving to a new src does.
         assert_eq!(e2.note_address_claim(43, NAME_A).len(), 1);
+    }
+
+    /// #1300: a request sent just before the device went away, or while it
+    /// was, may be lost, and by the time it is back another device may have
+    /// the address.
+    #[test]
+    fn overrides_are_replayed_after_a_reconnect() {
+        let mut e = engine();
+        let sessions = Sessions::default();
+        e.follow(Some(sessions.clone()));
+        sessions.turn(); // open
+        assert!(e.note_address_claim(9, NAME_A).is_empty(), "no rules yet");
+        let set = set_payload(9, 127258, 500, MFR_NA, IND_NA);
+        let sent = e.apply_set_frame(&set).expect("sent at once");
+        assert_eq!((sent.pgn, sent.dst), (PGN_REQUEST_GROUP_FUNCTION, 9));
+        assert!(e.note_address_claim(9, NAME_A).is_empty());
+
+        sessions.turn(); // away
+        assert!(e.note_address_claim(9, NAME_A).is_empty(), "nowhere to go");
+        let set = set_payload(9, 127251, 0, MFR_NA, IND_NA);
+        assert!(e.apply_set_frame(&set).is_none(), "saved, not queued");
+        assert_eq!(e.report_frames(None).len(), 2);
+
+        sessions.turn(); // back, and nobody has claimed yet
+        let set = set_payload(9, 127257, 0, MFR_NA, IND_NA);
+        let asked = e.apply_set_frame(&set).expect("asks who is there");
+        assert_eq!((asked.pgn, asked.dst), (59904, 9));
+        // Another device has the address by now, and gets nothing.
+        assert!(e.note_address_claim(9, NAME_B).is_empty());
+        let replay = e.note_address_claim(42, NAME_A);
+        assert_eq!(replay.len(), 3);
+        assert!(replay.iter().all(|f| f.dst == 42));
+        assert!(e.note_address_claim(42, NAME_A).is_empty(), "only once");
+    }
+
+    /// A device that lost its address to another one and takes it back may
+    /// have missed a request that was on its way.
+    #[test]
+    fn a_device_that_takes_its_address_back_gets_a_replay() {
+        let mut e = engine();
+        e.src_name[9] = Some(NAME_A);
+        e.apply_set_frame(&set_payload(9, 127258, 0, MFR_NA, IND_NA));
+        assert!(e.note_address_claim(9, NAME_B).is_empty());
+        assert_eq!(e.note_address_claim(9, NAME_A).len(), 1);
     }
 
     #[test]

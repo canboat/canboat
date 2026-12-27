@@ -199,7 +199,6 @@ impl Bridge {
         } else {
             None
         };
-        let engine = Arc::new(RequestEngine::new());
 
         // Pick the frame source and (if a device) its writer handle. In
         // device mode the source is a Supervisor that survives serial /
@@ -214,6 +213,10 @@ impl Bridge {
             node_name,
         } = super::open_source(&config, &txt)?;
         let device_sender = supervisor.as_ref().map(|s| s.frame_sender());
+        // What the request engine and the overrides have to do again when
+        // the device has been away.
+        let sessions = supervisor.as_ref().and_then(DeviceHandle::sessions);
+        let engine = Arc::new(RequestEngine::following(sessions.clone()));
 
         // gps-relay re-sends a listed device's broadcasts, so it needs both
         // a device list to relay and a bus to write to.
@@ -301,7 +304,8 @@ impl Bridge {
         };
         let overrides = match overrides_path {
             Some(path) => match crate::n2kd::overrides::OverrideEngine::load(&path) {
-                Ok(engine) => {
+                Ok(mut engine) => {
+                    engine.follow(sessions);
                     log::info!("PGN-rate overrides loaded from {}", path.display());
                     Some(Arc::new(Mutex::new(engine)))
                 }

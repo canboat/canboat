@@ -244,6 +244,28 @@ pub struct DeviceHandle<F = RawFrame> {
     /// The address canboat's node on the device holds, [`CLAIM_UNCLAIMED`]
     /// while it has none; `None` where canboat runs no node.
     claim: Option<Arc<AtomicU8>>,
+    /// A supervised device's sessions; `None` for a device that has only one.
+    sessions: Option<Sessions>,
+}
+
+/// Which session a supervised device is in, for what must be done again
+/// once the device has been away.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Sessions(Arc<AtomicU64>);
+
+impl Sessions {
+    /// A session opens or ends: the count is odd while one is open.
+    pub(crate) fn turn(&self) {
+        self.0.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The open session's number, unlike any before it; `None` while the
+    /// device is away.
+    #[cfg_attr(not(feature = "bridge"), allow(dead_code))]
+    pub(crate) fn current(&self) -> Option<u64> {
+        let count = self.0.load(Ordering::Acquire);
+        (count % 2 == 1).then_some(count)
+    }
 }
 
 /// What [`DeviceHandle::claimed_address`] reads while canboat's node holds
@@ -346,6 +368,12 @@ impl<F: Send + 'static> DeviceHandle<F> {
     #[cfg_attr(not(feature = "bridge"), allow(dead_code))]
     pub(crate) fn claim_atom(&self) -> Option<Arc<AtomicU8>> {
         self.claim.clone()
+    }
+
+    /// The supervised device's sessions, `None` for one that has only one.
+    #[cfg_attr(not(feature = "bridge"), allow(dead_code))]
+    pub(crate) fn sessions(&self) -> Option<Sessions> {
+        self.sessions.clone()
     }
 
     /// Have [`claimed_address`](Self::claimed_address) read `claim`.
@@ -554,6 +582,7 @@ pub(crate) fn from_parts<F>(
         lost,
         stop: None,
         claim: None,
+        sessions: None,
     }
 }
 
@@ -623,6 +652,7 @@ pub fn run<F: Send + 'static, D: DeviceDecoder<F>, E: DeviceEncoder<F>>(
         lost,
         stop: None,
         claim: None,
+        sessions: None,
     }
 }
 

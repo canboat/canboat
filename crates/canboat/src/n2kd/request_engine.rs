@@ -22,6 +22,8 @@
 //! next goes out when the device answers, refuses (PGN 59392 for that
 //! PGN), or after [`REQUEST_TIMEOUT`]. An answer counts whoever asked
 //! for it, so a device that recently sent its info isn't asked again.
+//! When the device canboat talks through has been away, the broadcast is
+//! repeated: a device may have moved to another address, or be new.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
@@ -29,6 +31,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::RawFrame;
+use crate::io::device::Sessions;
 
 /// PGN 60928 — ISO Address Claim.
 pub const PGN_CLAIM: u32 = 60928;
@@ -103,6 +106,8 @@ struct State {
     devices: HashMap<u8, DeviceState>,
     /// The `(dst, pgn)` request we are waiting on an answer for.
     outstanding: Option<(u8, u32)>,
+    /// Whether the bus showed traffic in the current session.
+    heard: bool,
 }
 
 /// Tracks which source addresses we've seen and when each last
@@ -111,14 +116,38 @@ struct State {
 pub struct RequestEngine {
     state: Mutex<State>,
     answered: Condvar,
+    /// The device's sessions; `None` when it has only one.
+    sessions: Option<Sessions>,
 }
 
 impl RequestEngine {
     pub fn new() -> Self {
+        Self::following(None)
+    }
+
+    /// An engine that asks for the claims again in each of `sessions`.
+    pub(crate) fn following(sessions: Option<Sessions>) -> Self {
         Self {
             state: Mutex::new(State::default()),
             answered: Condvar::new(),
+            sessions,
         }
+    }
+
+    /// The device's session; `None` while it is away.
+    fn session(&self) -> Option<u64> {
+        self.sessions.as_ref().map_or(Some(0), Sessions::current)
+    }
+
+    /// A new session: wait for traffic before asking anything.
+    fn listen(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.heard = false;
+        state.outstanding = None;
+    }
+
+    fn heard(&self) -> bool {
+        self.state.lock().unwrap().heard
     }
 
     /// Note that we just received PGN `pgn` with payload `data` from
@@ -134,6 +163,7 @@ impl RequestEngine {
         }
         let now = Instant::now();
         let mut state = self.state.lock().unwrap();
+        state.heard = true;
         let entry = state.devices.entry(src).or_default();
         if let Some(kind) = RequestKind::from_pgn(pgn) {
             entry.last_received[kind.index()] = Some(now);
@@ -163,6 +193,7 @@ impl RequestEngine {
 
     /// Number of distinct source addresses we've recorded traffic
     /// from.
+    #[cfg(test)]
     pub fn device_count(&self) -> usize {
         self.state.lock().map(|s| s.devices.len()).unwrap_or(0)
     }
@@ -258,7 +289,7 @@ pub fn iso_request_frame(src: u8, dst: u8, pgn: u32) -> RawFrame {
 /// passed to `emit` as `(dst, pgn)` tuples, one at a time: the next
 /// waits for the answer to the previous one, or [`REQUEST_TIMEOUT`].
 /// The first is a broadcast request for 60928, sent once the bus has
-/// shown traffic.
+/// shown traffic, and again after the device was away.
 ///
 /// The thread runs forever; both callers (n2kd binary, canboat-
 /// pipeline) leak it on process exit.
@@ -266,17 +297,35 @@ pub fn spawn(engine: Arc<RequestEngine>, emit: impl Fn(u8, u32) + Send + 'static
     thread::Builder::new()
         .name("n2kd-claim-engine".into())
         .spawn(move || {
-            // The writer may still be opening the device; a frame seen
-            // means the bus is up and the broadcast will be heard.
-            while engine.device_count() == 0 {
-                thread::sleep(IDLE_POLL);
-            }
-            engine.expect(ADDR_GLOBAL, PGN_CLAIM);
-            emit(ADDR_GLOBAL, PGN_CLAIM);
-            engine.wait_for_answer(REQUEST_TIMEOUT);
-
+            // Kept across sessions, as what the devices sent still holds.
             let mut cursors = [0u8; 3];
+            let mut asked_in = None;
             loop {
+                let session = engine.session();
+                if session.is_none() {
+                    // The device is away: a request would be lost.
+                    thread::sleep(IDLE_POLL);
+                    continue;
+                }
+                if session != asked_in {
+                    // The writer may still be opening the device; a frame
+                    // seen means the bus is up and the broadcast will be
+                    // heard.
+                    if asked_in.is_some() {
+                        engine.listen();
+                    }
+                    while !engine.heard() && engine.session() == session {
+                        thread::sleep(IDLE_POLL);
+                    }
+                    if engine.session() != session {
+                        continue;
+                    }
+                    asked_in = session;
+                    engine.expect(ADDR_GLOBAL, PGN_CLAIM);
+                    emit(ADDR_GLOBAL, PGN_CLAIM);
+                    engine.wait_for_answer(REQUEST_TIMEOUT);
+                    continue;
+                }
                 match engine.next_request(&mut cursors) {
                     Some((dst, pgn)) => {
                         engine.expect(dst, pgn);
@@ -466,6 +515,38 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
             e.note_device_seen(pgn, src, &data);
         });
+    }
+
+    /// #1300: the claims are asked for again when the device was away, once
+    /// the bus shows traffic.
+    #[test]
+    fn a_new_session_asks_for_the_claims_again() {
+        let sessions = Sessions::default();
+        let e = Arc::new(RequestEngine::following(Some(sessions.clone())));
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn(Arc::clone(&e), move |dst, pgn| {
+            let _ = tx.send((dst, pgn));
+        });
+        // Has everything, so that only the broadcasts are left to ask.
+        let device = |e: &RequestEngine| {
+            for kind in RequestKind::ALL {
+                e.note_device_seen(kind.pgn(), 9, &[]);
+            }
+        };
+        let broadcast = Ok((ADDR_GLOBAL, PGN_CLAIM));
+        let (long, short) = (Duration::from_secs(20), IDLE_POLL * 3);
+        device(&e);
+        assert!(rx.recv_timeout(short).is_err(), "no device to send to");
+        sessions.turn();
+        assert_eq!(rx.recv_timeout(long), broadcast);
+        sessions.turn();
+        sessions.turn();
+        assert!(
+            rx.recv_timeout(REQUEST_TIMEOUT + short).is_err(),
+            "the bus is quiet"
+        );
+        device(&e);
+        assert_eq!(rx.recv_timeout(long), broadcast);
     }
 
     #[test]
