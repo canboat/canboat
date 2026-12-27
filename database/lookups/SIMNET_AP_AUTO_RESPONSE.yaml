@@ -1,0 +1,8 @@
+name: SIMNET_AP_AUTO_RESPONSE
+kind: pair
+bits: 8
+values:
+  0: 'Off'
+  1: Economy
+  2: Normal
+  3: Sport

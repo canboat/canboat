@@ -1,0 +1,24 @@
+name: SIMNET_AP_PROFILE_ICON
+kind: pair
+bits: 8
+values:
+  0: Default
+  1: Fishing unloaded
+  2: Fishing loaded
+  3: Planing slow
+  4: Planing fast
+  5: Sail motoring
+  6: Sail beating
+  7: Sail reaching
+  8: Sail running
+  9: Mega yacht
+  10: Patrol
+  11: Search and rescue
+  12: Search and rescue helipad
+  13: Cargo unloaded
+  14: Cargo loaded
+  15: Ferry
+  16: Offshore supply vessel
+  17: User anchor
+  18: User rope
+  19: User wheel

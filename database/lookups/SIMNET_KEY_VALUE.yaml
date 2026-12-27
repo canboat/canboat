@@ -44,6 +44,9 @@ values:
 - value: 276
   name: Maximum power
   type: PERCENTAGE_UINT8
+- value: 284
+  name: Minimum wind angle starboard
+  type: ANGLE_FIX16
 - value: 516
   name: True wind low
   type: SPEED_UFIX16_CM
@@ -59,6 +62,12 @@ values:
 - value: 532
   name: Minimum power
   type: PERCENTAGE_UINT8
+- value: 536
+  name: Minimum rudder steering
+  type: ANGLE_UFIX16
+- value: 540
+  name: Minimum wind angle port
+  type: ANGLE_FIX16
 - value: 580
   name: Shallow aft depth alarm limit
   type: LENGTH_UFIX16_CM
@@ -98,6 +107,11 @@ values:
 - value: 1556
   name: Rudder deadband
   type: ANGLE_UFIX16
+- value: 1560
+  name: Sea state filter
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_SEA_STATE_FILTER
 - value: 1800
   name: Anchor depth alarm
   type: LOOKUP
@@ -112,6 +126,9 @@ values:
   bits: 32
   lookup: SIMNET_AP_DRIVE_FLAGS
   lookupKind: bit
+- value: 2328
+  name: Pilot control flags
+  type: UINT32
 - value: 2332
   name: Wind mode
   type: BITLOOKUP
@@ -126,26 +143,59 @@ values:
 - value: 2840
   name: Tack angle
   type: ANGLE_UFIX16_BAM
+- value: 2848
+  name: Lazy-S turn course change
+  type: ANGLE_UFIX16
+- value: 2850
+  name: Zigzag turn course change
+  type: ANGLE_UFIX16
+- value: 2851
+  name: Depth contour cross course angle
+  type: ANGLE_UFIX16
 - value: 3096
   name: Transition speed
   type: SPEED_UFIX16_CM
 - value: 3099
   name: Course change confirm angle
   type: ANGLE_UFIX16
+- value: 3353
+  name: Rudder gain (low profile)
+  type: UFIX16_2
 - value: 3354
   name: Rudder gain
   type: UFIX16_2
+- value: 3363
+  name: Depth contour gain
+  type: UINT8
+- value: 3609
+  name: Autotrim (low profile)
+  type: DURATION_UFIX16_DS
 - value: 3610
   name: Autotrim
   type: UINT16
+- value: 3865
+  name: Counter rudder (low profile)
+  type: DURATION_UFIX16_DS
 - value: 3866
   name: Counter rudder
   type: UFIX16_2
+- value: 4121
+  name: Turn rate (low profile)
+  type: ROTATION_FIX32
 - value: 4122
   name: Turn rate
   type: ROTATION_FIX32
+- value: 4377
+  name: Response (low profile)
+  type: UINT8
+- value: 4378
+  name: Response
+  type: UINT8
 - value: 4379
   name: Track response
+  type: UINT8
+- value: 4380
+  name: Wind response
   type: UINT8
 - value: 4863
   name: Backlight level
@@ -213,6 +263,24 @@ values:
 - value: 6144
   name: Compass calibration status
   type: UINT16
+- value: 6433
+  name: C-turn rate of turn
+  type: ROTATION_FIX32
+- value: 6686
+  name: Square turn leg distance
+  type: LENGTH_UFIX16_DM
+- value: 6687
+  name: Spiral turn change of radius per turn
+  type: DISTANCE_FIX16_CM
+- value: 6690
+  name: Zigzag turn leg distance
+  type: LENGTH_UFIX16_DM
+- value: 6943
+  name: Spiral turn initial radius
+  type: LENGTH_UFIX16_DM
+- value: 6944
+  name: Lazy-S turn radius
+  type: LENGTH_UFIX16_DM
 - value: 7444
   name: Drive voltage
   type: VOLTAGE_UFIX16_10MV
@@ -234,9 +302,22 @@ values:
   lookup: OFF_ON
 - value: 19988
   name: Drive type
-  type: UINT8
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_DRIVE_TYPE
 - value: 20500
   name: Drive control method
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_DRIVE_CONTROL_METHOD
+- value: 20756
+  name: Drive handshake 1 type
+  type: UINT8
+- value: 21012
+  name: Drive handshake 2 type
+  type: UINT8
+- value: 21524
+  name: Drive product
   type: UINT8
 - value: 22040
   name: Boat length
@@ -244,6 +325,12 @@ values:
 - value: 22296
   name: AP low boat speed
   type: SPEED_UFIX16_CM
+- value: 22552
+  name: Turn radius
+  type: LENGTH_UFIX32_CM
+- value: 23064
+  name: Turn type
+  type: UINT8
 - value: 24852
   name: Drive engage
   type: LOOKUP
@@ -251,10 +338,79 @@ values:
   lookup: SIMNET_AP_DRIVE_ENGAGE
 - value: 25108
   name: Rudder feedback
-  type: UINT8
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_RUDDER_FEEDBACK
 - value: 25364
   name: Minimum rudder
   type: ANGLE_UFIX16
+- value: 25876
+  name: Thruster response delay
+  type: DURATION_UFIX16_DS
+- value: 26132
+  name: Thruster hysteresis
+  type: INT8
+- value: 26388
+  name: Thruster operation
+  type: UINT8
+- value: 26644
+  name: Remote follow-up type
+  type: UINT8
+- value: 26900
+  name: Maximum output port
+  type: PERCENTAGE_INT8
+- value: 27156
+  name: Maximum output starboard
+  type: PERCENTAGE_INT8
+- value: 27412
+  name: Zero output
+  type: PERCENTAGE_INT8
+- value: 27924
+  name: Drive position fore-aft
+  type: UINT8
+- value: 28180
+  name: Drive position port-starboard
+  type: UINT8
+- value: 28696
+  name: Use bow thruster
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 28952
+  name: Use midship thruster
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 29208
+  name: Use stern thruster
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 29464
+  name: Use rudders
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 29720
+  name: Wave filter
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 29976
+  name: Wind compensation
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 30232
+  name: Economy
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 30488
+  name: Adaption
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
 - value: 30744
   name: Off heading limit
   type: ANGLE_UFIX16
@@ -266,6 +422,15 @@ values:
 - value: 31256
   name: Rudder limit
   type: ANGLE_UFIX16
+- value: 31512
+  name: Tow angle
+  type: ANGLE_FIX16
+- value: 31768
+  name: Thruster sensitivity
+  type: ANGLE_FIX16
+- value: 32024
+  name: Thruster push
+  type: UINT8
 - value: 32283
   name: XTD alarm limit
   type: LENGTH_UFIX16_DM
@@ -275,9 +440,34 @@ values:
 - value: 33051
   name: Track approach angle
   type: ANGLE_UFIX16
+- value: 33304
+  name: Thruster assist
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
 - value: 34328
   name: Active work profile
   type: UINT8
+- value: 34584
+  name: Work profile exists
+  type: LOOKUP
+  bits: 8
+  lookup: YES_NO
+- value: 34840
+  name: Work profile enabled
+  type: LOOKUP
+  bits: 8
+  lookup: YES_NO
+- value: 35096
+  name: Work profile is default
+  type: LOOKUP
+  bits: 8
+  lookup: YES_NO
+- value: 35352
+  name: Work profile icon
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_PROFILE_ICON
 - value: 36871
   name: Distance unit (small)
   type: LOOKUP
@@ -286,6 +476,11 @@ values:
 - value: 37144
   name: Manual speed
   type: SPEED_UFIX16_CM
+- value: 38164
+  name: Drive reversed
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
 - value: 40711
   name: Race timer auto start
   type: LOOKUP
@@ -296,6 +491,58 @@ values:
   type: LOOKUP
   bits: 8
   lookup: SIMNET_NIGHT_MODE_COLOR
+- value: 44568
+  name: Performance mode
+  type: UINT8
+- value: 44828
+  name: Gust response
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 45084
+  name: Gust minimum
+  type: UINT8
+- value: 45340
+  name: Gust maximum bear away angle
+  type: ANGLE_UFIX16
+- value: 45596
+  name: Gust response rate
+  type: UINT8
+- value: 45852
+  name: TWA response
+  type: UINT8
+- value: 46108
+  name: High wind response
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 46364
+  name: High wind response rate
+  type: UINT8
+- value: 46616
+  name: Automatic response
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_AUTO_RESPONSE
+- value: 46872
+  name: Recovery mode
+  type: LOOKUP
+  bits: 8
+  lookup: SIMNET_AP_RECOVERY
+- value: 47128
+  name: Heel compensation
+  type: LOOKUP
+  bits: 8
+  lookup: OFF_ON
+- value: 47384
+  name: Heel compensation response
+  type: UINT8
+- value: 47640
+  name: Heel compensation minimum TWA
+  type: ANGLE_UFIX16
+- value: 47896
+  name: Heel compensation maximum TWA
+  type: ANGLE_UFIX16
 - value: 49159
   name: Race timer rolling start
   type: LOOKUP

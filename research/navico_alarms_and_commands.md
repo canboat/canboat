@@ -279,9 +279,39 @@ after a restart: the 8-byte NAME of its own rudder feedback node.
 
 **After a set of the boat type** the NAC-3 broadcasts a reply for about 50 keys,
 each for all six instances, without a read request. This is the quickest way to
-see what a NAC-3 has. Many of these keys are not identified; #1234 lists them.
+see what a NAC-3 has. Besides the keys above they are (values after that reset):
 
-The NAC-3 did not answer for group 19 (named the "Low" profile in other sources)
+| Group/key | Name | Value |
+|---|---|---|
+| 18/0058, 005A | Turn radius, Turn type | 180.00 m; 0 |
+| 18/0070 to 0073 | Use bow, midship, stern thruster, rudders | off, off, off, on |
+| 18/0074 to 0077 | Wave filter, Wind compensation, Economy, Adaption | on, on, off, on |
+| 18/007B, 007C, 007D, 0082 | Tow angle, Thruster sensitivity, push, assist | 0°, 3°, 0, off |
+| 18/0087, 0088, 0089 | Work profile exists, enabled, is default | yes for instances 0-3, no for 4 and 5 |
+| 18/008A | Work profile icon | motoring, reaching, running, beating, default, default |
+| 18/00AE, 00B6, 00B7 | Performance mode, Automatic response, Recovery mode | 0, off, off |
+| 18/00B8 to 00BB | Heel compensation, its response, minimum and maximum TWA | off, 5, 110°, 165° |
+| 1C/00AF to 00B2 | Gust response, minimum, maximum bear away angle, response rate | off, 5, 5°, 2 |
+| 1C/00B3, 00B4, 00B5 | TWA response, High wind response and its rate | 1, off, 2 |
+
+A display also reads the turn patterns:
+
+| Group/key | Name | Value |
+|---|---|---|
+| 1E/001A | Square turn leg distance | 200.0 m |
+| 1F/001A, 001B | Spiral turn change of radius per turn, initial radius | 2.08 m; 200.0 m |
+| 20/000B, 001B | Lazy-S turn course change, radius | 40°; 50.0 m |
+| 21/0019 | C-turn rate of turn | 1.5°/s |
+| 22/000B, 001A | Zigzag turn course change, leg distance | 60°; 100.0 m |
+| 23/000B, 000D | Depth contour cross course angle, gain | 0°; 15 |
+
+The icons follow the profile names (ENGINE, REACH, RUN, BEAT). The unit of the
+gust minimum and the scale of the TWA response are not known, so both are plain
+numbers. 18/009C and 18/009D (both `00 00 E0 3F`) are not identified. Neither are
+04/0005, 14/0018, 14/0096 to 009A, 18/001E, 18/0020, 18/0023, 18/00EA, 18/00F5 and 23/001A,
+which other captures have.
+
+The NAC-3 did not answer for group 19 (the low profile; group 1A is then the high one)
 or for 11524 "True wind shift"; the display still writes the latter (`F0 D8` on,
 `00 00` off, three times 0.5 s apart), and the alarm's threshold is not in it.
 

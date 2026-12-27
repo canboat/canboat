@@ -190,8 +190,44 @@ Reply: 41 9F FF &lt;instance&gt; FF &lt;b5&gt; &lt;group&gt; &lt;key lo&gt; &lt;
 </table>
 <p>"Angle" is 0.0001 rad. Group/key is the notation of #1234: the group byte, then the 16-bit key. The tack angle is the exception among the angles: it is a binary angle, so 95° is written as 17294 and the NAC-3 replies with the nearest value it keeps, 17279 (94.92°). The turn rate comes back 2 higher than written.</p>
 <p><strong>Profile names</strong> are key 18/8008 in 130846, 10 characters padded with <code>00</code>, one per instance. After a factory reset they are LO SPD, HI SPD, WORK2 … WORK5; once the boat type is set to Sail they become ENGINE, REACH, RUN, BEAT, WORK4 and WORK5. The Triton2 does not show them. This is key 8390680, "Steering profile name". The NAC-3 also sends key 14/800A (8391188), "Rudder feedback device", after a restart: the 8-byte NAME of its own rudder feedback node.</p>
-<p><strong>After a set of the boat type</strong> the NAC-3 broadcasts a reply for about 50 keys, each for all six instances, without a read request. This is the quickest way to see what a NAC-3 has. Many of these keys are not identified; #1234 lists them.</p>
-<p>The NAC-3 did not answer for group 19 (named the "Low" profile in other sources) or for 11524 "True wind shift"; the display still writes the latter (<code>F0 D8</code> on, <code>00 00</code> off, three times 0.5 s apart), and the alarm's threshold is not in it.</p>
+<p><strong>After a set of the boat type</strong> the NAC-3 broadcasts a reply for about 50 keys, each for all six instances, without a read request. This is the quickest way to see what a NAC-3 has. Besides the keys above they are (values after that reset):</p>
+<table>
+<thead><tr>
+<th>Group/key</th>
+<th>Name</th>
+<th>Value</th>
+</tr></thead>
+<tbody>
+<tr><td>18/0058, 005A</td><td>Turn radius, Turn type</td><td>180.00 m; 0</td></tr>
+<tr><td>18/0070 to 0073</td><td>Use bow, midship, stern thruster, rudders</td><td>off, off, off, on</td></tr>
+<tr><td>18/0074 to 0077</td><td>Wave filter, Wind compensation, Economy, Adaption</td><td>on, on, off, on</td></tr>
+<tr><td>18/007B, 007C, 007D, 0082</td><td>Tow angle, Thruster sensitivity, push, assist</td><td>0°, 3°, 0, off</td></tr>
+<tr><td>18/0087, 0088, 0089</td><td>Work profile exists, enabled, is default</td><td>yes for instances 0-3, no for 4 and 5</td></tr>
+<tr><td>18/008A</td><td>Work profile icon</td><td>motoring, reaching, running, beating, default, default</td></tr>
+<tr><td>18/00AE, 00B6, 00B7</td><td>Performance mode, Automatic response, Recovery mode</td><td>0, off, off</td></tr>
+<tr><td>18/00B8 to 00BB</td><td>Heel compensation, its response, minimum and maximum TWA</td><td>off, 5, 110°, 165°</td></tr>
+<tr><td>1C/00AF to 00B2</td><td>Gust response, minimum, maximum bear away angle, response rate</td><td>off, 5, 5°, 2</td></tr>
+<tr><td>1C/00B3, 00B4, 00B5</td><td>TWA response, High wind response and its rate</td><td>1, off, 2</td></tr>
+</tbody>
+</table>
+<p>A display also reads the turn patterns:</p>
+<table>
+<thead><tr>
+<th>Group/key</th>
+<th>Name</th>
+<th>Value</th>
+</tr></thead>
+<tbody>
+<tr><td>1E/001A</td><td>Square turn leg distance</td><td>200.0 m</td></tr>
+<tr><td>1F/001A, 001B</td><td>Spiral turn change of radius per turn, initial radius</td><td>2.08 m; 200.0 m</td></tr>
+<tr><td>20/000B, 001B</td><td>Lazy-S turn course change, radius</td><td>40°; 50.0 m</td></tr>
+<tr><td>21/0019</td><td>C-turn rate of turn</td><td>1.5°/s</td></tr>
+<tr><td>22/000B, 001A</td><td>Zigzag turn course change, leg distance</td><td>60°; 100.0 m</td></tr>
+<tr><td>23/000B, 000D</td><td>Depth contour cross course angle, gain</td><td>0°; 15</td></tr>
+</tbody>
+</table>
+<p>The icons follow the profile names (ENGINE, REACH, RUN, BEAT). The unit of the gust minimum and the scale of the TWA response are not known, so both are plain numbers. 18/009C and 18/009D (both <code>00 00 E0 3F</code>) are not identified. Neither are 04/0005, 14/0018, 14/0096 to 009A, 18/001E, 18/0020, 18/0023, 18/00EA, 18/00F5 and 23/001A, which other captures have.</p>
+<p>The NAC-3 did not answer for group 19 (the low profile; group 1A is then the high one) or for 11524 "True wind shift"; the display still writes the latter (<code>F0 D8</code> on, <code>00 00</code> off, three times 0.5 s apart), and the alarm's threshold is not in it.</p>
 <h3 id="the-lifecycle-command-pgn-130850-simnet-alarm">The lifecycle command — PGN 130850 (Simnet: Alarm)</h3>
 <p>When byte 5 = 255 (Alarm), byte 6 carries the lifecycle command (<code>SIMNET_ALARM_COMMAND</code>), and bytes 8–9 carry the alarm id:</p>
 <table>
