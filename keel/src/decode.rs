@@ -409,18 +409,10 @@ fn decode_bits(
                                 // the Rust engine, the lookup sentinels in C). Only
                                 // for a pair lookup: a bit field (BITLOOKUP) of all
                                 // ones is every bit set, not a sentinel.
-                                let reserved: u64 = match vbits {
-                                    8.. => 3,
-                                    4.. => 2,
-                                    2.. => 1,
-                                    _ => 0,
-                                };
-                                let top = if vbits >= 64 {
-                                    u64::MAX
-                                } else {
-                                    (1u64 << vbits) - 1
-                                };
-                                if vroot == "LOOKUP" && nm.is_none() && e.raw > top - reserved {
+                                if vroot == "LOOKUP"
+                                    && nm.is_none()
+                                    && dynamic_sentinel(e.raw, vbits, false)
+                                {
                                     Value::Unavailable
                                 } else {
                                     Value::Lookup {
@@ -451,6 +443,7 @@ fn decode_bits(
                         let off = vft.map(|t| t.offset).unwrap_or(0.0);
                         let res = vft.map(|t| t.resolution).unwrap_or(0.0);
                         match extract_bits(data, ctx.bit, vbits, signed, off.trunc() as i64) {
+                            Some(e) if dynamic_sentinel(e.raw, vbits, signed) => Value::Unavailable,
                             Some(e) if res != 0.0 => Value::Number {
                                 value: (e.value as f64 + off.fract()) * res,
                                 decimals: number_decimals(res, off),
@@ -675,6 +668,25 @@ fn decode_bits(
     Ok(())
 }
 
+/// Whether the `bits` bits `raw` of a key-selected value are one of the
+/// top-of-range sentinels of that width (C's reservedCountForSize), the
+/// signed maximum when `signed`.
+fn dynamic_sentinel(raw: u64, bits: usize, signed: bool) -> bool {
+    let reserved: u64 = match bits {
+        8.. => 3,
+        4.. => 2,
+        2.. => 1,
+        _ => return false,
+    };
+    let all = if bits >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits) - 1
+    };
+    let top = if signed { all >> 1 } else { all };
+    raw <= top && raw > top - reserved
+}
+
 /// Top-of-range sentinel classification, mirroring the emitter/analyzer
 /// (fieldtype.c reservedCount + explainPGNXML emission conditions).
 /// A DECIMAL's digits, without the trailing 0 that pads an odd number of
@@ -879,4 +891,26 @@ fn decode_text(f: &Field, v: &[u8]) -> String {
 
 fn hex(v: &[u8]) -> String {
     v.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dynamic_sentinel;
+
+    #[test]
+    fn a_key_selected_value_has_the_sentinels_of_its_width_and_sign() {
+        for (raw, bits, signed, sentinel) in [
+            (0x7fff, 16, true, true),
+            (0x7ffd, 16, true, true),
+            (0x7ffc, 16, true, false),
+            (0xfe0c, 16, true, false), // -500
+            (0xffff, 16, true, false), // -1
+            (0xffff, 16, false, true),
+            (0x7fff, 16, false, false),
+            (u64::MAX, 64, false, true),
+            (1, 1, false, false),
+        ] {
+            assert_eq!(dynamic_sentinel(raw, bits, signed), sentinel, "{raw:#x}");
+        }
+    }
 }
