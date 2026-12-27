@@ -1,0 +1,7 @@
+name: SIMNET_AP_INPUT_FUNCTION_NACD
+kind: pair
+bits: 8
+values:
+  0: Disabled
+  1: Override
+  2: SteadySteer

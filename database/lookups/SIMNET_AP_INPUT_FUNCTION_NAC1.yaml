@@ -1,0 +1,7 @@
+name: SIMNET_AP_INPUT_FUNCTION_NAC1
+kind: pair
+bits: 8
+values:
+  0: Disabled
+  1: Auto standby
+  2: SteadySteer

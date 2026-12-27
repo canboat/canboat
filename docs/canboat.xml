@@ -3694,6 +3694,21 @@ limitations under the License.
       <EnumPair Value="0" Name="Actual" />
       <EnumPair Value="1" Name="Midships" />
     </LookupEnumeration>
+    <LookupEnumeration Name="SIMNET_AP_INPUT_FUNCTION_NAC1" MaxValue="255">
+      <EnumPair Value="0" Name="Disabled" />
+      <EnumPair Value="1" Name="Auto standby" />
+      <EnumPair Value="2" Name="SteadySteer" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="SIMNET_AP_INPUT_FUNCTION_NAC3" MaxValue="255">
+      <EnumPair Value="0" Name="Disabled" />
+      <EnumPair Value="1" Name="Disengage" />
+      <EnumPair Value="2" Name="SteadySteer" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="SIMNET_AP_INPUT_FUNCTION_NACD" MaxValue="255">
+      <EnumPair Value="0" Name="Disabled" />
+      <EnumPair Value="1" Name="Override" />
+      <EnumPair Value="2" Name="SteadySteer" />
+    </LookupEnumeration>
     <LookupEnumeration Name="SIMNET_AP_MODE" MaxValue="255">
       <EnumPair Value="2" Name="Heading" />
       <EnumPair Value="3" Name="Wind" />
@@ -3741,6 +3756,17 @@ limitations under the License.
       <EnumPair Value="1" Name="On" />
       <EnumPair Value="2" Name="Auto locked" />
       <EnumPair Value="3" Name="Auto" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="SIMNET_COMPASS_AUTOCAL_STATUS" MaxValue="255">
+      <EnumPair Value="0" Name="Calibrated" />
+      <EnumPair Value="1" Name="Not calibrated" />
+      <EnumPair Value="2" Name="Calibrating" />
+      <EnumPair Value="3" Name="Unknown" />
+    </LookupEnumeration>
+    <LookupEnumeration Name="SIMNET_COMPASS_AUTOCAL_WARNING" MaxValue="255">
+      <EnumPair Value="0" Name="None" />
+      <EnumPair Value="1" Name="First calibration in progress" />
+      <EnumPair Value="2" Name="Parameters not valid" />
     </LookupEnumeration>
     <LookupEnumeration Name="SIMNET_DATA_SOURCE" MaxValue="255">
       <EnumPair Value="0" Name="Heading" />
@@ -4553,6 +4579,13 @@ limitations under the License.
       <BitPair Bit="54" Name="CAN bus supply overload" />
       <BitPair Bit="56" Name="Wind sensor battery low" />
     </LookupBitEnumeration>
+    <LookupBitEnumeration Name="SIMNET_AP_DRIVE_FLAGS" MaxValue="31">
+      <BitPair Bit="1" Name="Solenoid" />
+      <BitPair Bit="4" Name="Virtual rudder feedback" />
+      <BitPair Bit="5" Name="Drive engage auto" />
+      <BitPair Bit="7" Name="Rudder deadband auto" />
+      <BitPair Bit="12" Name="High voltage" />
+    </LookupBitEnumeration>
     <LookupBitEnumeration Name="SIMNET_AP_MODE_BITFIELD" MaxValue="15">
       <BitPair Bit="3" Name="Standby" />
       <BitPair Bit="4" Name="Heading" />
@@ -4869,19 +4902,23 @@ limitations under the License.
       <EnumFieldType Value="0" Name="Heading Offset" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="3" Name="Mast head unit offset" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="6" Name="Sea temperature offset" FieldType="NUMBER" Signed="true" Resolution="0.01" Unit="K" Bits="16"/>
+      <EnumFieldType Value="20" Name="Drive high voltage" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="V" Bits="16"/>
       <EnumFieldType Value="41" Name="Timezone offset" FieldType="DURATION" Signed="true" Resolution="60" Unit="s" Bits="16"/>
       <EnumFieldType Value="49" Name="Trim offset" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="51" Name="Barometric pressure offset" FieldType="NUMBER" Signed="true" Resolution="100" Unit="Pa" Bits="16"/>
       <EnumFieldType Value="57" Name="Heel offset" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="58" Name="Air temperature offset" FieldType="NUMBER" Signed="true" Resolution="0.01" Unit="K" Bits="16"/>
+      <EnumFieldType Value="257" Name="XTE limit" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m" Bits="32"/>
       <EnumFieldType Value="260" Name="True wind high" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="264" Name="Deep water" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m" Bits="16"/>
       <EnumFieldType Value="265" Name="Rudder calibration starboard" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
+      <EnumFieldType Value="276" Name="Maximum power" FieldType="NUMBER" Signed="false" Unit="%" Bits="8"/>
       <EnumFieldType Value="516" Name="True wind low" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="517" Name="Low boat speed" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="520" Name="Shallow water" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m" Bits="16"/>
       <EnumFieldType Value="521" Name="Rudder calibration port" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="532" Name="Minimum power" FieldType="NUMBER" Signed="false" Unit="%" Bits="8"/>
+      <EnumFieldType Value="580" Name="Shallow aft depth alarm limit" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m" Bits="16"/>
       <EnumFieldType Value="768" Name="Local field" FieldType="NUMBER" Signed="true" Resolution="0.004" Unit="%" Bits="16"/>
       <EnumFieldType Value="1024" Name="Field angle" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="1280" Name="Heading damping" FieldType="DURATION" Signed="false" Resolution="0.09090909090909091" Unit="s" Bits="16"/>
@@ -4894,8 +4931,13 @@ limitations under the License.
       <EnumFieldType Value="1345" Name="Tide damping" FieldType="DURATION" Signed="false" Resolution="0.09090909090909091" Unit="s" Bits="16"/>
       <EnumFieldType Value="1349" Name="True wind speed damping" FieldType="DURATION" Signed="false" Resolution="0.009009009009009009" Unit="s" Bits="16"/>
       <EnumFieldType Value="1556" Name="Rudder deadband" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
-      <EnumFieldType Value="1800" Name="Anchor depth" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m" Bits="16"/>
+      <EnumFieldType Value="1800" Name="Anchor depth alarm" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>OFF_ON</LookupEnumeration>
+      </EnumFieldType>
       <EnumFieldType Value="2076" Name="Tack time" FieldType="DURATION" Signed="false" Resolution="0.1" Unit="s" Bits="16"/>
+      <EnumFieldType Value="2324" Name="Drive control flags" FieldType="BITLOOKUP" Bits="32">
+          <LookupBitEnumeration>SIMNET_AP_DRIVE_FLAGS</LookupBitEnumeration>
+      </EnumFieldType>
       <EnumFieldType Value="2332" Name="Wind mode" FieldType="BITLOOKUP" Bits="8">
           <LookupBitEnumeration>SIMNET_AP_WIND_MODE</LookupBitEnumeration>
       </EnumFieldType>
@@ -4954,19 +4996,27 @@ limitations under the License.
       </EnumFieldType>
       <EnumFieldType Value="11524" Name="True wind shift" FieldType="NUMBER" Signed="true" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="16903" Name="Race timer duration" FieldType="DURATION" Signed="false" Resolution="60" Unit="s" Bits="32"/>
+      <EnumFieldType Value="18991" Name="Display standby" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>OFF_ON</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="19988" Name="Drive type" FieldType="NUMBER" Signed="false" Bits="8"/>
+      <EnumFieldType Value="20500" Name="Drive control method" FieldType="NUMBER" Signed="false" Bits="8"/>
       <EnumFieldType Value="22040" Name="Boat length" FieldType="NUMBER" Signed="false" Resolution="0.1" Unit="m" Bits="16"/>
       <EnumFieldType Value="22296" Name="AP low boat speed" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="24852" Name="Drive engage" FieldType="LOOKUP" Signed="false" Bits="8">
           <LookupEnumeration>SIMNET_AP_DRIVE_ENGAGE</LookupEnumeration>
       </EnumFieldType>
+      <EnumFieldType Value="25108" Name="Rudder feedback" FieldType="NUMBER" Signed="false" Bits="8"/>
       <EnumFieldType Value="25364" Name="Minimum rudder" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="30744" Name="Off heading limit" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
       <EnumFieldType Value="31000" Name="Init rudder" FieldType="LOOKUP" Signed="false" Bits="8">
           <LookupEnumeration>SIMNET_AP_INIT_RUDDER</LookupEnumeration>
       </EnumFieldType>
       <EnumFieldType Value="31256" Name="Rudder limit" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
+      <EnumFieldType Value="32283" Name="XTD alarm limit" FieldType="NUMBER" Signed="false" Resolution="0.1" Unit="m" Bits="16"/>
       <EnumFieldType Value="32536" Name="Cruising speed" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="m/s" Bits="16"/>
       <EnumFieldType Value="33051" Name="Track approach angle" FieldType="NUMBER" Signed="false" Resolution="0.0001" Unit="rad" Bits="16"/>
+      <EnumFieldType Value="34328" Name="Active work profile" FieldType="NUMBER" Signed="false" Bits="8"/>
       <EnumFieldType Value="36871" Name="Distance unit (small)" FieldType="LOOKUP" Signed="false" Bits="8">
           <LookupEnumeration>SIMNET_DISTANCE_SMALL_UNIT</LookupEnumeration>
       </EnumFieldType>
@@ -4983,7 +5033,30 @@ limitations under the License.
       <EnumFieldType Value="53760" Name="Auto calibration mode" FieldType="LOOKUP" Signed="false" Bits="8">
           <LookupEnumeration>SIMNET_COMPASS_AUTOCAL_MODE</LookupEnumeration>
       </EnumFieldType>
+      <EnumFieldType Value="54016" Name="Auto calibration warning" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>SIMNET_COMPASS_AUTOCAL_WARNING</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="54272" Name="Auto calibration status" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>SIMNET_COMPASS_AUTOCAL_STATUS</LookupEnumeration>
+      </EnumFieldType>
       <EnumFieldType Value="55087" Name="Day mode invert" FieldType="NUMBER" Signed="false" Bits="8"/>
+      <EnumFieldType Value="55341" Name="Vessel message alarm" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>OFF_ON</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="55597" Name="Dangerous vessel alarm" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>OFF_ON</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="56575" Name="Low CAN bus voltage alarm limit" FieldType="NUMBER" Signed="true" Resolution="0.01" Unit="V" Bits="16"/>
+      <EnumFieldType Value="57368" Name="Input function NAC-1 and NAC-2" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>SIMNET_AP_INPUT_FUNCTION_NAC1</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="57624" Name="Input function NAC-3" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>SIMNET_AP_INPUT_FUNCTION_NAC3</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="57880" Name="Input function NAC-D" FieldType="LOOKUP" Signed="false" Bits="8">
+          <LookupEnumeration>SIMNET_AP_INPUT_FUNCTION_NACD</LookupEnumeration>
+      </EnumFieldType>
+      <EnumFieldType Value="59672" Name="SteadySteer response" FieldType="NUMBER" Signed="false" Bits="8"/>
       <EnumFieldType Value="8390680" Name="Steering profile name" FieldType="STRING_FIX" Bits="80"/>
       <EnumFieldType Value="8391188" Name="Rudder feedback device" FieldType="ISO_NAME" Signed="false" Resolution="1" Bits="64"/>
       <EnumFieldType Value="8394239" Name="Alert bits" FieldType="BITLOOKUP" Bits="64">

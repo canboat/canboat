@@ -1,0 +1,7 @@
+name: SIMNET_COMPASS_AUTOCAL_WARNING
+kind: pair
+bits: 8
+values:
+  0: None
+  1: First calibration in progress
+  2: Parameters not valid
