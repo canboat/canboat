@@ -2,7 +2,7 @@ pgn: 130845
 id: simnetKeyValue
 description: 'Simnet: Key Value'
 type: Fast
-variantOrder: 3
+variantOrder: 4
 interval: irregular
 missing:
 - Fields
@@ -86,17 +86,17 @@ samples:
     key: "Off heading limit"
     operation: "Reply"
     value: 0.3491
-- raw: "2023-01-01-00:00:00.000,3,130845,4,255,14,41,9f,03,00,ff,ff,18,79,00,00,ff,ff,ff,ff"  # from merrimac-2022.raw
+- raw: "2011-04-25-09:09:04.434,2,130845,10,255,14,41,9f,02,ff,ff,ff,09,01,00,00,52,e1,ff,ff"  # from merrimac-actisense-serial-2011.raw: a Read that does carry a value
   expects:
     manufacturerCode: "Simrad"
     industryCode: "Marine Industry"
-    address: 3
-    instance: 0
+    address: 2
+    instance: ~
     networkGroup: ~
     source: ~
-    key: "Init rudder"
+    key: "Rudder calibration starboard"
     operation: "Read"
-    value: ~
+    value: -0.7854
 - raw: "2026-11-08-12:56:13.033,3,130845,34,255,14,41,9f,ff,ff,ff,02,03,00,00,02,17,04,ff,ff"  # from canboat/canboat#1184
   expects:
     manufacturerCode: "Simrad"

@@ -1367,7 +1367,9 @@ mod tests {
     /// (canboat#1114).
     #[test]
     fn key_value_records_encode_back() {
-        let frames: [(u32, &str); 6] = [
+        let frames: [(u32, &str); 7] = [
+            // A Read, which has no value.
+            (130845, "41,9f,18,ff,ff,ff,39,00,00,00,ff,ff,ff,ff"),
             // Alert bits, and the name of a steering profile.
             (
                 130846,
