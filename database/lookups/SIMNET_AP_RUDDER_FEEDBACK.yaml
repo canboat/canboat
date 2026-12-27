@@ -1,0 +1,9 @@
+name: SIMNET_AP_RUDDER_FEEDBACK
+kind: pair
+bits: 8
+values:
+  0: None
+  1: Frequency
+  2: Voltage
+  3: Current
+  4: External

@@ -1,0 +1,10 @@
+name: SIMNET_AP_DRIVE_TYPE
+kind: pair
+bits: 8
+values:
+  1: Rudder
+  2: Thruster
+  3: Azimuth
+  4: Water jet
+  5: Voith Schneider
+  6: EVC

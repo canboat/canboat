@@ -1,0 +1,7 @@
+name: SIMNET_AP_SEA_STATE_FILTER
+kind: pair
+bits: 8
+values:
+  0: 'Off'
+  1: Auto
+  2: Manual

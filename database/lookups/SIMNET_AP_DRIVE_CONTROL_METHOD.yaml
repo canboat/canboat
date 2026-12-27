@@ -1,0 +1,8 @@
+name: SIMNET_AP_DRIVE_CONTROL_METHOD
+kind: pair
+bits: 8
+values:
+  1: Solenoid
+  2: Proportional
+  3: Proportional directional
+  4: Analog
