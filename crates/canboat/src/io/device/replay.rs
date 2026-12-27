@@ -191,6 +191,7 @@ pub fn run(config: Config) -> io::Result<DeviceHandle> {
         lost,
         stop: None,
         claim: None,
+        sessions: None,
     })
 }
 

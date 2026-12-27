@@ -43,6 +43,13 @@ The state the filter and override ports set is kept in `--config-dir`:
 `/etc/default/canboat` if it is writable (the systemd/root case), otherwise
 `~/.local/canboat`. `canboat server --help` has the rest of the options.
 
+canboat sends a device its saved PGN intervals when the device first claims its
+address, when it moves to another one, and when canboat has lost its adapter or
+gateway and has it back. For the last, canboat asks every device for its claim,
+unless `--no-request-claims` is given; setting an interval then still asks that
+one device. A device that is switched off and comes back at the same address
+does not get them again: a claim does not say that the device was restarted.
+
 ## Discovery
 
 `canboat server` advertises itself over mDNS / DNS-SD as `_canboat._tcp`, so

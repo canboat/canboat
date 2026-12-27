@@ -449,7 +449,10 @@ pub fn run(
         if let Some(ov) = hubs.overrides.as_ref() {
             use crate::engine::field::nmea_acknowledge_group_function as ack;
             if let Some(name) = decoded.iso_name() {
-                let replay = ov.lock().unwrap().note_address_claim(decoded.src, name);
+                // Sent under the lock, as a new interval is (tcp.rs), so that
+                // the replay of an old one cannot come after it.
+                let mut ov = ov.lock().unwrap();
+                let replay = ov.note_address_claim(decoded.src, name);
                 if let Some(sender) = hubs.device_sender.as_ref() {
                     for frame in replay {
                         let _ = sender.send_frame(frame);

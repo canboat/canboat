@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use crate::engine::RawFrame;
 
-use super::{Closed, DeviceFailure, DeviceHandle, StopOnDrop, WriterCmd};
+use super::{Closed, DeviceFailure, DeviceHandle, Sessions, StopOnDrop, WriterCmd};
 
 /// Factory thunk handed to [`supervise`]. Each call to `open` must
 /// produce a *fresh* `DeviceHandle` — the supervisor never reuses one
@@ -165,11 +165,17 @@ pub(crate) fn supervise<F: Send + 'static>(factory: impl DeviceFactory<F>) -> De
     let stop = Arc::new(AtomicBool::new(false));
     let failure = DeviceFailure::default();
     let progress = Arc::new(AtomicU64::new(0));
+    let sessions = Sessions::default();
     let join = {
         let (stop, failure, progress) = (stop.clone(), failure.clone(), progress.clone());
+        let sessions = sessions.clone();
         thread::Builder::new()
             .name("device-supervisor".into())
-            .spawn(move || supervisor_loop(factory, frames_tx, cmd_rx, &stop, &failure, &progress))
+            .spawn(move || {
+                supervisor_loop(
+                    factory, frames_tx, cmd_rx, &stop, &failure, &progress, &sessions,
+                )
+            })
             .expect("spawn device supervisor")
     };
     DeviceHandle {
@@ -182,6 +188,7 @@ pub(crate) fn supervise<F: Send + 'static>(factory: impl DeviceFactory<F>) -> De
         lost: DeviceFailure::default(),
         stop: Some(StopOnDrop(stop)),
         claim: None,
+        sessions: Some(sessions),
     }
 }
 
@@ -192,6 +199,7 @@ fn supervisor_loop<F: Send + 'static>(
     stop: &Arc<AtomicBool>,
     failure: &DeviceFailure,
     progress: &AtomicU64,
+    sessions: &Sessions,
 ) {
     let mut backoff = Backoff::default();
     // Hold cmd_rx in an Option so we can move it into the per-session
@@ -219,6 +227,7 @@ fn supervisor_loop<F: Send + 'static>(
         let session_failure = handle.failure();
         let session_lost = handle.lost();
         let started = Instant::now();
+        sessions.turn();
         let (cmd_rx, delivered) = run_session(
             factory.name(),
             handle,
@@ -228,6 +237,7 @@ fn supervisor_loop<F: Send + 'static>(
             &done,
             progress,
         );
+        sessions.turn();
         held_cmd_rx = Some(cmd_rx);
 
         if stop.load(Ordering::Relaxed) {
@@ -763,6 +773,11 @@ mod tests {
             }
         }
         assert_eq!(got, [1, 2, 3, 4]);
+        let sessions = handle.sessions().expect("a supervised handle counts them");
+        while sessions.0.load(Ordering::Acquire) < 4 && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sessions.0.load(Ordering::Acquire) >= 4, "two came and went");
         assert!(handle.failure().get().is_none());
     }
 
