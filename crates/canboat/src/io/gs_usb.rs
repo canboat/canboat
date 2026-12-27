@@ -69,6 +69,10 @@ const REOPEN_AFTER: u32 = 3;
 /// controller's three mailboxes.
 const MAILBOXES: u32 = 3;
 
+/// Times in a row the adapter dropped frames it could not send, after which
+/// it is given up ([`Record::NotSent`]).
+const DROPS: u32 = 3;
+
 /// How long the writer waits for the reader to let go of the adapter, so it
 /// can open it again. The reader looks at least every [`READ_TIMEOUT`].
 const RELEASE_WAIT: Duration = Duration::from_secs(2);
@@ -538,6 +542,9 @@ struct Taken {
     generation: u32,
     /// Frames the adapter said it sent, counting round.
     sent: u32,
+    /// Times the adapter dropped what it could not send, since it last
+    /// showed that it is on a working bus.
+    drops: u32,
 }
 
 impl Room {
@@ -573,6 +580,23 @@ impl Room {
     /// How many frames the adapter said it sent, counting round.
     fn sent(&self) -> u32 {
         self.lock().sent
+    }
+
+    /// The adapter dropped frames it could not send.
+    fn dropped(&self) {
+        let mut taken = self.lock();
+        taken.drops = taken.drops.saturating_add(1);
+    }
+
+    /// The adapter received a frame, or sends without errors.
+    fn works(&self) {
+        self.lock().drops = 0;
+    }
+
+    /// Whether nothing the adapter is given gets onto the bus, though it
+    /// keeps making room for more.
+    fn drops_all(&self) -> bool {
+        self.lock().drops >= DROPS
     }
 
     /// Forget the frames given, for a restarted channel.
@@ -617,13 +641,24 @@ fn received(bytes: &[u8], channel_no: u8, room: &Room) -> Option<[u8; FRAME_LEN]
             log::warn!("gs-usb: dropped a received frame that was cut short");
             None
         }
-        Record::Frame(_) => Some(record),
+        Record::Frame(_) => {
+            room.works();
+            Some(record)
+        }
         Record::Sent(number) => {
             room.free(number);
             None
         }
         Record::BusOff => {
             log::warn!("gs-usb: the adapter went off the bus because of errors");
+            None
+        }
+        Record::NotSent => {
+            room.dropped();
+            None
+        }
+        Record::SendsWell => {
+            room.works();
             None
         }
         Record::Other => None,
@@ -777,6 +812,10 @@ impl RecordWriter {
                 io::ErrorKind::NotConnected,
                 "the CAN channel is closed",
             ));
+        }
+        if self.room.drops_all() {
+            // It restarts itself: only ending the session is left, as below.
+            return Err(io::Error::new(io::ErrorKind::TimedOut, CANNOT_SEND));
         }
         let number = match self.room.take(SEND_WAIT) {
             Some(number) => number,
@@ -1236,6 +1275,39 @@ mod tests {
         assert_eq!(reader.join().unwrap().unwrap(), None);
         assert!(start.elapsed() < Duration::from_secs(5));
         assert!(handover.closed() && handover.closed());
+    }
+
+    /// An error record as Candlelight 2.5 sends it.
+    fn report(id: u8, errors: u8) -> [u8; FRAME_LEN] {
+        let mut r = record(RECEIVED, 0);
+        r[4..].copy_from_slice(&[id, 2, 0, 0x20, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, errors, 0]);
+        r
+    }
+
+    #[test]
+    fn an_adapter_that_drops_what_it_cannot_send_is_given_up() {
+        let room = Room::default();
+        for _ in 0..DROPS {
+            assert!(!room.drops_all());
+            // It says it sent the frame, and drops it later.
+            let number = room.take(Duration::ZERO).unwrap();
+            assert_eq!(received(&record(number, 0), 0, &room), None);
+            assert_eq!(received(&report(0x24, 128), 0, &room), None);
+            assert_eq!(received(&report(0x25, 128), 0, &room), None);
+        }
+        assert!(room.drops_all());
+    }
+
+    #[test]
+    fn an_adapter_on_a_working_bus_is_not_given_up() {
+        for good in [record(RECEIVED, 0), report(0, 127)] {
+            let room = Room::default();
+            for _ in 0..3 * DROPS {
+                received(&report(0x25, 128), 0, &room);
+                received(&good, 0, &room);
+                assert!(!room.drops_all());
+            }
+        }
     }
 
     #[test]
