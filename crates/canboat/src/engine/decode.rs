@@ -2891,7 +2891,10 @@ fn decode_dynamic_field_value(
         // NMEA 2000 NAME; canboat C's fieldPrintKeyValue routes this
         // through the same printer as PGN 60928.
         // A NAME of another length is no NAME: left out, as C does.
-        Some("ISO_NAME") if bits != 64 => FieldValue::NotAvailable,
+        Some("ISO_NAME") if bits != 64 => {
+            ctx.skip_field = true;
+            FieldValue::NotAvailable
+        }
         Some("ISO_NAME") => decode_iso_name(data, bit_offset, bits, db),
         // PGN 130846 `Steering profile name`.
         Some("STRING_FIX") => decode_string_fix(data, bit_offset, bits, None),

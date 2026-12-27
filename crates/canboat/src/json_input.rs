@@ -583,7 +583,9 @@ fn scoped_value(
         let table = key_field.lookup_field_type_enumeration?;
         match key.get("value").unwrap_or(key) {
             Value::Number(n) => db.field_type_lookup(table, n.as_u64()?),
-            Value::String(s) => db.field_type_lookup_by_name(table, s),
+            Value::String(s) => db
+                .field_type_lookup_by_name(table, s)
+                .or_else(|| db.field_type_lookup(table, s.parse().ok()?)),
             _ => None,
         }
     });
@@ -594,7 +596,17 @@ fn scoped_value(
         // "FACE" is a name, not two bytes. Hex that is too long to be the
         // text is what canboat wrote before it knew the key.
         (Some("STRING_FIX"), Value::String(s)) => {
-            let width = entry.bits.map_or(usize::MAX, |b| b as usize / 8);
+            let length = record.iter().find_map(|(name, length)| {
+                let l = find_field(builder, name).filter(|l| {
+                    l.field_type == Some(FieldType::DynamicFieldLength)
+                        || l.is_dynamic_length_marker
+                })?;
+                let n = length.get("value").unwrap_or(length).as_u64()?;
+                n.checked_sub(l.dynamic_field_length_overhead.into())
+            });
+            let width = length
+                .or(entry.bits.map(|b| u64::from(b) / 8))
+                .map_or(usize::MAX, |w| w as usize);
             Ok(Some(match parse_hex(s) {
                 Ok(bytes) if s.len() > width => EncodeValue::Bytes(bytes),
                 _ => EncodeValue::Text(s.clone()),
@@ -1633,13 +1645,16 @@ mod tests {
         for key in [
             r#""Steering profile name""#,
             "8390680",
+            r#""8390680""#,
             r#"{"value":8390680}"#,
         ] {
             assert_eq!(data(key, 10, r#""FACE""#), b"FACE\0\0\0\0\0\0");
             let hex = r#""52 55 4E 00 00 00 00 00 00 00""#;
             assert_eq!(data(key, 10, hex), b"RUN\0\0\0\0\0\0\0");
+            assert_eq!(data(key, 3, r#""46 41 43""#), b"FAC");
+            assert_eq!(data(key, 12, r#""ABCDEFABCDEF""#), b"ABCDEFABCDEF");
         }
-        for key in [r#""Alert bits""#, "8394239"] {
+        for key in [r#""Alert bits""#, "8394239", r#""8394239""#] {
             let bits = data(key, 8, r#"["No GPS fix",1]"#);
             let table = db.bit_lookup("SIMNET_ALERT_BITFIELD").unwrap();
             let gps = table.values.iter().find(|b| b.name == "No GPS fix");
