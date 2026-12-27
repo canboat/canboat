@@ -1877,6 +1877,7 @@ function fmtDecoded(value, unit, kind) {
   if (kind === "TIME" || kind === "DURATION") return `${value} s (${hms(num)})`;
   if (!unit) return value;
   if (unit === "rad") return `${value} rad (${(num * 180 / Math.PI).toFixed(1)}°)`;
+  if (unit === "degC") return `${value} °C (${(num + 273.15).toFixed(2)} K)`;
   if (unit === "K") return `${value} K (${(num - 273.15).toFixed(2)}°C)`;
   return `${value} ${unit}`;
 }
