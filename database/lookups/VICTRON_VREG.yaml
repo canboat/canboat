@@ -320,6 +320,9 @@ values:
 - value: 8194
   name: DC Voltage
   type: VOLTAGE_UFIX16_10MV
+- value: 8195
+  name: Battery Temperature Sense
+  type: TEMPERATURE_FIX16_CC
 - value: 8220
   name: DC Current
   type: CURRENT_FIX32_MA
@@ -439,7 +442,7 @@ values:
   type: UINT8
 - value: 60891
   name: Charger Internal Temperature
-  type: INT16
+  type: TEMPERATURE_FIX16_CC
 - value: 60892
   name: Charger User Yield
   type: ENERGY_UFIX32_CKWH

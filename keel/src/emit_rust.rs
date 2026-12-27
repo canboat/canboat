@@ -237,12 +237,21 @@ fn si_unit(unit: &str, physical: Option<&str>) -> Option<(&'static str, f64, f64
         .map(|&(_, to, mul, div)| (to, mul, div))
 }
 
+/// The unit a `degC` value, a temperature sent in degrees Celsius, is given
+/// in. The database does not call it `C`, which is coulomb there.
+fn celsius_unit(units: Units) -> &'static str {
+    match units {
+        Units::Si => "K",
+        Units::Metric => "C",
+    }
+}
+
 /// True when `f`'s unit is one canboat's `fixupUnit` rewrites, i.e. the
 /// SI and Metric views of the field differ. A PGN with no such field
 /// can share one `FieldInfo` slice between both schemas.
 fn field_converts(f: &RawField) -> bool {
     match f.unit.as_deref() {
-        Some("rad") | Some("rad/s") | Some("Pa") | Some("C") => true,
+        Some("rad") | Some("rad/s") | Some("Pa") | Some("C") | Some("degC") => true,
         Some("K") => !f.signed.unwrap_or(false),
         Some(unit) => si_unit(unit, f.physical_quantity.as_deref()).is_some(),
         None => false,
@@ -285,6 +294,17 @@ fn field_view_units(f: &RawField, units: Units) -> FieldView {
         Some("GEOGRAPHICAL_LATITUDE") | Some("GEOGRAPHICAL_LONGITUDE")
     ) {
         v.precision = 7;
+    }
+
+    if f.unit.as_deref() == Some("degC") {
+        if units == Units::Si {
+            v.unit_offset = 273.15;
+            v.range_min = f.range_min.map(|x| x + 273.15);
+            v.range_max = f.range_max.map(|x| x + 273.15);
+        }
+        v.unit = Some(celsius_unit(units).to_string());
+        place_offset(f, &mut v);
+        return v;
     }
 
     if units == Units::Si {
@@ -437,6 +457,12 @@ fn compute_ft_units(v: &RawFieldTypeValue, units: Units) -> (RawFieldTypeValue, 
         v.unit = Some(to.to_string());
     };
     match (units, unit.as_str()) {
+        (_, "degC") => {
+            v.unit = Some(celsius_unit(units).to_string());
+            if units == Units::Si {
+                c.unit_offset = 273.15;
+            }
+        }
         (Units::Si, _) => {
             if let Some((to, mul, div)) = si_unit(&unit, v.physical.as_deref()) {
                 if let Some(r) = v.resolution.as_mut() {

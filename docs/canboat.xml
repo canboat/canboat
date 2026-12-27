@@ -5095,6 +5095,7 @@ limitations under the License.
       <EnumFieldType Value="4107" Name="Relay Disable Delay" FieldType="DURATION" Signed="false" Resolution="60" Unit="s" Bits="16"/>
       <EnumFieldType Value="4148" Name="Current Offset" FieldType="NUMBER" Signed="false" Bits="16"/>
       <EnumFieldType Value="8194" Name="DC Voltage" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="V" Bits="16"/>
+      <EnumFieldType Value="8195" Name="Battery Temperature Sense" FieldType="NUMBER" Signed="true" Resolution="0.01" Unit="degC" Bits="16"/>
       <EnumFieldType Value="8220" Name="DC Current" FieldType="NUMBER" Signed="true" Resolution="0.001" Unit="A" Bits="32"/>
       <EnumFieldType Value="8724" Name="AC Output L1 Current" FieldType="NUMBER" Signed="true" Resolution="0.01" Unit="A" Bits="16"/>
       <EnumFieldType Value="8729" Name="AC Output L2 Current" FieldType="NUMBER" Signed="true" Resolution="0.01" Unit="A" Bits="16"/>
@@ -5134,7 +5135,7 @@ limitations under the License.
       <EnumFieldType Value="60888" Name="Charger Relay State" FieldType="NUMBER" Signed="false" Bits="8"/>
       <EnumFieldType Value="60889" Name="Charger Relay Mode" FieldType="NUMBER" Signed="false" Bits="8"/>
       <EnumFieldType Value="60890" Name="Charger Error Code" FieldType="NUMBER" Signed="false" Bits="8"/>
-      <EnumFieldType Value="60891" Name="Charger Internal Temperature" FieldType="NUMBER" Signed="true" Bits="16"/>
+      <EnumFieldType Value="60891" Name="Charger Internal Temperature" FieldType="NUMBER" Signed="true" Resolution="0.01" Unit="degC" Bits="16"/>
       <EnumFieldType Value="60892" Name="Charger User Yield" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="kWh" Bits="32"/>
       <EnumFieldType Value="60893" Name="Charger System Yield" FieldType="NUMBER" Signed="false" Resolution="0.01" Unit="kWh" Bits="32"/>
       <EnumFieldType Value="60894" Name="Charger Number of Physical Outputs" FieldType="NUMBER" Signed="false" Bits="8"/>

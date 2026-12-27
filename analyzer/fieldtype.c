@@ -236,6 +236,15 @@ void fixupUnit(Field *f)
 {
   if (showSI)
   {
+    if (strcmp(f->unit, "degC") == 0)
+    {
+      f->unitOffset += 273.15;
+      f->rangeMin += 273.15;
+      f->rangeMax += 273.15;
+      f->unit = "K";
+      logDebug("fixup <%s> to '%s'\n", f->name, f->unit);
+      return;
+    }
     if (strcmp(f->unit, "rad") == 0)
     {
       if (f->hasSign)
@@ -289,6 +298,11 @@ void fixupUnit(Field *f)
       f->rangeMin += -273.15;
       f->rangeMax += -273.15;
       f->unit = "C";
+      logDebug("fixup <%s> to '%s'\n", f->name, f->unit);
+    }
+    else if (strcmp(f->unit, "degC") == 0)
+    {
+      f->unit = "C"; // Celsius already; the same name as a converted K.
       logDebug("fixup <%s> to '%s'\n", f->name, f->unit);
     }
     else if (strcmp(f->unit, "rad") == 0)
@@ -670,8 +684,10 @@ extern void fillFieldTypeLookupField(Field *f, const char *lookup, const size_t 
   // No range to check below: the value is read at whatever width its key's
   // length gives, not the field type's, so the field type's rangeMin does not
   // apply. Set after fixupUnit, which would clamp a NaN to -pi. (Left at zero,
-  // every negative reading would be out of range.)
+  // every negative reading would be out of range.) Nor does a rangeMax: 0 is
+  // none, but fixupUnit shifts it when it converts degrees Celsius to K.
   f->rangeMin = nan("");
+  f->rangeMax = 0.0;
   if (f->precision == 0)
   {
     f->precision = decimalsForResolution(f->resolution);

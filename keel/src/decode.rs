@@ -387,11 +387,11 @@ fn decode_bits(
                 Some((ftname, ebits, nested)) => {
                     let vft = db.fieldtypes.iter().find(|t| t.name == ftname);
                     let vroot = vft.map(|t| t.root_name.as_str()).unwrap_or("BINARY");
-                    let vbits = ebits
+                    let vsize = ebits
                         .map(|b| b as usize)
                         .or_else(|| vft.map(|t| t.size as usize).filter(|&s| s > 0))
-                        .unwrap_or(remaining)
-                        .min(remaining);
+                        .unwrap_or(remaining);
+                    let vbits = vsize.min(remaining);
                     unit_override = vft.and_then(|t| t.unit.clone());
                     let val = if let Some(nl) = &nested {
                         // the key also names a nested pair enumeration for the value
@@ -409,18 +409,10 @@ fn decode_bits(
                                 // the Rust engine, the lookup sentinels in C). Only
                                 // for a pair lookup: a bit field (BITLOOKUP) of all
                                 // ones is every bit set, not a sentinel.
-                                let reserved: u64 = match vbits {
-                                    8.. => 3,
-                                    4.. => 2,
-                                    2.. => 1,
-                                    _ => 0,
-                                };
-                                let top = if vbits >= 64 {
-                                    u64::MAX
-                                } else {
-                                    (1u64 << vbits) - 1
-                                };
-                                if vroot == "LOOKUP" && nm.is_none() && e.raw > top - reserved {
+                                if vroot == "LOOKUP"
+                                    && nm.is_none()
+                                    && dynamic_sentinel(e.raw, vbits, false).is_some()
+                                {
                                     Value::Unavailable
                                 } else {
                                     Value::Lookup {
@@ -450,16 +442,23 @@ fn decode_bits(
                         let signed = vft.and_then(|t| t.has_sign) == Some(true);
                         let off = vft.map(|t| t.offset).unwrap_or(0.0);
                         let res = vft.map(|t| t.resolution).unwrap_or(0.0);
-                        match extract_bits(data, ctx.bit, vbits, signed, off.trunc() as i64) {
-                            Some(e) if res != 0.0 => Value::Number {
+                        let e = extract_bits(data, ctx.bit, vbits, signed, off.trunc() as i64);
+                        // The payload may end inside the value: what is left of
+                        // it is no sentinel, whatever its bits.
+                        let special = e
+                            .filter(|_| vbits == vsize)
+                            .and_then(|e| dynamic_sentinel(e.raw, vbits, signed));
+                        match (special, e) {
+                            (Some(s), _) => s,
+                            (None, Some(e)) if res != 0.0 => Value::Number {
                                 value: (e.value as f64 + off.fract()) * res,
                                 decimals: number_decimals(res, off),
                             },
-                            Some(e) => Value::Number {
+                            (None, Some(e)) => Value::Number {
                                 value: e.value as f64,
                                 decimals: 0,
                             },
-                            None => Value::Unavailable,
+                            (None, None) => Value::Unavailable,
                         }
                     } else {
                         Value::Binary(hex(&slice_bits(data, ctx.bit, vbits)))
@@ -675,6 +674,30 @@ fn decode_bits(
     Ok(())
 }
 
+/// What the `bits` bits `raw` of a key-selected value say when they are one
+/// of the top-of-range sentinels of that width (C's reservedCountForSize),
+/// counted from the signed maximum when `signed`.
+fn dynamic_sentinel(raw: u64, bits: usize, signed: bool) -> Option<Value> {
+    let reserved: u64 = match bits {
+        8.. => 3,
+        4.. => 2,
+        2.. => 1,
+        _ => return None,
+    };
+    let all = if bits >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits) - 1
+    };
+    let top = if signed { all >> 1 } else { all };
+    match top.checked_sub(raw)? {
+        n if n >= reserved => None,
+        0 => Some(Value::Unavailable),
+        1 => Some(Value::OutOfRange),
+        _ => Some(Value::Reserved),
+    }
+}
+
 /// Top-of-range sentinel classification, mirroring the emitter/analyzer
 /// (fieldtype.c reservedCount + explainPGNXML emission conditions).
 /// A DECIMAL's digits, without the trailing 0 that pads an odd number of
@@ -879,4 +902,30 @@ fn decode_text(f: &Field, v: &[u8]) -> String {
 
 fn hex(v: &[u8]) -> String {
     v.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Value, dynamic_sentinel};
+
+    #[test]
+    fn a_key_selected_value_has_the_sentinels_of_its_width_and_sign() {
+        for (raw, bits, signed, expected) in [
+            (0x7fff, 16, true, "Some(Unavailable)"),
+            (0x7ffe, 16, true, "Some(OutOfRange)"),
+            (0x7ffd, 16, true, "Some(Reserved)"),
+            (0x7ffc, 16, true, "None"),
+            (0xfe0c, 16, true, "None"), // -500
+            (0xffff, 16, true, "None"), // -1
+            (0xffff, 16, false, "Some(Unavailable)"),
+            (0x7fff, 16, false, "None"),
+            (0xe, 4, false, "Some(OutOfRange)"),
+            (0xd, 4, false, "None"),
+            (u64::MAX, 64, false, "Some(Unavailable)"),
+            (1, 1, false, "None"),
+        ] {
+            let got: Option<Value> = dynamic_sentinel(raw, bits, signed);
+            assert_eq!(format!("{got:?}"), expected, "{raw:#x}");
+        }
+    }
 }

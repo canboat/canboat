@@ -526,6 +526,14 @@ FieldType fieldTypeList[] = {
      .resolution = 0.01,
      .physical = &TEMPERATURE},
 
+    {.name = "TEMPERATURE_FIX16_CC",
+     .description = "Temperature, 16 bit signed in 0.01 degree Celsius resolution",
+     .encodingDescription = "Degrees Celsius in 2s complement, not Kelvin, so it can be below zero. The unit is degC, as C is coulomb. A signed value in K is a temperature difference instead.",
+     .baseFieldType = "FIX16",
+     .unit = "degC",
+     .resolution = 0.01,
+     .physical = &TEMPERATURE},
+
     {.name = "VOLUMETRIC_FLOW",
      .description = "Volumetric flow",
      .baseFieldType = "FIX16",

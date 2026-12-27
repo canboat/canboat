@@ -3469,6 +3469,31 @@ mod tests {
         ));
     }
 
+    /// A temperature sent as signed degrees Celsius is encoded from K or C,
+    /// whichever the database is in, also below zero (canboat#1299).
+    #[test]
+    fn a_celsius_register_encodes_in_both_unit_systems() {
+        use crate::engine::Units;
+        use crate::engine::field::victron_ve_can_register::{REGISTER_ID, VALUE};
+        for (units, value) in [(Units::Si, [268.15, 290.65]), (Units::Metric, [-5.0, 17.5])] {
+            let db = PgnDatabase::embedded(units);
+            for (value, raw) in value.into_iter().zip([-500i16, 1750]) {
+                let frame = db
+                    .encode_for(crate::engine::pgn::VICTRON_VE_CAN_REGISTER)
+                    .push(REGISTER_ID, 0x2003)
+                    .unwrap()
+                    .push(VALUE, value)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                assert_eq!(frame.data[4..6], raw.to_le_bytes(), "{units:?}");
+                let d = db.decode(&frame).unwrap();
+                let got = d.field(VALUE).and_then(|f| f.value.as_f64()).unwrap();
+                assert!((got - value).abs() < 1e-9, "{units:?}: {got}");
+            }
+        }
+    }
+
     /// `Raw` writes the wire bits verbatim, a sentinel included, where an
     /// integer outside the field's range is refused like any number.
     #[test]

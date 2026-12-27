@@ -1803,8 +1803,9 @@ async function refresh() {
     (s.fields || []).forEach(f => {
       const key = f.id + (f.instance > 1 ? "." + f.instance : "");
       rows[key] = rows[key] ||
-        { name: f.name, unit: f.unit, kind: f.kind, lookup: null, lookupKind: null, unnamed: new Set(), values: [] };
+        { name: f.name, kind: f.kind, lookup: null, lookupKind: null, unnamed: new Set(), values: [], units: [] };
       rows[key].values[si] = f.value;
+      rows[key].units[si] = f.unit;   // a key-selected value has its key's unit
       if (f.lookup) { rows[key].lookup = f.lookup; rows[key].lookupKind = f.lookupKind; }
       (f.unnamed || []).forEach(u => rows[key].unnamed.add(u));
     });
@@ -1828,13 +1829,13 @@ async function refresh() {
       th.appendChild(badge);
     }
     tr.appendChild(th);
-    row.values.forEach(v => {
+    row.values.forEach((v, si) => {
       const td = document.createElement("td");
       const cls = [];
       if (v === "Unavailable") cls.push("unavail");
       if (cellHasUnnamed(v, row)) cls.push("unnamed");
       td.className = cls.join(" ");
-      td.textContent = fmtDecoded(v, row.unit, row.kind);
+      td.textContent = fmtDecoded(v, row.units[si], row.kind);
       tr.appendChild(td);
     });
     t.appendChild(tr);
@@ -1877,6 +1878,7 @@ function fmtDecoded(value, unit, kind) {
   if (kind === "TIME" || kind === "DURATION") return `${value} s (${hms(num)})`;
   if (!unit) return value;
   if (unit === "rad") return `${value} rad (${(num * 180 / Math.PI).toFixed(1)}°)`;
+  if (unit === "degC") return `${value} °C (${(num + 273.15).toFixed(2)} K)`;
   if (unit === "K") return `${value} K (${(num - 273.15).toFixed(2)}°C)`;
   return `${value} ${unit}`;
 }

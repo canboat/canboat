@@ -3544,6 +3544,11 @@ mod tests {
         assert_eq!((temp.unit, temp.unit_offset), (Some("K"), 0.0));
         let temp = entry(Units::Metric, 60908);
         assert_eq!((temp.unit, temp.unit_offset), (Some("C"), -273.15));
+        // Sent in degrees Celsius: only SI converts it.
+        let temp = entry(Units::Si, 8195);
+        assert_eq!((temp.unit, temp.unit_offset), (Some("K"), 273.15));
+        let temp = entry(Units::Metric, 8195);
+        assert_eq!((temp.unit, temp.unit_offset), (Some("C"), 0.0));
     }
 
     #[test]
