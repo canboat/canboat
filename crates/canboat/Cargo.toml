@@ -116,7 +116,7 @@ mdns-sd    = { version = "0.23", optional = true, default-features = false, feat
 
 # cli
 # `canboat probe` asks each network interface for EByte gateways.
-if-addrs   = { version = "0.15", optional = true }
+if-addrs   = { version = "0.16", optional = true }
 clap       = { workspace = true, optional = true }
 env_logger = { workspace = true, optional = true }
 # Async runtime + terminal UI, used only by the `tui` subcommand.
